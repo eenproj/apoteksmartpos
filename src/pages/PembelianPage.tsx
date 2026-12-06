@@ -1,56 +1,275 @@
-import React, {useCallback, useEffect, useState} from 'react';
-import {CheckCircle2, Plus, Trash2} from 'lucide-react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {
+  Ban,
+  Edit3,
+  Eye,
+  FileText,
+  Plus,
+  Printer,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {PrintDocumentModal} from '../components/PrintDocumentModal';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {formatDateID, formatRupiah, todayInputDate} from '../services/security';
-import type {PaginatedResult} from '../types/apotek';
+import type {
+  PaginatedResult,
+  PurchaseOrderPrintData,
+  PurchaseReturnPrintData,
+} from '../types/apotek';
+
+interface PlanOptionRow {
+  planID: string | number;
+  Tanggal: string;
+  ProdukID: string | number;
+  KodeProduk: string;
+  NamaProduk: string;
+  Barcode?: string;
+  SupplierID: string | number;
+  SupplierNama: string;
+  SatuanID?: string | number;
+  QtyRencana: number;
+  SisaStok: number;
+  HargaBeli: number;
+  Status?: string;
+}
+
+interface PoOptionRow {
+  ID: string | number;
+  NoPesanan: string;
+  Tanggal: string;
+  SupplierID: string | number;
+  SupplierNama: string;
+  PlanID?: string | number;
+  ProdukID: string | number;
+  KodeProduk: string;
+  NamaProduk: string;
+  Qty: number;
+  SatuanID?: string | number;
+  HargaBeli: number;
+  Status: string;
+}
+
+interface GroupedPo {
+  NoPesanan: string;
+  Tanggal: string;
+  SupplierID: string;
+  SupplierNama: string;
+  Status: string;
+  Total: number;
+  items: PoOptionRow[];
+}
+
+interface InvoiceReturnOption {
+  invoiceID: string | number;
+  Tanggal: string;
+  NoFaktur: string;
+  NoPesanan?: string;
+  ProdukID: string | number;
+  KodeProduk: string;
+  NamaProduk: string;
+  SupplierID: string | number;
+  SupplierNama: string;
+  SatuanID?: string | number;
+  NoBatch: string;
+  QtyFaktur: number;
+  SisaBatch: number;
+  Expired: string;
+  HargaBeli: number;
+}
+
+interface PurchaseCartRow {
+  ProdukID: string;
+  NamaProduk: string;
+  SupplierID: string;
+  SupplierNama: string;
+  SatuanID?: string | number;
+  NoBatch: string;
+  Expired: string;
+  LokasiDetail: string;
+  Qty: number;
+  HargaBeli: number;
+  NoPesanan?: string;
+}
+
+interface PurchaseReturnCartRow {
+  ProdukID: string;
+  NamaProduk: string;
+  SupplierID: string;
+  SatuanID?: string | number;
+  NoBatch: string;
+  Expired: string;
+  Qty: number;
+  SisaBatch: number;
+  HargaBeli: number;
+  Alasan: string;
+}
+
+interface GroupedDoc {
+  docNo: string;
+  refNo: string;
+  tanggal: string;
+  supplier: string;
+  status: string;
+  total: number;
+  items: Array<Record<string, unknown>>;
+}
 
 export const PembelianPage: React.FC<{
   mode: 'rencana' | 'pesanan' | 'pembelian' | 'returBeli';
 }> = ({mode}) => {
-  const {data, showToast, askConfirm, refreshBootstrap} = useApotek();
+  const {
+    data,
+    purchaseReturnPresetInvoice,
+    clearPurchaseReturnPreset,
+    openPurchaseReturnFromInvoice,
+    showToast,
+    askConfirm,
+    refreshBootstrap,
+    refreshSidebarCounts,
+  } = useApotek();
 
-  // Shared transaction list
-  const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
   const [loading, setLoading] = useState(false);
 
   // Rencana Pembelian state
   const [planDate, setPlanDate] = useState(todayInputDate());
   const [planProdId, setPlanProdId] = useState('');
+  const [planCurrentStock, setPlanCurrentStock] = useState<number | null>(null);
   const [planSupplierId, setPlanSupplierId] = useState('');
   const [planQty, setPlanQty] = useState('1');
   const [planPrice, setPlanPrice] = useState('0');
   const [planBusy, setPlanBusy] = useState(false);
+  const [planRows, setPlanRows] = useState<PlanOptionRow[]>([]);
+  const [planStatusFilter, setPlanStatusFilter] = useState<'ALL' | 'RENCANA' | 'DIPESAN'>('ALL');
+  const [planSearch, setPlanSearch] = useState('');
+  const [editPlanModal, setEditPlanModal] = useState<{id: string; nama: string; qty: string} | null>(
+    null,
+  );
+
+  // Pesanan Pembelian (PO) state
+  const [poTab, setPoTab] = useState<'create' | 'history'>('create');
+  const [openPlanOptions, setOpenPlanOptions] = useState<PlanOptionRow[]>([]);
+  const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
+  const [customPoNo, setCustomPoNo] = useState('');
+  const [poCreateBusy, setPoCreateBusy] = useState(false);
+  const [poRows, setPoRows] = useState<PoOptionRow[]>([]);
+  const [poStatusFilter, setPoStatusFilter] = useState('ALL');
+  const [poSearch, setPoSearch] = useState('');
+  const [detailPo, setDetailPo] = useState<GroupedPo | null>(null);
 
   // Faktur Pembelian state
   const [invDate, setInvDate] = useState(todayInputDate());
   const [invNo, setInvNo] = useState('');
+  const [invNoPesanan, setInvNoPesanan] = useState('');
   const [invSupplierId, setInvSupplierId] = useState('');
-  const [invItems, setInvItems] = useState<
-    Array<{ProdukID: string; NoBatch: string; Expired: string; Qty: number; HargaBeli: number}>
-  >([{ProdukID: '', NoBatch: '', Expired: '', Qty: 1, HargaBeli: 0}]);
+  const [invLineProdId, setInvLineProdId] = useState('');
+  const [invLineBatch, setInvLineBatch] = useState('');
+  const [invLineExp, setInvLineExp] = useState('');
+  const [invLineLoc, setInvLineLoc] = useState('');
+  const [invLineQty, setInvLineQty] = useState('1');
+  const [invLinePrice, setInvLinePrice] = useState('0');
+  const [invCart, setInvCart] = useState<PurchaseCartRow[]>([]);
   const [invBusy, setInvBusy] = useState(false);
+  const [selesaiPoList, setSelesaiPoList] = useState<GroupedPo[]>([]);
+  const [txRows, setTxRows] = useState<Array<Record<string, unknown>>>([]);
+  const [detailDoc, setDetailDoc] = useState<GroupedDoc | null>(null);
 
-  // PO Options
-  const [poList, setPoList] = useState<Array<Record<string, unknown>>>([]);
+  // Retur Pembelian state
+  const [retDate, setRetDate] = useState(todayInputDate());
+  const [retNo, setRetNo] = useState('');
+  const [retInvoiceNo, setRetInvoiceNo] = useState('');
+  const [invoiceReturnOptions, setInvoiceReturnOptions] = useState<InvoiceReturnOption[]>([]);
+  const [selectedInvOptionIdx, setSelectedInvOptionIdx] = useState('');
+  const [retQty, setRetQty] = useState('1');
+  const [retPrice, setRetPrice] = useState('0');
+  const [retAlasan, setRetAlasan] = useState('');
+  const [retCart, setRetCart] = useState<PurchaseReturnCartRow[]>([]);
+  const [retBusy, setRetBusy] = useState(false);
+
+  // Print preview modal
+  const [poPrintData, setPoPrintData] = useState<PurchaseOrderPrintData | null>(null);
+  const [retPrintData, setRetPrintData] = useState<PurchaseReturnPrintData | null>(null);
+
+  const productById = useMemo(
+    () => new Map((data?.master?.produk || []).map((p) => [String(p.ID), p])),
+    [data],
+  );
+  const supplierById = useMemo(
+    () => new Map((data?.master?.supplier || []).map((s) => [String(s.ID), s])),
+    [data],
+  );
+
+  // Consume preset invoice when jumping from Pembelian Faktur detail
+  useEffect(() => {
+    if (mode === 'returBeli' && purchaseReturnPresetInvoice) {
+      setRetInvoiceNo(purchaseReturnPresetInvoice);
+      clearPurchaseReturnPreset();
+    }
+  }, [mode, purchaseReturnPresetInvoice, clearPurchaseReturnPreset]);
 
   const loadList = useCallback(async () => {
     setLoading(true);
     try {
-      if (mode === 'pesanan') {
-        const res = await apotekApi.call<Array<Record<string, unknown>>>('getPurchaseOrderOptions');
-        setPoList(Array.isArray(res) ? res : []);
-      } else {
-        const type =
-          mode === 'rencana' ? 'plan' : mode === 'pembelian' ? 'purchase' : 'purchaseReturn';
-        const res = await apotekApi.call<PaginatedResult<Record<string, unknown>>>(
-          'getTransactionsPage',
-          type,
-          1,
-          25,
-          {},
-        );
-        setRows(Array.isArray(res?.rows) ? res.rows : []);
+      if (mode === 'rencana') {
+        const res = await apotekApi.call<PlanOptionRow[]>('getPurchaseInvoicePlanOptions');
+        setPlanRows(Array.isArray(res) ? res : []);
+      } else if (mode === 'pesanan') {
+        const [plans, orders] = await Promise.all([
+          apotekApi.call<PlanOptionRow[]>('getPurchasePlanOptions'),
+          apotekApi.call<PoOptionRow[]>('getPurchaseOrderOptions'),
+        ]);
+        setOpenPlanOptions(Array.isArray(plans) ? plans : []);
+        setPoRows(Array.isArray(orders) ? orders : []);
+      } else if (mode === 'pembelian') {
+        const [orders, tx] = await Promise.all([
+          apotekApi.call<PoOptionRow[]>('getPurchaseOrderOptions'),
+          apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+            'getTransactionsPage',
+            'purchase',
+            1,
+            30,
+            {},
+          ),
+        ]);
+        const poMap = new Map<string, GroupedPo>();
+        (Array.isArray(orders) ? orders : [])
+          .filter((x) => String(x.Status || '').toUpperCase() === 'SELESAI')
+          .forEach((r) => {
+            const key = String(r.NoPesanan || '');
+            if (!key) return;
+            if (!poMap.has(key)) {
+              poMap.set(key, {
+                NoPesanan: key,
+                Tanggal: String(r.Tanggal || ''),
+                SupplierID: String(r.SupplierID || ''),
+                SupplierNama: String(r.SupplierNama || r.SupplierID || '-'),
+                Status: String(r.Status || ''),
+                Total: 0,
+                items: [],
+              });
+            }
+            const g = poMap.get(key)!;
+            g.Total += Number(r.Qty || 0) * Number(r.HargaBeli || 0);
+            g.items.push(r);
+          });
+        setSelesaiPoList(Array.from(poMap.values()));
+        setTxRows(Array.isArray(tx?.rows) ? tx.rows : []);
+      } else if (mode === 'returBeli') {
+        const [opts, tx] = await Promise.all([
+          apotekApi.call<InvoiceReturnOption[]>('getPurchaseInvoiceOptions'),
+          apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+            'getTransactionsPage',
+            'purchaseReturn',
+            1,
+            30,
+            {},
+          ),
+        ]);
+        setInvoiceReturnOptions(Array.isArray(opts) ? opts : []);
+        setTxRows(Array.isArray(tx?.rows) ? tx.rows : []);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat data pembelian.', 'error');
@@ -62,6 +281,27 @@ export const PembelianPage: React.FC<{
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  const handlePlanProductChange = async (pid: string) => {
+    setPlanProdId(pid);
+    const prod = productById.get(pid);
+    if (prod) {
+      setPlanPrice(String(prod.HargaBeli || 0));
+      setPlanCurrentStock(prod.Stok ?? null);
+    } else {
+      setPlanCurrentStock(null);
+    }
+    if (pid) {
+      try {
+        const detail = await apotekApi.call<{Stok?: number}>('getProductDetail', pid);
+        if (detail && detail.Stok !== undefined) {
+          setPlanCurrentStock(Number(detail.Stok));
+        }
+      } catch {
+        // Keep cached value
+      }
+    }
+  };
 
   const submitPlan = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,6 +320,7 @@ export const PembelianPage: React.FC<{
       });
       showToast('Rencana pembelian berhasil disimpan.');
       setPlanProdId('');
+      setPlanCurrentStock(null);
       setPlanQty('1');
       void loadList();
     } catch (err) {
@@ -89,11 +330,203 @@ export const PembelianPage: React.FC<{
     }
   };
 
+  const saveEditedPlanQty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editPlanModal) return;
+    const qty = Number(editPlanModal.qty || 0);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      showToast('Kuantitas harus lebih dari nol.', 'warning');
+      return;
+    }
+    try {
+      await apotekApi.call('updatePurchasePlanQty', editPlanModal.id, qty);
+      showToast('Qty rencana diperbarui.');
+      setEditPlanModal(null);
+      void loadList();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengubah qty rencana.', 'error');
+    }
+  };
+
+  const handleDeletePlan = async (planId: string | number, nama: string) => {
+    const ok = await askConfirm({
+      title: 'Hapus Rencana Pembelian',
+      message: `Hapus rencana pembelian untuk ${nama}?`,
+      confirmText: 'Hapus',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await apotekApi.call('deletePurchasePlan', String(planId));
+      showToast('Rencana pembelian dihapus.');
+      setSelectedPlanIds((prev) => prev.filter((id) => id !== String(planId)));
+      void loadList();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus rencana.', 'error');
+    }
+  };
+
+  const filteredPlans = useMemo(() => {
+    const q = planSearch.trim().toLowerCase();
+    return planRows.filter((r) => {
+      const st = String(r.Status || 'RENCANA').toUpperCase();
+      if (planStatusFilter !== 'ALL' && st !== planStatusFilter) return false;
+      if (!q) return true;
+      return [r.NamaProduk, r.KodeProduk, r.SupplierNama].some((v) =>
+        String(v || '').toLowerCase().includes(q),
+      );
+    });
+  }, [planRows, planStatusFilter, planSearch]);
+
+  const groupedPos = useMemo<GroupedPo[]>(() => {
+    const map = new Map<string, GroupedPo>();
+    poRows.forEach((r) => {
+      const key = String(r.NoPesanan || '-');
+      if (!map.has(key)) {
+        map.set(key, {
+          NoPesanan: key,
+          Tanggal: String(r.Tanggal || ''),
+          SupplierID: String(r.SupplierID || ''),
+          SupplierNama: String(r.SupplierNama || r.SupplierID || '-'),
+          Status: String(r.Status || 'DIPESAN').toUpperCase(),
+          Total: 0,
+          items: [],
+        });
+      }
+      const g = map.get(key)!;
+      g.Total += Number(r.Qty || 0) * Number(r.HargaBeli || 0);
+      g.items.push(r);
+    });
+    const q = poSearch.trim().toLowerCase();
+    return Array.from(map.values()).filter((g) => {
+      if (poStatusFilter !== 'ALL' && g.Status !== poStatusFilter) return false;
+      if (!q) return true;
+      return (
+        g.NoPesanan.toLowerCase().includes(q) ||
+        g.SupplierNama.toLowerCase().includes(q) ||
+        g.items.some((it) => String(it.NamaProduk || '').toLowerCase().includes(q))
+      );
+    });
+  }, [poRows, poStatusFilter, poSearch]);
+
+  const handleCreatePo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPlanIds.length) {
+      showToast('Pilih minimal satu item rencana pembelian.', 'warning');
+      return;
+    }
+    setPoCreateBusy(true);
+    try {
+      await apotekApi.call('createPurchaseOrders', selectedPlanIds, customPoNo.trim());
+      showToast('Surat Pesanan Pembelian (PO) berhasil dibuat.');
+      setSelectedPlanIds([]);
+      setCustomPoNo('');
+      setPoTab('history');
+      void refreshSidebarCounts();
+      void loadList();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal membuat pesanan pembelian.', 'error');
+    } finally {
+      setPoCreateBusy(false);
+    }
+  };
+
+  const handlePrintPo = async (noPesanan: string, currentStatus: string) => {
+    try {
+      const d = await apotekApi.call<PurchaseOrderPrintData>('getPurchaseOrderPrintData', noPesanan);
+      if (currentStatus === 'DIPESAN') {
+        await apotekApi.call('setPurchaseOrderStatus', noPesanan, 'SELESAI');
+        void refreshSidebarCounts();
+        void loadList();
+      }
+      setPoPrintData(d);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyiapkan surat pesanan.', 'error');
+    }
+  };
+
+  const handleCancelPo = async (noPesanan: string) => {
+    const ok = await askConfirm({
+      title: 'Batalkan Pesanan Pembelian',
+      message: `Batalkan PO ${noPesanan}? Item rencana akan dikembalikan ke antrean RENCANA.`,
+      confirmText: 'Ya, Batalkan',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await apotekApi.call('setPurchaseOrderStatus', noPesanan, 'DIBATALKAN');
+      showToast(`PO ${noPesanan} dibatalkan.`);
+      void refreshSidebarCounts();
+      void loadList();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal membatalkan PO.', 'error');
+    }
+  };
+
+  // Purchase Invoice helpers
+  const selectedSelesaiPo = useMemo(
+    () => selesaiPoList.find((po) => po.NoPesanan === invNoPesanan) || null,
+    [selesaiPoList, invNoPesanan],
+  );
+
+  const onSelectInvPo = (noPo: string) => {
+    setInvNoPesanan(noPo);
+    const po = selesaiPoList.find((x) => x.NoPesanan === noPo);
+    if (po) {
+      setInvSupplierId(po.SupplierID);
+      if (po.items.length) {
+        const first = po.items[0];
+        setInvLineProdId(String(first.ProdukID));
+        setInvLineQty(String(first.Qty));
+        setInvLinePrice(String(first.HargaBeli));
+      }
+    }
+  };
+
+  const addInvoiceItemToCart = () => {
+    if (!invSupplierId || !invLineProdId) {
+      showToast('Supplier dan Produk wajib dipilih.', 'warning');
+      return;
+    }
+    if (!invLineBatch.trim() || !invLineExp || !invLineLoc.trim()) {
+      showToast('No. Batch, Tanggal Kadaluarsa, dan Lokasi Penyimpanan wajib diisi.', 'warning');
+      return;
+    }
+    const qty = Number(invLineQty || 0);
+    const harga = Number(invLinePrice || 0);
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(harga) || harga < 0) {
+      showToast('Qty harus > 0 dan Harga Beli tidak valid.', 'warning');
+      return;
+    }
+    const prod = productById.get(invLineProdId);
+    const sup = supplierById.get(invSupplierId);
+    setInvCart((prev) => [
+      ...prev,
+      {
+        ProdukID: invLineProdId,
+        NamaProduk: prod?.NamaProduk || invLineProdId,
+        SupplierID: invSupplierId,
+        SupplierNama: sup?.Nama || invSupplierId,
+        SatuanID: prod?.SatuanID,
+        NoBatch: invLineBatch.trim(),
+        Expired: invLineExp,
+        LokasiDetail: invLineLoc.trim(),
+        Qty: qty,
+        HargaBeli: harga,
+        NoPesanan: invNoPesanan,
+      },
+    ]);
+    setInvLineProdId('');
+    setInvLineBatch('');
+    setInvLineExp('');
+    setInvLineLoc('');
+    setInvLineQty('1');
+  };
+
   const submitPurchaseInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    const validItems = invItems.filter((x) => x.ProdukID && x.Qty > 0);
-    if (!invSupplierId || !invNo.trim() || !validItems.length) {
-      showToast('Lengkapi Supplier, No. Faktur, dan minimal 1 item produk.', 'warning');
+    if (!invNo.trim() || !invCart.length) {
+      showToast('Isi Nomor Faktur dan tambahkan minimal 1 item batch ke daftar.', 'warning');
       return;
     }
     setInvBusy(true);
@@ -101,13 +534,26 @@ export const PembelianPage: React.FC<{
       await apotekApi.call('savePurchase', {
         tanggal: invDate,
         noFaktur: invNo.trim(),
-        supplierId: invSupplierId,
-        items: validItems,
+        noPesanan: invNoPesanan,
+        idempotencyKey: `PB_${invNo.trim()}_${Date.now()}`,
+        items: invCart.map((x) => ({
+          ProdukID: x.ProdukID,
+          SupplierID: x.SupplierID,
+          SatuanID: x.SatuanID,
+          NoBatch: x.NoBatch,
+          Expired: x.Expired,
+          LokasiDetail: x.LokasiDetail,
+          Qty: x.Qty,
+          HargaBeli: x.HargaBeli,
+          NoPesanan: x.NoPesanan || invNoPesanan,
+        })),
       });
       showToast('Faktur pembelian berhasil diposting dan stok bertambah.');
       setInvNo('');
-      setInvItems([{ProdukID: '', NoBatch: '', Expired: '', Qty: 1, HargaBeli: 0}]);
+      setInvNoPesanan('');
+      setInvCart([]);
       await refreshBootstrap();
+      void refreshSidebarCounts();
       void loadList();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan faktur.', 'error');
@@ -116,118 +562,174 @@ export const PembelianPage: React.FC<{
     }
   };
 
-  const updatePOStatus = async (noPesanan: string, status: string) => {
-    const ok = await askConfirm({
-      title: 'Ubah Status Pesanan',
-      message: `Ubah status pesanan ${noPesanan} menjadi ${status}?`,
+  const groupedTxDocs = useMemo<GroupedDoc[]>(() => {
+    if (mode !== 'pembelian' && mode !== 'returBeli') return [];
+    const map = new Map<string, GroupedDoc>();
+    txRows.forEach((r) => {
+      const docNo = String(
+        mode === 'pembelian' ? r.NoFaktur || r.ID || '-' : r.NoRetur || r.ID || '-',
+      );
+      if (!map.has(docNo)) {
+        const sup = supplierById.get(String(r.SupplierID || ''));
+        map.set(docNo, {
+          docNo,
+          refNo: String(mode === 'pembelian' ? r.NoPesanan || '-' : r.NoFaktur || '-'),
+          tanggal: String(r.Tanggal || ''),
+          supplier: String(r.SupplierNama || sup?.Nama || r.SupplierID || '-'),
+          status: String(r.Status || 'POSTED').toUpperCase(),
+          total: 0,
+          items: [],
+        });
+      }
+      const g = map.get(docNo)!;
+      const prod = productById.get(String(r.ProdukID || ''));
+      g.total += Number(r.Total ?? Number(r.Qty || 0) * Number(r.HargaBeli || 0));
+      g.items.push({
+        ...r,
+        NamaProduk: prod?.NamaProduk || r.NamaProduk || r.ProdukID || 'Produk',
+      });
     });
-    if (!ok) return;
+    return Array.from(map.values());
+  }, [mode, txRows, productById, supplierById]);
+
+  // Purchase Return helpers
+  const uniqueInvoiceNumbers = useMemo(() => {
+    const map = new Map<string, {noFaktur: string; supplier: string; tanggal: string}>();
+    invoiceReturnOptions.forEach((opt) => {
+      if (!map.has(opt.NoFaktur)) {
+        map.set(opt.NoFaktur, {
+          noFaktur: opt.NoFaktur,
+          supplier: opt.SupplierNama,
+          tanggal: opt.Tanggal,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [invoiceReturnOptions]);
+
+  const batchesForSelectedInvoice = useMemo(
+    () => invoiceReturnOptions.filter((opt) => opt.NoFaktur === retInvoiceNo),
+    [invoiceReturnOptions, retInvoiceNo],
+  );
+
+  const addPurchaseReturnToCart = () => {
+    const opt = batchesForSelectedInvoice[Number(selectedInvOptionIdx)];
+    if (!opt) {
+      showToast('Pilih produk & batch dari faktur terlebih dahulu.', 'warning');
+      return;
+    }
+    const qty = Number(retQty || 0);
+    const harga = Number(retPrice || 0);
+    if (!Number.isFinite(qty) || qty <= 0 || qty > opt.SisaBatch) {
+      showToast(`Qty retur harus antara 1 dan ${opt.SisaBatch}.`, 'warning');
+      return;
+    }
+    setRetCart((prev) => [
+      ...prev,
+      {
+        ProdukID: String(opt.ProdukID),
+        NamaProduk: opt.NamaProduk,
+        SupplierID: String(opt.SupplierID),
+        SatuanID: opt.SatuanID,
+        NoBatch: opt.NoBatch,
+        Expired: opt.Expired,
+        Qty: qty,
+        SisaBatch: opt.SisaBatch,
+        HargaBeli: harga,
+        Alasan: retAlasan.trim() || 'Retur pembelian ke supplier',
+      },
+    ]);
+    setSelectedInvOptionIdx('');
+    setRetQty('1');
+    setRetAlasan('');
+  };
+
+  const submitPurchaseReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!retInvoiceNo || !retCart.length) {
+      showToast('Pilih Nomor Faktur dan tambahkan minimal 1 item retur.', 'warning');
+      return;
+    }
+    setRetBusy(true);
     try {
-      await apotekApi.call('setPurchaseOrderStatus', noPesanan, status);
-      showToast(`Status PO ${noPesanan} diperbarui.`);
+      await apotekApi.call('savePurchaseReturn', {
+        tanggal: retDate,
+        noRetur: retNo.trim(),
+        noFaktur: retInvoiceNo,
+        idempotencyKey: `RB_${retInvoiceNo}_${Date.now()}`,
+        items: retCart.map((x) => ({
+          ProdukID: x.ProdukID,
+          SupplierID: x.SupplierID,
+          SatuanID: x.SatuanID,
+          NoBatch: x.NoBatch,
+          Expired: x.Expired,
+          Qty: x.Qty,
+          HargaBeli: x.HargaBeli,
+          Alasan: x.Alasan,
+        })),
+      });
+      showToast('Retur pembelian berhasil diposting dan stok batch berkurang.');
+      setRetNo('');
+      setRetInvoiceNo('');
+      setRetCart([]);
+      await refreshBootstrap();
       void loadList();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal mengubah status PO.', 'error');
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan retur pembelian.', 'error');
+    } finally {
+      setRetBusy(false);
+    }
+  };
+
+  const handlePrintPurchaseReturn = async (noRetur: string) => {
+    try {
+      const d = await apotekApi.call<PurchaseReturnPrintData>('getPurchaseReturnPrintData', noRetur);
+      setRetPrintData(d);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memuat blanko retur.', 'error');
     }
   };
 
   return (
     <div className="space-y-6">
       {mode === 'rencana' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Tambah Rencana Pembelian
-          </h2>
-          <form onSubmit={submitPlan} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <input
-              type="date"
-              value={planDate}
-              onChange={(e) => setPlanDate(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-            />
-            <select
-              value={planProdId}
-              onChange={(e) => {
-                const id = e.target.value;
-                setPlanProdId(id);
-                const prod = (data?.master?.produk || []).find((p) => String(p.ID) === id);
-                if (prod) setPlanPrice(String(prod.HargaBeli || 0));
-              }}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+        <>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Tambah Rencana Pembelian
+            </h2>
+            <form
+              onSubmit={submitPlan}
+              className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
             >
-              <option value="">Pilih Produk...</option>
-              {(data?.master?.produk || []).map((p) => (
-                <option key={String(p.ID)} value={String(p.ID)}>
-                  {p.NamaProduk}
-                </option>
-              ))}
-            </select>
-            <select
-              value={planSupplierId}
-              onChange={(e) => setPlanSupplierId(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-            >
-              <option value="">Pilih Supplier...</option>
-              {(data?.master?.supplier || []).map((s) => (
-                <option key={String(s.ID)} value={String(s.ID)}>
-                  {s.Nama}
-                </option>
-              ))}
-            </select>
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="number"
-                min={1}
-                value={planQty}
-                onChange={(e) => setPlanQty(e.target.value)}
-                placeholder="Qty"
-                className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-              />
-              <input
-                type="number"
-                min={0}
-                value={planPrice}
-                onChange={(e) => setPlanPrice(e.target.value)}
-                placeholder="Harga"
-                className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={planBusy}
-              className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
-            >
-              {planBusy ? 'Menyimpan...' : 'Simpan Rencana'}
-            </button>
-          </form>
-        </section>
-      )}
-
-      {mode === 'pembelian' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Input Faktur Pembelian Masuk
-          </h2>
-          <form onSubmit={submitPurchaseInvoice} className="mt-4 space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <input
                 type="date"
-                value={invDate}
-                onChange={(e) => setInvDate(e.target.value)}
+                value={planDate}
+                onChange={(e) => setPlanDate(e.target.value)}
                 className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
               />
-              <input
-                type="text"
-                required
-                value={invNo}
-                onChange={(e) => setInvNo(e.target.value)}
-                placeholder="Nomor Faktur Supplier"
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-              />
+              <div>
+                <select
+                  value={planProdId}
+                  onChange={(e) => void handlePlanProductChange(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="">Pilih Produk...</option>
+                  {(data?.master?.produk || []).map((p) => (
+                    <option key={String(p.ID)} value={String(p.ID)}>
+                      {p.NamaProduk} ({p.KodeProduk})
+                    </option>
+                  ))}
+                </select>
+                {planProdId && (
+                  <div className="mt-1 text-[11px] font-semibold text-cyan-700 dark:text-cyan-400">
+                    Sisa Stok Saat Ini: {planCurrentStock ?? 0} unit
+                  </div>
+                )}
+              </div>
               <select
-                required
-                value={invSupplierId}
-                onChange={(e) => setInvSupplierId(e.target.value)}
+                value={planSupplierId}
+                onChange={(e) => setPlanSupplierId(e.target.value)}
                 className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Pilih Supplier...</option>
@@ -237,236 +739,1104 @@ export const PembelianPage: React.FC<{
                   </option>
                 ))}
               </select>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  value={planQty}
+                  onChange={(e) => setPlanQty(e.target.value)}
+                  placeholder="Qty"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={planPrice}
+                  onChange={(e) => setPlanPrice(e.target.value)}
+                  placeholder="Harga"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={planBusy}
+                className="h-fit rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+              >
+                {planBusy ? 'Menyimpan...' : 'Simpan Rencana'}
+              </button>
+            </form>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Daftar Rencana Pembelian ({filteredPlans.length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Estimasi nilai:{' '}
+                  <strong className="font-mono text-cyan-700 dark:text-cyan-400">
+                    {formatRupiah(
+                      filteredPlans.reduce(
+                        (n, r) => n + Number(r.QtyRencana || 0) * Number(r.HargaBeli || 0),
+                        0,
+                      ),
+                    )}
+                  </strong>
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={planSearch}
+                    onChange={(e) => setPlanSearch(e.target.value)}
+                    placeholder="Cari produk/supplier..."
+                    className="rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <select
+                  value={planStatusFilter}
+                  onChange={(e) =>
+                    setPlanStatusFilter(e.target.value as 'ALL' | 'RENCANA' | 'DIPESAN')
+                  }
+                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="ALL">Semua Status</option>
+                  <option value="RENCANA">RENCANA</option>
+                  <option value="DIPESAN">DIPESAN</option>
+                </select>
+              </div>
             </div>
 
-            <div className="space-y-2">
-              {invItems.map((item, idx) => (
-                <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-6">
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2.5 pr-3 font-semibold">Tanggal</th>
+                    <th className="py-2.5 pr-3 font-semibold">Produk</th>
+                    <th className="py-2.5 pr-3 font-semibold">Supplier</th>
+                    <th className="py-2.5 pr-3 text-right font-semibold">Sisa Stok</th>
+                    <th className="py-2.5 pr-3 text-right font-semibold">Qty Rencana</th>
+                    <th className="py-2.5 pr-3 text-right font-semibold">Est. Subtotal</th>
+                    <th className="py-2.5 pr-3 font-semibold">Status</th>
+                    <th className="py-2.5 text-right font-semibold">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-500">
+                        Memuat rencana pembelian...
+                      </td>
+                    </tr>
+                  ) : filteredPlans.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-500">
+                        Tidak ada rencana pembelian.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPlans.map((r) => {
+                      const st = String(r.Status || 'RENCANA').toUpperCase();
+                      return (
+                        <tr key={String(r.planID)}>
+                          <td className="py-2.5 pr-3 font-mono">{formatDateID(r.Tanggal)}</td>
+                          <td className="py-2.5 pr-3 font-semibold">{r.NamaProduk}</td>
+                          <td className="py-2.5 pr-3">{r.SupplierNama}</td>
+                          <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                            {r.SisaStok}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
+                            {r.QtyRencana}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                            {formatRupiah(Number(r.QtyRencana) * Number(r.HargaBeli))}
+                          </td>
+                          <td className="py-2.5 pr-3 font-semibold text-cyan-700 dark:text-cyan-400">
+                            {st}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            {st === 'RENCANA' && (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditPlanModal({
+                                      id: String(r.planID),
+                                      nama: r.NamaProduk,
+                                      qty: String(r.QtyRencana),
+                                    })
+                                  }
+                                  title="Edit Qty"
+                                  className="rounded-lg border border-slate-200 p-1 text-slate-600 hover:bg-slate-100 dark:border-slate-700"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeletePlan(r.planID, r.NamaProduk)}
+                                  title="Hapus Rencana"
+                                  className="rounded-lg border border-rose-200 p-1 text-rose-600 hover:bg-rose-50 dark:border-rose-900"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+
+      {mode === 'pesanan' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPoTab('create')}
+                className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                  poTab === 'create'
+                    ? 'bg-cyan-700 text-white'
+                    : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                }`}
+              >
+                Buat Pesanan dari Rencana ({openPlanOptions.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPoTab('history')}
+                className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                  poTab === 'history'
+                    ? 'bg-cyan-700 text-white'
+                    : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                }`}
+              >
+                Riwayat Surat Pesanan ({groupedPos.length})
+              </button>
+            </div>
+          </div>
+
+          {poTab === 'create' ? (
+            <form onSubmit={handleCreatePo} className="mt-4 space-y-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="w-full max-w-xs">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    No. Surat Pesanan (Opsional, otomatis jika kosong)
+                  </label>
+                  <input
+                    type="text"
+                    value={customPoNo}
+                    onChange={(e) => setCustomPoNo(e.target.value)}
+                    placeholder="Contoh: SP-2026-001"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!selectedPlanIds.length || poCreateBusy}
+                  className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  {poCreateBusy
+                    ? 'Membuat Pesanan...'
+                    : `Buat Surat Pesanan (${selectedPlanIds.length} dipilih)`}
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
+                    <tr>
+                      <th className="w-10 px-3 py-2.5 text-center">
+                        <input
+                          type="checkbox"
+                          checked={
+                            openPlanOptions.length > 0 &&
+                            selectedPlanIds.length === openPlanOptions.length
+                          }
+                          onChange={(e) =>
+                            setSelectedPlanIds(
+                              e.target.checked
+                                ? openPlanOptions.map((p) => String(p.planID))
+                                : [],
+                            )
+                          }
+                        />
+                      </th>
+                      <th className="px-3 py-2.5 font-semibold">Tanggal</th>
+                      <th className="px-3 py-2.5 font-semibold">Produk</th>
+                      <th className="px-3 py-2.5 font-semibold">Supplier</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Qty</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Subtotal</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {openPlanOptions.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                          Tidak ada Rencana Pembelian berstatus RENCANA yang siap dipesan.
+                        </td>
+                      </tr>
+                    ) : (
+                      openPlanOptions.map((p) => {
+                        const id = String(p.planID);
+                        const checked = selectedPlanIds.includes(id);
+                        return (
+                          <tr key={id}>
+                            <td className="px-3 py-2 text-center">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setSelectedPlanIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, id]
+                                      : prev.filter((x) => x !== id),
+                                  )
+                                }
+                              />
+                            </td>
+                            <td className="px-3 py-2 font-mono">{formatDateID(p.Tanggal)}</td>
+                            <td className="px-3 py-2 font-semibold">{p.NamaProduk}</td>
+                            <td className="px-3 py-2">{p.SupplierNama}</td>
+                            <td className="px-3 py-2 text-right font-mono font-bold tabular-nums">
+                              {p.QtyRencana}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono tabular-nums">
+                              {formatRupiah(Number(p.QtyRencana) * Number(p.HargaBeli))}
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditPlanModal({
+                                    id,
+                                    nama: p.NamaProduk,
+                                    qty: String(p.QtyRencana),
+                                  })
+                                }
+                                className="rounded-lg border border-slate-200 p-1 text-slate-600 dark:border-slate-700"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </form>
+          ) : (
+            <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="search"
+                  value={poSearch}
+                  onChange={(e) => setPoSearch(e.target.value)}
+                  placeholder="Cari No. PO, supplier, atau obat..."
+                  className="min-w-[220px] flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+                <select
+                  value={poStatusFilter}
+                  onChange={(e) => setPoStatusFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="ALL">Semua Status</option>
+                  <option value="DIPESAN">DIPESAN</option>
+                  <option value="SELESAI">SELESAI</option>
+                  <option value="POSTED">POSTED</option>
+                  <option value="DIBATALKAN">DIBATALKAN</option>
+                </select>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2.5 pr-3 font-semibold">No. Pesanan</th>
+                      <th className="py-2.5 pr-3 font-semibold">Tanggal</th>
+                      <th className="py-2.5 pr-3 font-semibold">Supplier</th>
+                      <th className="py-2.5 pr-3 text-right font-semibold">Item</th>
+                      <th className="py-2.5 pr-3 text-right font-semibold">Total Estimasi</th>
+                      <th className="py-2.5 pr-3 font-semibold">Status</th>
+                      <th className="py-2.5 text-right font-semibold">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {loading ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                          Memuat daftar PO...
+                        </td>
+                      </tr>
+                    ) : groupedPos.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                          Belum ada pesanan pembelian.
+                        </td>
+                      </tr>
+                    ) : (
+                      groupedPos.map((po) => (
+                        <tr key={po.NoPesanan}>
+                          <td className="py-2.5 pr-3 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
+                            {po.NoPesanan}
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono">{formatDateID(po.Tanggal)}</td>
+                          <td className="py-2.5 pr-3">{po.SupplierNama}</td>
+                          <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                            {po.items.length}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
+                            {formatRupiah(po.Total)}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`font-semibold ${
+                                po.Status === 'DIBATALKAN'
+                                  ? 'text-rose-600'
+                                  : po.Status === 'DIPESAN'
+                                    ? 'text-amber-600'
+                                    : 'text-emerald-600'
+                              }`}
+                            >
+                              {po.Status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setDetailPo(po)}
+                                title="Detail PO"
+                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                              </button>
+                              {po.Status !== 'DIBATALKAN' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handlePrintPo(po.NoPesanan, po.Status)}
+                                  title="Cetak Surat Pesanan"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                                >
+                                  <Printer className="h-3 w-3" />
+                                  <span>Cetak SP</span>
+                                </button>
+                              )}
+                              {po.Status === 'DIPESAN' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCancelPo(po.NoPesanan)}
+                                  title="Batalkan PO"
+                                  className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-900"
+                                >
+                                  <Ban className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {mode === 'pembelian' && (
+        <>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Input Faktur Pembelian Masuk
+            </h2>
+            <form onSubmit={submitPurchaseInvoice} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    Tanggal Faktur
+                  </label>
+                  <input
+                    type="date"
+                    value={invDate}
+                    onChange={(e) => setInvDate(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    Nomor Faktur Supplier
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={invNo}
+                    onChange={(e) => setInvNo(e.target.value)}
+                    placeholder="Contoh: INV-2026-01"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    Referensi Surat Pesanan (SELESAI)
+                  </label>
                   <select
-                    value={item.ProdukID}
-                    onChange={(e) => {
-                      const next = [...invItems];
-                      const pid = e.target.value;
-                      const prod = (data?.master?.produk || []).find((p) => String(p.ID) === pid);
-                      next[idx] = {
-                        ...next[idx],
-                        ProdukID: pid,
-                        HargaBeli: prod ? Number(prod.HargaBeli || 0) : next[idx].HargaBeli,
-                      };
-                      setInvItems(next);
-                    }}
-                    className="sm:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    value={invNoPesanan}
+                    onChange={(e) => onSelectInvPo(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                   >
-                    <option value="">Pilih Produk...</option>
-                    {(data?.master?.produk || []).map((p) => (
-                      <option key={String(p.ID)} value={String(p.ID)}>
-                        {p.NamaProduk}
+                    <option value="">Pembelian Langsung (Tanpa PO)</option>
+                    {selesaiPoList.map((po) => (
+                      <option key={po.NoPesanan} value={po.NoPesanan}>
+                        {po.NoPesanan} — {po.SupplierNama} ({po.items.length} item)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    Supplier
+                  </label>
+                  <select
+                    required
+                    value={invSupplierId}
+                    onChange={(e) => setInvSupplierId(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">Pilih Supplier...</option>
+                    {(data?.master?.supplier || []).map((s) => (
+                      <option key={String(s.ID)} value={String(s.ID)}>
+                        {s.Nama}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {selectedSelesaiPo && (
+                <div className="rounded-xl border border-cyan-200 bg-cyan-50/40 p-3 text-xs dark:border-cyan-900 dark:bg-cyan-950/20">
+                  <div className="font-bold text-slate-800 dark:text-slate-200">
+                    Item pada PO {selectedSelesaiPo.NoPesanan} (klik untuk muat ke formulir batch):
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {selectedSelesaiPo.items.map((it, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          setInvLineProdId(String(it.ProdukID));
+                          setInvLineQty(String(it.Qty));
+                          setInvLinePrice(String(it.HargaBeli));
+                        }}
+                        className="rounded-lg border border-cyan-300 bg-white px-2.5 py-1 font-semibold text-cyan-800 hover:bg-cyan-50 dark:border-cyan-800 dark:bg-slate-900 dark:text-cyan-300"
+                      >
+                        {it.NamaProduk} ({it.Qty})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 p-3 sm:grid-cols-2 lg:grid-cols-6 dark:border-slate-800">
+                <select
+                  value={invLineProdId}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    setInvLineProdId(pid);
+                    const p = productById.get(pid);
+                    if (p) setInvLinePrice(String(p.HargaBeli || 0));
+                  }}
+                  className="lg:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="">Pilih Produk...</option>
+                  {(data?.master?.produk || []).map((p) => (
+                    <option key={String(p.ID)} value={String(p.ID)}>
+                      {p.NamaProduk} ({p.KodeProduk})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={invLineBatch}
+                  onChange={(e) => setInvLineBatch(e.target.value)}
+                  placeholder="No. Batch (wajib)"
+                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+                <input
+                  type="date"
+                  value={invLineExp}
+                  onChange={(e) => setInvLineExp(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+                <input
+                  type="text"
+                  value={invLineLoc}
+                  onChange={(e) => setInvLineLoc(e.target.value)}
+                  placeholder="Lokasi Rak / Kotak"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    min={1}
+                    value={invLineQty}
+                    onChange={(e) => setInvLineQty(e.target.value)}
+                    placeholder="Qty"
+                    className="w-20 rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={invLinePrice}
+                    onChange={(e) => setInvLinePrice(e.target.value)}
+                    placeholder="Harga"
+                    className="min-w-0 flex-1 rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={addInvoiceItemToCart}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-400"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tambahkan ke Daftar Faktur</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={!invCart.length || invBusy}
+                  className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  {invBusy
+                    ? 'Memposting...'
+                    : `Posting Faktur (${invCart.length} item · ${formatRupiah(
+                        invCart.reduce((n, x) => n + x.Qty * x.HargaBeli, 0),
+                      )})`}
+                </button>
+              </div>
+
+              {invCart.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">Produk</th>
+                        <th className="px-3 py-2 font-semibold">Batch / Exp</th>
+                        <th className="px-3 py-2 font-semibold">Lokasi</th>
+                        <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                        <th className="px-3 py-2 text-right font-semibold">Harga Beli</th>
+                        <th className="px-3 py-2 text-right font-semibold">Subtotal</th>
+                        <th className="px-3 py-2 text-right font-semibold">Hapus</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {invCart.map((it, idx) => (
+                        <tr key={idx}>
+                          <td className="px-3 py-2 font-semibold">{it.NamaProduk}</td>
+                          <td className="px-3 py-2 font-mono">
+                            {it.NoBatch} · {formatDateID(it.Expired)}
+                          </td>
+                          <td className="px-3 py-2">{it.LokasiDetail}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">{it.Qty}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            {formatRupiah(it.HargaBeli)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-bold tabular-nums">
+                            {formatRupiah(it.Qty * it.HargaBeli)}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setInvCart((prev) => prev.filter((_, i) => i !== idx))}
+                              className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </form>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Riwayat Faktur Pembelian
+            </h3>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2.5 pr-3 font-semibold">Tanggal</th>
+                    <th className="py-2.5 pr-3 font-semibold">No. Faktur</th>
+                    <th className="py-2.5 pr-3 font-semibold">No. PO</th>
+                    <th className="py-2.5 pr-3 font-semibold">Supplier</th>
+                    <th className="py-2.5 pr-3 text-right font-semibold">Item</th>
+                    <th className="py-2.5 pr-3 text-right font-semibold">Total</th>
+                    <th className="py-2.5 text-right font-semibold">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-500">
+                        Memuat riwayat faktur...
+                      </td>
+                    </tr>
+                  ) : groupedTxDocs.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-500">
+                        Belum ada faktur pembelian.
+                      </td>
+                    </tr>
+                  ) : (
+                    groupedTxDocs.map((doc) => (
+                      <tr key={doc.docNo}>
+                        <td className="py-2.5 pr-3 font-mono">{formatDateID(doc.tanggal)}</td>
+                        <td className="py-2.5 pr-3 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
+                          {doc.docNo}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-slate-500">{doc.refNo}</td>
+                        <td className="py-2.5 pr-3">{doc.supplier}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                          {doc.items.length}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
+                          {formatRupiah(doc.total)}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setDetailDoc(doc)}
+                              title="Detail Faktur"
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openPurchaseReturnFromInvoice(doc.docNo)}
+                              title="Buat Retur Pembelian"
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 px-2.5 py-1 text-[11px] font-semibold text-amber-700"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>Retur</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+
+      {mode === 'returBeli' && (
+        <>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Input Retur Pembelian Multi-Item
+            </h2>
+            <form onSubmit={submitPurchaseReturn} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    Tanggal Retur
+                  </label>
+                  <input
+                    type="date"
+                    value={retDate}
+                    onChange={(e) => setRetDate(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    Nomor Retur (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={retNo}
+                    onChange={(e) => setRetNo(e.target.value)}
+                    placeholder="Otomatis jika dikosongkan"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    Nomor Faktur Pembelian
+                  </label>
+                  <select
+                    required
+                    value={retInvoiceNo}
+                    onChange={(e) => {
+                      setRetInvoiceNo(e.target.value);
+                      setSelectedInvOptionIdx('');
+                      setRetCart([]);
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">Pilih Faktur...</option>
+                    {uniqueInvoiceNumbers.map((inv) => (
+                      <option key={inv.noFaktur} value={inv.noFaktur}>
+                        {inv.noFaktur} — {inv.supplier} ({formatDateID(inv.tanggal)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {retInvoiceNo && (
+                <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 p-3 sm:grid-cols-2 lg:grid-cols-5 dark:border-slate-800">
+                  <select
+                    value={selectedInvOptionIdx}
+                    onChange={(e) => {
+                      const idxStr = e.target.value;
+                      setSelectedInvOptionIdx(idxStr);
+                      const opt = batchesForSelectedInvoice[Number(idxStr)];
+                      if (opt) {
+                        setRetPrice(String(opt.HargaBeli));
+                        setRetQty(String(Math.min(1, opt.SisaBatch)));
+                      }
+                    }}
+                    className="lg:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">Pilih Produk &amp; Batch dari Faktur...</option>
+                    {batchesForSelectedInvoice.map((b, i) => (
+                      <option key={`${b.invoiceID}_${b.NoBatch}`} value={String(i)}>
+                        {b.NamaProduk} · Batch {b.NoBatch} (Sisa {b.SisaBatch})
                       </option>
                     ))}
                   </select>
                   <input
-                    type="text"
-                    value={item.NoBatch}
-                    onChange={(e) => {
-                      const next = [...invItems];
-                      next[idx] = {...next[idx], NoBatch: e.target.value};
-                      setInvItems(next);
-                    }}
-                    placeholder="No. Batch"
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                  <input
-                    type="date"
-                    value={item.Expired}
-                    onChange={(e) => {
-                      const next = [...invItems];
-                      next[idx] = {...next[idx], Expired: e.target.value};
-                      setInvItems(next);
-                    }}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    type="number"
+                    min={1}
+                    value={retQty}
+                    onChange={(e) => setRetQty(e.target.value)}
+                    placeholder="Qty Retur"
+                    className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
                   />
                   <input
                     type="number"
-                    min={1}
-                    value={item.Qty}
-                    onChange={(e) => {
-                      const next = [...invItems];
-                      next[idx] = {...next[idx], Qty: Number(e.target.value)};
-                      setInvItems(next);
-                    }}
-                    placeholder="Qty"
+                    min={0}
+                    value={retPrice}
+                    onChange={(e) => setRetPrice(e.target.value)}
+                    placeholder="Harga Retur"
                     className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
                   />
-                  <div className="flex gap-1.5">
-                    <input
-                      type="number"
-                      min={0}
-                      value={item.HargaBeli}
-                      onChange={(e) => {
-                        const next = [...invItems];
-                        next[idx] = {...next[idx], HargaBeli: Number(e.target.value)};
-                        setInvItems(next);
-                      }}
-                      placeholder="Harga"
-                      className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                    />
-                    {invItems.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setInvItems((prev) => prev.filter((_, i) => i !== idx))}
-                        className="rounded-xl border border-rose-200 px-2.5 text-rose-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
+                  <input
+                    type="text"
+                    value={retAlasan}
+                    onChange={(e) => setRetAlasan(e.target.value)}
+                    placeholder="Alasan retur..."
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
                 </div>
-              ))}
-            </div>
+              )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={!retInvoiceNo}
+                  onClick={addPurchaseReturnToCart}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold text-cyan-700 disabled:opacity-40 dark:border-cyan-500 dark:text-cyan-400"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tambah ke Daftar Retur</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={!retCart.length || retBusy}
+                  className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  {retBusy
+                    ? 'Memposting...'
+                    : `Posting Retur Pembelian (${retCart.length} item)`}
+                </button>
+              </div>
+
+              {retCart.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">Produk</th>
+                        <th className="px-3 py-2 font-semibold">Batch</th>
+                        <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                        <th className="px-3 py-2 text-right font-semibold">Harga</th>
+                        <th className="px-3 py-2 font-semibold">Alasan</th>
+                        <th className="px-3 py-2 text-right font-semibold">Hapus</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {retCart.map((it, idx) => (
+                        <tr key={idx}>
+                          <td className="px-3 py-2 font-semibold">{it.NamaProduk}</td>
+                          <td className="px-3 py-2 font-mono">{it.NoBatch}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            {it.Qty} / {it.SisaBatch}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            {formatRupiah(it.HargaBeli)}
+                          </td>
+                          <td className="px-3 py-2 text-slate-500">{it.Alasan}</td>
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))}
+                              className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </form>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Riwayat Retur Pembelian
+            </h3>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2.5 pr-3 font-semibold">Tanggal</th>
+                    <th className="py-2.5 pr-3 font-semibold">No. Retur</th>
+                    <th className="py-2.5 pr-3 font-semibold">No. Faktur</th>
+                    <th className="py-2.5 pr-3 font-semibold">Supplier</th>
+                    <th className="py-2.5 pr-3 text-right font-semibold">Total</th>
+                    <th className="py-2.5 text-right font-semibold">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                        Memuat riwayat retur pembelian...
+                      </td>
+                    </tr>
+                  ) : groupedTxDocs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                        Belum ada retur pembelian.
+                      </td>
+                    </tr>
+                  ) : (
+                    groupedTxDocs.map((doc) => (
+                      <tr key={doc.docNo}>
+                        <td className="py-2.5 pr-3 font-mono">{formatDateID(doc.tanggal)}</td>
+                        <td className="py-2.5 pr-3 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
+                          {doc.docNo}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono">{doc.refNo}</td>
+                        <td className="py-2.5 pr-3">{doc.supplier}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
+                          {formatRupiah(doc.total)}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setDetailDoc(doc)}
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handlePrintPurchaseReturn(doc.docNo)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                            >
+                              <FileText className="h-3 w-3" />
+                              <span>Blanko</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+
+      {editPlanModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={saveEditedPlanQty}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">Ubah Qty Rencana</h3>
               <button
                 type="button"
-                onClick={() =>
-                  setInvItems((prev) => [
-                    ...prev,
-                    {ProdukID: '', NoBatch: '', Expired: '', Qty: 1, HargaBeli: 0},
-                  ])
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold"
+                onClick={() => setEditPlanModal(null)}
+                className="text-slate-400"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Tambah Baris</span>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">{editPlanModal.nama}</p>
+            <input
+              type="number"
+              min={1}
+              required
+              value={editPlanModal.qty}
+              onChange={(e) => setEditPlanModal({...editPlanModal, qty: e.target.value})}
+              className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditPlanModal(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+              >
+                Batal
               </button>
               <button
                 type="submit"
-                disabled={invBusy}
-                className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
               >
-                {invBusy ? 'Memposting...' : 'Posting Faktur Pembelian'}
+                Simpan Qty
               </button>
             </div>
           </form>
-        </section>
+        </div>
       )}
 
-      {/* List Section */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-          {mode === 'pesanan'
-            ? 'Daftar Pesanan Pembelian (PO)'
-            : mode === 'rencana'
-              ? 'Daftar Rencana Pembelian'
-              : mode === 'pembelian'
-                ? 'Riwayat Faktur Pembelian'
-                : 'Riwayat Retur Pembelian'}
-        </h3>
-
-        <div className="mt-3 overflow-x-auto">
-          {mode === 'pesanan' ? (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                <tr>
-                  <th className="py-2.5 pr-3 font-semibold">No. Pesanan</th>
-                  <th className="py-2.5 pr-3 font-semibold">Tanggal</th>
-                  <th className="py-2.5 pr-3 font-semibold">Supplier</th>
-                  <th className="py-2.5 pr-3 text-right font-semibold">Total</th>
-                  <th className="py-2.5 pr-3 font-semibold">Status</th>
-                  <th className="py-2.5 text-right font-semibold">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {loading ? (
+      {detailPo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h3 className="text-sm font-bold">Detail Surat Pesanan · {detailPo.NoPesanan}</h3>
+              <button type="button" onClick={() => setDetailPo(null)} className="text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 text-xs text-slate-500">
+              Supplier: <strong>{detailPo.SupplierNama}</strong> · Tanggal:{' '}
+              <strong>{formatDateID(detailPo.Tanggal)}</strong> · Status:{' '}
+              <strong>{detailPo.Status}</strong>
+            </div>
+            <div className="mt-3 max-h-64 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">
-                      Memuat pesanan pembelian...
-                    </td>
+                    <th className="py-2 pr-2 font-semibold">Produk</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
+                    <th className="py-2 text-right font-semibold">Subtotal</th>
                   </tr>
-                ) : poList.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">
-                      Belum ada pesanan pembelian.
-                    </td>
-                  </tr>
-                ) : (
-                  poList.map((po, idx) => {
-                    const noPo = String(po.NoPesanan || '-');
-                    const status = String(po.Status || 'DIPESAN').toUpperCase();
-                    return (
-                      <tr key={idx}>
-                        <td className="py-2.5 pr-3 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
-                          {noPo}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono">{formatDateID(po.Tanggal)}</td>
-                        <td className="py-2.5 pr-3">{String(po.SupplierNama || '-')}</td>
-                        <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
-                          {formatRupiah(po.Total)}
-                        </td>
-                        <td className="py-2.5 pr-3 font-semibold">{status}</td>
-                        <td className="py-2.5 text-right">
-                          {status === 'DIPESAN' && (
-                            <button
-                              type="button"
-                              onClick={() => void updatePOStatus(noPo, 'SELESAI')}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white"
-                            >
-                              <CheckCircle2 className="h-3 w-3" />
-                              <span>Tandai Selesai</span>
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          ) : (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                <tr>
-                  <th className="py-2.5 pr-3 font-semibold">Tanggal</th>
-                  <th className="py-2.5 pr-3 font-semibold">Nomor / Referensi</th>
-                  <th className="py-2.5 pr-3 font-semibold">Supplier / Produk</th>
-                  <th className="py-2.5 pr-3 text-right font-semibold">Total / Harga</th>
-                  <th className="py-2.5 font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {loading ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-500">
-                      Memuat riwayat...
-                    </td>
-                  </tr>
-                ) : rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-500">
-                      Belum ada data transaksi.
-                    </td>
-                  </tr>
-                ) : (
-                  rows.map((r, idx) => (
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {detailPo.items.map((it, idx) => (
                     <tr key={idx}>
-                      <td className="py-2.5 pr-3 font-mono">{formatDateID(r.Tanggal)}</td>
-                      <td className="py-2.5 pr-3 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
-                        {String(r.NoFaktur || r.NoRetur || r.ID || '-')}
+                      <td className="py-2 pr-2 font-semibold">{it.NamaProduk}</td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums">{it.Qty}</td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                        {formatRupiah(it.HargaBeli)}
                       </td>
-                      <td className="py-2.5 pr-3">
-                        {String(r.SupplierNama || r.NamaProduk || r.SupplierID || '-')}
+                      <td className="py-2 text-right font-mono font-bold tabular-nums">
+                        {formatRupiah(Number(it.Qty) * Number(it.HargaBeli))}
                       </td>
-                      <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
-                        {formatRupiah(r.Total ?? r.HargaBeli)}
-                      </td>
-                      <td className="py-2.5 font-semibold">{String(r.Status || 'AKTIF')}</td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
-      </section>
+      )}
+
+      {detailDoc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h3 className="text-sm font-bold">
+                Detail {mode === 'pembelian' ? 'Faktur Pembelian' : 'Retur Pembelian'} ·{' '}
+                {detailDoc.docNo}
+              </h3>
+              <button type="button" onClick={() => setDetailDoc(null)} className="text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 text-xs text-slate-500">
+              Supplier: <strong>{detailDoc.supplier}</strong> · Tanggal:{' '}
+              <strong>{formatDateID(detailDoc.tanggal)}</strong> · Ref:{' '}
+              <strong className="font-mono">{detailDoc.refNo}</strong>
+            </div>
+            <div className="mt-3 max-h-64 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2 pr-2 font-semibold">Produk</th>
+                    <th className="py-2 pr-2 font-semibold">Batch</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
+                    <th className="py-2 text-right font-semibold">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {detailDoc.items.map((it, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2 pr-2 font-semibold">{String(it.NamaProduk)}</td>
+                      <td className="py-2 pr-2 font-mono">{String(it.NoBatch || '-')}</td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                        {Number(it.Qty || 0)}
+                      </td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                        {formatRupiah(it.HargaBeli || 0)}
+                      </td>
+                      <td className="py-2 text-right font-mono font-bold tabular-nums">
+                        {formatRupiah(it.Total ?? Number(it.Qty || 0) * Number(it.HargaBeli || 0))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <PrintDocumentModal
+        poData={poPrintData}
+        returnData={retPrintData}
+        onClose={() => {
+          setPoPrintData(null);
+          setRetPrintData(null);
+        }}
+      />
     </div>
   );
 };

@@ -1,26 +1,88 @@
-import React, {useCallback, useEffect, useState} from 'react';
-import {Download, Printer, Save} from 'lucide-react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  Archive,
+  Download,
+  ImagePlus,
+  Printer,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
-import {exportRowsToCsv, formatRupiah} from '../services/security';
+import {
+  exportRowsToCsv,
+  formatNumberID,
+  formatRupiah,
+  sanitizeImageSrc,
+} from '../services/security';
 import type {ApotekProfile, ReportPreviewResponse} from '../types/apotek';
+
+interface AuditBackupFileRow {
+  id: string;
+  name: string;
+  created?: string;
+  size?: string;
+  type?: string;
+}
+
+interface AuditRetentionInfo {
+  retentionDays: number;
+  activeCount?: number;
+  warningCount?: number;
+  lastRun?: string;
+  lastBackup?: string;
+}
 
 export const LaporanConfigPage: React.FC<{
   mode: 'laporan' | 'profilApotek' | 'pengaturan' | 'printerStruk' | 'auditLog';
 }> = ({mode}) => {
-  const {data, showToast, refreshBootstrap, receiptPrefs, saveReceiptPrefs} = useApotek();
+  const {
+    user,
+    data,
+    hasFeature,
+    showToast,
+    askConfirm,
+    refreshBootstrap,
+    refreshProfileStatus,
+    receiptPrefs,
+    saveReceiptPrefs,
+  } = useApotek();
+
+  const isOwner = Boolean(user?.isLicenseOwner);
 
   // Laporan state
+  const reportOptions = useMemo(
+    () =>
+      [
+        {value: 'stock', label: 'Laporan Persediaan', feat: 'reportPersediaan'},
+        {value: 'stockcard', label: 'Kartu Stok', feat: 'reportKartuStok'},
+        {value: 'finance', label: 'Keuangan (Laba-Rugi)', feat: 'reportLabaRugi'},
+        {value: 'sales', label: 'Laporan Penjualan', feat: 'reportPenjualan'},
+        {value: 'purchase', label: 'Laporan Pembelian', feat: 'reportPembelian'},
+        {value: 'negative', label: 'Stok Negatif', feat: 'reportStokNegatif'},
+        {value: 'expired', label: 'Stok Kadaluarsa', feat: 'reportStokKadaluarsa'},
+        {value: 'returns', label: 'Laporan Retur', feat: 'reportRetur'},
+        {value: 'pricehistory', label: 'Riwayat Harga', feat: 'reportPriceHistory'},
+      ].filter((opt) => hasFeature(opt.feat)),
+    [hasFeature],
+  );
+
   const [repType, setRepType] = useState('stock');
   const [repFrom, setRepFrom] = useState('');
   const [repTo, setRepTo] = useState('');
   const [repProduct, setRepProduct] = useState('');
+  const [repPage, setRepPage] = useState(1);
   const [repData, setRepData] = useState<ReportPreviewResponse | null>(null);
   const [repLoading, setRepLoading] = useState(false);
 
-  // Profil Apotek state
+  // Profil Apotek 3-tab state
+  const [profTab, setProfTab] = useState<'basic' | 'license' | 'pharmacist'>('basic');
   const [profForm, setProfForm] = useState<ApotekProfile>({});
   const [profSaving, setProfSaving] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Pajak & Diskon state
   const [taxPercent, setTaxPercent] = useState(0);
@@ -31,33 +93,79 @@ export const LaporanConfigPage: React.FC<{
   const [rcptDraft, setRcptDraft] = useState(receiptPrefs);
 
   // Audit Log state
+  const [auditTab, setAuditTab] = useState<'logs' | 'retention'>('logs');
   const [auditRows, setAuditRows] = useState<Array<Record<string, unknown>>>([]);
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditUserFilter, setAuditUserFilter] = useState('');
+  const [auditActionFilter, setAuditActionFilter] = useState('');
   const [auditLoading, setAuditLoading] = useState(false);
-
-  const loadReport = useCallback(async () => {
-    if (mode !== 'laporan') return;
-    setRepLoading(true);
-    try {
-      const res = await apotekApi.call<ReportPreviewResponse>(
-        'getReportPreview',
-        repType,
-        repFrom,
-        repTo,
-        repProduct,
-        1,
-        50,
-      );
-      setRepData(res);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal memuat laporan.', 'error');
-    } finally {
-      setRepLoading(false);
-    }
-  }, [mode, repType, repFrom, repTo, repProduct, showToast]);
+  const [retentionInfo, setRetentionInfo] = useState<AuditRetentionInfo | null>(null);
+  const [retentionDays, setRetentionDays] = useState(90);
+  const [backupFiles, setBackupFiles] = useState<AuditBackupFileRow[]>([]);
+  const [retentionBusy, setRetentionBusy] = useState(false);
+  const restoreAuditRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (mode === 'laporan') void loadReport();
+    if (
+      mode === 'laporan' &&
+      reportOptions.length &&
+      !reportOptions.some((o) => o.value === repType)
+    ) {
+      setRepType(reportOptions[0].value);
+    }
+  }, [mode, reportOptions, repType]);
+
+  const loadReport = useCallback(
+    async (targetPage = repPage) => {
+      if (mode !== 'laporan') return;
+      setRepLoading(true);
+      try {
+        const res = await apotekApi.call<ReportPreviewResponse>(
+          'getReportPreview',
+          repType,
+          repFrom,
+          repTo,
+          repProduct,
+          targetPage,
+          50,
+        );
+        setRepData(res);
+        setRepPage(Number(res?.page || targetPage));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal memuat laporan.', 'error');
+      } finally {
+        setRepLoading(false);
+      }
+    },
+    [mode, repType, repFrom, repTo, repProduct, repPage, showToast],
+  );
+
+  const loadAuditAll = useCallback(async () => {
+    if (mode !== 'auditLog') return;
+    setAuditLoading(true);
+    try {
+      const [logsRes, retRes, backupsRes] = await Promise.all([
+        apotekApi.call<{rows?: Array<Record<string, unknown>>}>('getAuditLogs', 500),
+        apotekApi.call<AuditRetentionInfo>('getAuditLogRetentionSettings').catch(() => null),
+        apotekApi.call<{rows?: AuditBackupFileRow[]}>('listAuditLogBackups').catch(() => ({
+          rows: [],
+        })),
+      ]);
+      setAuditRows(Array.isArray(logsRes?.rows) ? logsRes.rows : []);
+      if (retRes) {
+        setRetentionInfo(retRes);
+        setRetentionDays(Number(retRes.retentionDays || 90));
+      }
+      setBackupFiles(Array.isArray(backupsRes?.rows) ? backupsRes.rows : []);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Audit log hanya untuk Admin.', 'error');
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [mode, showToast]);
+
+  useEffect(() => {
+    if (mode === 'laporan') void loadReport(1);
     if (mode === 'profilApotek') {
       apotekApi
         .call<ApotekProfile>('getApotekProfile')
@@ -73,17 +181,8 @@ export const LaporanConfigPage: React.FC<{
         })
         .catch(() => {});
     }
-    if (mode === 'auditLog') {
-      setAuditLoading(true);
-      apotekApi
-        .call<{rows?: Array<Record<string, unknown>>}>('getAuditLogs', 500)
-        .then((res) => setAuditRows(Array.isArray(res?.rows) ? res.rows : []))
-        .catch((err) =>
-          showToast(err instanceof Error ? err.message : 'Audit log hanya untuk Admin.', 'error'),
-        )
-        .finally(() => setAuditLoading(false));
-    }
-  }, [mode, loadReport, showToast]);
+    if (mode === 'auditLog') void loadAuditAll();
+  }, [mode, loadReport, loadAuditAll]);
 
   const downloadServerReport = async (fmt: 'pdf' | 'xlsx') => {
     try {
@@ -103,11 +202,141 @@ export const LaporanConfigPage: React.FC<{
       const a = document.createElement('a');
       a.href = url;
       a.download = file.name;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       showToast(`Laporan ${fmt.toUpperCase()} berhasil diunduh.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal membuat file laporan.', 'error');
+    }
+  };
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+      showToast('Format logo harus PNG, JPG, atau WebP.', 'warning');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Ukuran logo maksimal 2 MB.', 'warning');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (sanitizeImageSrc(dataUrl)) {
+        setProfForm((prev) => ({...prev, logoData: dataUrl, logoName: file.name}));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const required: Array<{
+      key: keyof ApotekProfile;
+      label: string;
+      tab: 'basic' | 'license' | 'pharmacist';
+    }> = [
+      {key: 'namaApotek', label: 'Nama Apotek', tab: 'basic'},
+      {key: 'alamat', label: 'Alamat Lengkap', tab: 'basic'},
+      {key: 'provinsi', label: 'Provinsi', tab: 'basic'},
+      {key: 'kabupaten', label: 'Kabupaten / Kota', tab: 'basic'},
+      {key: 'kecamatan', label: 'Kecamatan', tab: 'basic'},
+      {key: 'kelurahan', label: 'Kelurahan', tab: 'basic'},
+      {key: 'apotekerNama', label: 'Nama Apoteker Penanggung Jawab', tab: 'pharmacist'},
+      {key: 'nomorSIPA', label: 'Nomor SIPA', tab: 'pharmacist'},
+    ];
+    const missingItem = required.find((r) => !String(profForm[r.key] || '').trim());
+    if (missingItem) {
+      setProfTab(missingItem.tab);
+      showToast(`Kolom wajib "${missingItem.label}" belum diisi.`, 'warning');
+      return;
+    }
+
+    setProfSaving(true);
+    try {
+      await apotekApi.call('saveApotekProfile', profForm);
+      showToast('Profil apotek berhasil disimpan.');
+      await refreshBootstrap();
+      await refreshProfileStatus();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan profil.', 'error');
+    } finally {
+      setProfSaving(false);
+    }
+  };
+
+  const handleDownloadAuditBackup = async (file: AuditBackupFileRow) => {
+    try {
+      const res = await apotekApi.call<{name: string; data: unknown}>(
+        'getAuditLogBackupFile',
+        file.id,
+      );
+      const blob = new Blob([JSON.stringify(res.data, null, 2)], {type: 'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.name || file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengunduh cadangan audit.', 'error');
+    }
+  };
+
+  const handleDeleteAuditBackup = async (file: AuditBackupFileRow) => {
+    try {
+      const preview = await apotekApi.call<{
+        name: string;
+        size?: string;
+        created?: string;
+      }>('getAuditLogBackupDeletePreview', file.id);
+      const ok = await askConfirm({
+        title: 'Hapus Cadangan Audit Log',
+        message: `Pindahkan file "${preview.name}" (${preview.size || ''}, ${preview.created || ''}) ke Sampah Google Drive?`,
+        confirmText: 'Ya, Hapus Cadangan',
+        danger: true,
+      });
+      if (!ok) return;
+      await apotekApi.call('confirmDeleteAuditLogBackup', file.id, 'YA, LANJUTKAN');
+      showToast(`File cadangan ${preview.name} dipindahkan ke Sampah.`);
+      void loadAuditAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menghapus cadangan audit.', 'error');
+    }
+  };
+
+  const handleRestoreAuditFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const ok = await askConfirm({
+        title: 'Pulihkan Audit Log',
+        message: `Pulihkan log aktivitas dari file "${file.name}" ke sheet Audit Log? Duplikasi ID dilewati otomatis.`,
+      });
+      if (!ok) return;
+      setRetentionBusy(true);
+      const res = await apotekApi.call<{restored?: number; skipped?: number}>(
+        'restoreAuditLogBackup',
+        parsed,
+      );
+      showToast(
+        `Pemulihan selesai: ${res.restored || 0} baris dipulihkan (${res.skipped || 0} duplikasi dilewati).`,
+      );
+      void loadAuditAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'File cadangan audit tidak valid.', 'error');
+    } finally {
+      setRetentionBusy(false);
     }
   };
 
@@ -115,6 +344,7 @@ export const LaporanConfigPage: React.FC<{
     const rows = repData?.rows || [];
     const headers = repData?.headers || [];
     const currencyCols = new Set(repData?.currencyIndexes || []);
+    const isPriceHistory = repType === 'pricehistory';
 
     return (
       <div className="space-y-4">
@@ -122,18 +352,17 @@ export const LaporanConfigPage: React.FC<{
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <select
               value={repType}
-              onChange={(e) => setRepType(e.target.value)}
+              onChange={(e) => {
+                setRepType(e.target.value);
+                setRepPage(1);
+              }}
               className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
             >
-              <option value="stock">Laporan Persediaan</option>
-              <option value="stockcard">Kartu Stok</option>
-              <option value="finance">Keuangan (Laba-Rugi)</option>
-              <option value="sales">Laporan Penjualan</option>
-              <option value="purchase">Laporan Pembelian</option>
-              <option value="negative">Stok Negatif</option>
-              <option value="expired">Stok Kadaluarsa</option>
-              <option value="returns">Laporan Retur</option>
-              <option value="pricehistory">Riwayat Harga</option>
+              {reportOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
             <input
               type="date"
@@ -161,36 +390,68 @@ export const LaporanConfigPage: React.FC<{
             </select>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void downloadServerReport('pdf')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Unduh PDF</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void downloadServerReport('xlsx')}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Unduh Excel</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                exportRowsToCsv(
-                  `laporan-${repType}.csv`,
-                  headers,
-                  rows as Array<Array<unknown>>,
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
-            >
-              <span>Ekspor CSV</span>
-            </button>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void downloadServerReport('pdf')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Unduh PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadServerReport('xlsx')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Unduh Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  exportRowsToCsv(
+                    `laporan-${repType}.csv`,
+                    headers,
+                    rows as Array<Array<unknown>>,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+              >
+                <span>Ekspor CSV</span>
+              </button>
+            </div>
+
+            {repData && (
+              <div className="flex flex-wrap gap-2 text-xs font-semibold tabular-nums">
+                {repData.totalProducts != null && (
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
+                    {formatNumberID(repData.totalProducts)} Produk
+                  </span>
+                )}
+                {repData.totalAssets != null && (
+                  <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    Aset: {formatRupiah(repData.totalAssets)}
+                  </span>
+                )}
+                {repData.totalSales != null && (
+                  <span className="rounded-lg bg-cyan-50 px-2.5 py-1 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">
+                    Penjualan: {formatRupiah(repData.totalSales)}
+                  </span>
+                )}
+                {repData.totalPurchase != null && (
+                  <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300">
+                    Pembelian: {formatRupiah(repData.totalPurchase)}
+                  </span>
+                )}
+                {repData.totalLoss != null && (
+                  <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+                    Kerugian: {formatRupiah(repData.totalLoss)}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="mt-4 overflow-x-auto">
@@ -202,34 +463,91 @@ export const LaporanConfigPage: React.FC<{
                       {h}
                     </th>
                   ))}
+                  {isPriceHistory && <th className="py-2.5 pr-3 font-semibold">Tren</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {repLoading ? (
                   <tr>
-                    <td colSpan={Math.max(1, headers.length)} className="py-8 text-center text-slate-500">
+                    <td
+                      colSpan={Math.max(1, headers.length + (isPriceHistory ? 1 : 0))}
+                      className="py-8 text-center text-slate-500"
+                    >
                       Memuat pratinjau laporan...
                     </td>
                   </tr>
                 ) : rows.length === 0 ? (
                   <tr>
-                    <td colSpan={Math.max(1, headers.length)} className="py-8 text-center text-slate-500">
+                    <td
+                      colSpan={Math.max(1, headers.length + (isPriceHistory ? 1 : 0))}
+                      className="py-8 text-center text-slate-500"
+                    >
                       Tidak ada baris laporan untuk filter ini.
                     </td>
                   </tr>
                 ) : (
-                  rows.slice(0, 100).map((r, rIdx) => (
-                    <tr key={rIdx}>
-                      {r.map((cell, cIdx) => (
-                        <td key={cIdx} className="py-2.5 pr-3 font-mono tabular-nums">
-                          {currencyCols.has(cIdx) ? formatRupiah(cell) : String(cell ?? '-')}
-                        </td>
-                      ))}
-                    </tr>
-                  ))
+                  rows.slice(0, 100).map((r, rIdx) => {
+                    const oldVal = Number(r[2] || 0);
+                    const newVal = Number(r[3] || 0);
+                    const trend =
+                      !isPriceHistory || !Number.isFinite(oldVal) || !Number.isFinite(newVal)
+                        ? ''
+                        : newVal > oldVal
+                          ? '↗ Naik'
+                          : newVal < oldVal
+                            ? '↘ Turun'
+                            : '→ Tetap';
+                    return (
+                      <tr key={rIdx}>
+                        {r.map((cell, cIdx) => (
+                          <td key={cIdx} className="py-2.5 pr-3 font-mono tabular-nums">
+                            {currencyCols.has(cIdx) ? formatRupiah(cell) : String(cell ?? '-')}
+                          </td>
+                        ))}
+                        {isPriceHistory && (
+                          <td
+                            className={`py-2.5 pr-3 font-semibold ${
+                              trend.startsWith('↗')
+                                ? 'text-rose-600'
+                                : trend.startsWith('↘')
+                                  ? 'text-emerald-600'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {trend}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
+          </div>
+
+          <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
+            <span>
+              Total {formatNumberID(repData?.totalRows ?? rows.length)} baris · Halaman {repPage} /{' '}
+              {Math.max(1, Number(repData?.totalPages || 1))}
+            </span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={repPage <= 1}
+                onClick={() => void loadReport(repPage - 1)}
+                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={repPage >= Math.max(1, Number(repData?.totalPages || 1))}
+                onClick={() => void loadReport(repPage + 1)}
+                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+              >
+                Next
+              </button>
+            </div>
           </div>
         </section>
       </div>
@@ -237,60 +555,189 @@ export const LaporanConfigPage: React.FC<{
   }
 
   if (mode === 'profilApotek') {
+    const safeLogo = sanitizeImageSrc(profForm.logoData);
     return (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Profil &amp; Perizinan Apotek
-        </h2>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setProfSaving(true);
-            try {
-              await apotekApi.call('saveApotekProfile', profForm);
-              showToast('Profil apotek berhasil disimpan.');
-              await refreshBootstrap();
-            } catch (err) {
-              showToast(err instanceof Error ? err.message : 'Gagal menyimpan profil.', 'error');
-            } finally {
-              setProfSaving(false);
-            }
-          }}
-          className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2"
-        >
-          {[
-            ['namaApotek', 'Nama Apotek *'],
-            ['provinsi', 'Provinsi *'],
-            ['kabupaten', 'Kabupaten / Kota *'],
-            ['kecamatan', 'Kecamatan *'],
-            ['kelurahan', 'Kelurahan *'],
-            ['nomorSIA', 'Nomor SIA (Opsional)'],
-            ['apotekerNama', 'Apoteker Penanggung Jawab *'],
-            ['nomorSIPA', 'Nomor SIPA *'],
-          ].map(([key, label]) => (
-            <div key={key}>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {label}
-              </label>
-              <input
-                value={String(profForm[key as keyof ApotekProfile] || '')}
-                onChange={(e) => setProfForm({...profForm, [key]: e.target.value})}
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-              />
-            </div>
-          ))}
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Alamat Lengkap *
-            </label>
-            <textarea
-              rows={2}
-              value={profForm.alamat || ''}
-              onChange={(e) => setProfForm({...profForm, alamat: e.target.value})}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-            />
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              Profil &amp; Perizinan Apotek
+            </h2>
+            <p className="text-xs text-slate-500">
+              Kolom bertanda <span className="text-rose-600">*</span> wajib dilengkapi agar transaksi
+              dan dokumen resmi dapat diterbitkan.
+            </p>
           </div>
-          <div className="sm:col-span-2">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ['basic', 'Informasi Dasar'],
+                ['license', 'Perizinan Apotek'],
+                ['pharmacist', 'Apoteker Penanggung Jawab'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setProfTab(k)}
+                className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+                  profTab === k
+                    ? 'bg-cyan-700 text-white'
+                    : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveProfile} className="mt-5 space-y-5">
+          {profTab === 'basic' && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2 flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+                <div className="flex h-16 w-28 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
+                  {safeLogo ? (
+                    <img
+                      src={safeLogo}
+                      alt="Logo Apotek"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-slate-400">Belum ada logo</span>
+                  )}
+                </div>
+                <div>
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleLogoUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>Unggah Logo Apotek (Maks 2 MB)</span>
+                  </button>
+                  {profForm.logoName && (
+                    <p className="mt-1 text-[11px] text-slate-500">File: {profForm.logoName}</p>
+                  )}
+                </div>
+              </div>
+
+              {(
+                [
+                  ['namaApotek', 'Nama Apotek', true],
+                  ['provinsi', 'Provinsi', true],
+                  ['kabupaten', 'Kabupaten / Kota', true],
+                  ['kecamatan', 'Kecamatan', true],
+                  ['kelurahan', 'Kelurahan / Desa', true],
+                ] as const
+              ).map(([key, label, req]) => (
+                <div key={key}>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    {label} {req && <span className="text-rose-600">*</span>}
+                  </label>
+                  <input
+                    value={String(profForm[key] || '')}
+                    onChange={(e) => setProfForm({...profForm, [key]: e.target.value})}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+              ))}
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Alamat Lengkap <span className="text-rose-600">*</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={profForm.alamat || ''}
+                  onChange={(e) => setProfForm({...profForm, alamat: e.target.value})}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+            </div>
+          )}
+
+          {profTab === 'license' && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Nomor SIA (Surat Izin Apotek) — Opsional
+                </label>
+                <input
+                  value={profForm.nomorSIA || ''}
+                  onChange={(e) => setProfForm({...profForm, nomorSIA: e.target.value})}
+                  placeholder="Contoh: 503/SIA/2026"
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Masa Berlaku SIA — Opsional
+                </label>
+                <input
+                  type="date"
+                  value={profForm.masaBerlakuSIA || ''}
+                  onChange={(e) => setProfForm({...profForm, masaBerlakuSIA: e.target.value})}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+            </div>
+          )}
+
+          {profTab === 'pharmacist' && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Nama Apoteker Penanggung Jawab <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  value={profForm.apotekerNama || ''}
+                  onChange={(e) => setProfForm({...profForm, apotekerNama: e.target.value})}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Nomor SIPA <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  value={profForm.nomorSIPA || ''}
+                  onChange={(e) => setProfForm({...profForm, nomorSIPA: e.target.value})}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  No. HP Apoteker (Opsional)
+                </label>
+                <input
+                  value={profForm.apotekerHP || ''}
+                  onChange={(e) => setProfForm({...profForm, apotekerHP: e.target.value})}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Email Apoteker (Opsional)
+                </label>
+                <input
+                  type="email"
+                  value={profForm.apotekerEmail || ''}
+                  onChange={(e) => setProfForm({...profForm, apotekerEmail: e.target.value})}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end">
             <button
               type="submit"
               disabled={profSaving}
@@ -417,7 +864,7 @@ export const LaporanConfigPage: React.FC<{
             </select>
           </div>
         </div>
-        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+        <div className="mt-4 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
           {(
             [
               ['showAddress', 'Tampilkan alamat apotek'],
@@ -463,69 +910,343 @@ export const LaporanConfigPage: React.FC<{
     );
   }
 
-  // Audit Log
+  // Audit Log + Retensi & Cadangan
+  const uniqueUsers = Array.from(
+    new Set(auditRows.map((r) => String(r.Username || r.User || r.Email || '')).filter(Boolean)),
+  );
+  const uniqueActions = Array.from(
+    new Set(auditRows.map((r) => String(r.Aksi || r.Action || '')).filter(Boolean)),
+  );
+
   const filteredAudit = auditRows.filter((row) => {
+    const u = String(row.Username || row.User || row.Email || '');
+    const a = String(row.Aksi || row.Action || '');
+    if (auditUserFilter && u !== auditUserFilter) return false;
+    if (auditActionFilter && a !== auditActionFilter) return false;
     const q = auditSearch.trim().toLowerCase();
     if (!q) return true;
     return JSON.stringify(row).toLowerCase().includes(q);
   });
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Audit Log Aktivitas Sistem
-        </h2>
-        <input
-          type="search"
-          value={auditSearch}
-          onChange={(e) => setAuditSearch(e.target.value)}
-          placeholder="Filter pengguna, aksi, modul..."
-          className="w-64 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-        />
-      </div>
-      <div className="mt-4 overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-            <tr>
-              <th className="py-2.5 pr-3 font-semibold">Waktu</th>
-              <th className="py-2.5 pr-3 font-semibold">Pengguna</th>
-              <th className="py-2.5 pr-3 font-semibold">Aksi</th>
-              <th className="py-2.5 font-semibold">Detail</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {auditLoading ? (
-              <tr>
-                <td colSpan={4} className="py-8 text-center text-slate-500">
-                  Memuat audit log...
-                </td>
-              </tr>
-            ) : filteredAudit.length === 0 ? (
-              <tr>
-                <td colSpan={4} className="py-8 text-center text-slate-500">
-                  Tidak ada log aktivitas ditemukan.
-                </td>
-              </tr>
-            ) : (
-              filteredAudit.slice(0, 100).map((row, idx) => (
-                <tr key={idx}>
-                  <td className="py-2.5 pr-3 font-mono text-[11px]">
-                    {String(row.Timestamp || row.Waktu || '-')}
-                  </td>
-                  <td className="py-2.5 pr-3 font-semibold">
-                    {String(row.User || row.Email || '-')}
-                  </td>
-                  <td className="py-2.5 pr-3 font-mono">{String(row.Action || row.Aksi || '-')}</td>
-                  <td className="py-2.5 text-slate-600 dark:text-slate-400">
-                    {String(row.Detail || row.Keterangan || '-')}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <div className="space-y-4">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setAuditTab('logs')}
+              className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                auditTab === 'logs'
+                  ? 'bg-cyan-700 text-white'
+                  : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+              }`}
+            >
+              Aktivitas Log ({filteredAudit.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuditTab('retention')}
+              className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                auditTab === 'retention'
+                  ? 'bg-cyan-700 text-white'
+                  : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+              }`}
+            >
+              Retensi &amp; Cadangan Audit
+            </button>
+          </div>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await apotekApi.call('reconcileTransactionIntegrity');
+                  showToast('Rekonsiliasi integritas transaksi berhasil dijalankan.');
+                  void loadAuditAll();
+                } catch (err) {
+                  showToast(
+                    err instanceof Error ? err.message : 'Gagal menjalankan rekonsiliasi.',
+                    'error',
+                  );
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 dark:border-cyan-500 dark:text-cyan-400"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Rekonsiliasi Integritas</span>
+            </button>
+          )}
+        </div>
+
+        {auditTab === 'logs' ? (
+          <>
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <input
+                type="search"
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                placeholder="Cari kata kunci log..."
+                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+              />
+              <select
+                value={auditUserFilter}
+                onChange={(e) => setAuditUserFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="">Semua Pengguna</option>
+                {uniqueUsers.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={auditActionFilter}
+                onChange={(e) => setAuditActionFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="">Semua Aksi</option>
+                {uniqueActions.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2.5 pr-3 font-semibold">Waktu</th>
+                    <th className="py-2.5 pr-3 font-semibold">Pengguna</th>
+                    <th className="py-2.5 pr-3 font-semibold">Aksi</th>
+                    <th className="py-2.5 pr-3 font-semibold">Modul</th>
+                    <th className="py-2.5 font-semibold">Detail</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {auditLoading ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500">
+                        Memuat audit log...
+                      </td>
+                    </tr>
+                  ) : filteredAudit.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500">
+                        Tidak ada log aktivitas ditemukan.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAudit.slice(0, 120).map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2.5 pr-3 font-mono text-[11px]">
+                          {String(row.Timestamp || row.Waktu || '-')}
+                        </td>
+                        <td className="py-2.5 pr-3 font-semibold">
+                          {String(row.Username || row.User || row.Email || '-')}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono">
+                          {String(row.Aksi || row.Action || '-')}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-slate-500">
+                          {String(row.Modul || '-')}
+                        </td>
+                        <td className="py-2.5 text-slate-600 dark:text-slate-400">
+                          {String(row.Detail || row.Keterangan || '-')}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <div className="mt-4 space-y-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl bg-slate-50 p-3.5 text-xs dark:bg-slate-800/60">
+                <div className="text-slate-500">Total Log Aktif</div>
+                <div className="mt-1 font-mono text-base font-extrabold tabular-nums">
+                  {formatNumberID(retentionInfo?.activeCount ?? auditRows.length)}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3.5 text-xs dark:bg-slate-800/60">
+                <div className="text-slate-500">Hampir Kedaluwarsa (&lt;3h)</div>
+                <div className="mt-1 font-mono text-base font-extrabold text-amber-600 tabular-nums">
+                  {formatNumberID(retentionInfo?.warningCount ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3.5 text-xs dark:bg-slate-800/60">
+                <div className="text-slate-500">Retensi Terakhir</div>
+                <div className="mt-1 font-mono text-xs font-semibold">
+                  {retentionInfo?.lastRun || '-'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3.5 text-xs dark:bg-slate-800/60">
+                <div className="text-slate-500">Backup Terakhir</div>
+                <div className="mt-1 truncate font-mono text-xs font-semibold">
+                  {retentionInfo?.lastBackup || '-'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+              <div>
+                <label className="block text-xs font-semibold">Masa Simpan Log (Hari)</label>
+                <select
+                  value={retentionDays}
+                  onChange={(e) => setRetentionDays(Number(e.target.value))}
+                  className="mt-1 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  {[30, 60, 90, 180, 365].map((d) => (
+                    <option key={d} value={d}>
+                      {d} Hari
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                disabled={retentionBusy}
+                onClick={async () => {
+                  setRetentionBusy(true);
+                  try {
+                    await apotekApi.call('saveAuditLogRetentionSettings', retentionDays);
+                    showToast('Pengaturan retensi audit log disimpan.');
+                    void loadAuditAll();
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : 'Gagal menyimpan retensi.',
+                      'error',
+                    );
+                  } finally {
+                    setRetentionBusy(false);
+                  }
+                }}
+                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+              >
+                Simpan Retensi
+              </button>
+              <button
+                type="button"
+                disabled={retentionBusy}
+                onClick={async () => {
+                  setRetentionBusy(true);
+                  try {
+                    await apotekApi.call('createAuditLogBackup');
+                    showToast('Cadangan Audit Log baru dibuat di Google Drive.');
+                    void loadAuditAll();
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : 'Gagal membuat cadangan audit.',
+                      'error',
+                    );
+                  } finally {
+                    setRetentionBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              >
+                <Archive className="h-3.5 w-3.5" />
+                <span>Buat Cadangan Sekarang</span>
+              </button>
+              <button
+                type="button"
+                disabled={retentionBusy}
+                onClick={async () => {
+                  setRetentionBusy(true);
+                  try {
+                    await apotekApi.call('processAuditLogRetentionNow');
+                    showToast('Pembersihan & pengarsipan log kedaluwarsa selesai.');
+                    void loadAuditAll();
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : 'Gagal menjalankan retensi.',
+                      'error',
+                    );
+                  } finally {
+                    setRetentionBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Jalankan Retensi</span>
+              </button>
+              <input
+                ref={restoreAuditRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => void handleRestoreAuditFile(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={retentionBusy}
+                onClick={() => restoreAuditRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Pulihkan JSON</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2 pr-3 font-semibold">Nama File Cadangan</th>
+                    <th className="py-2 pr-3 font-semibold">Dibuat</th>
+                    <th className="py-2 pr-3 font-semibold">Ukuran</th>
+                    <th className="py-2 pr-3 font-semibold">Jenis</th>
+                    <th className="py-2 text-right font-semibold">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {backupFiles.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-500">
+                        Belum ada file cadangan Audit Log di Google Drive.
+                      </td>
+                    </tr>
+                  ) : (
+                    backupFiles.map((bf) => (
+                      <tr key={bf.id}>
+                        <td className="py-2 pr-3 font-mono">{bf.name}</td>
+                        <td className="py-2 pr-3">{bf.created || '-'}</td>
+                        <td className="py-2 pr-3 font-mono">{bf.size || '-'}</td>
+                        <td className="py-2 pr-3">{bf.type || '-'}</td>
+                        <td className="py-2 text-right">
+                          <div className="inline-flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadAuditBackup(bf)}
+                              title="Unduh JSON"
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteAuditBackup(bf)}
+                              title="Hapus ke Sampah Drive"
+                              className="rounded-lg border border-rose-200 p-1.5 text-rose-600 dark:border-rose-900"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
   );
 };

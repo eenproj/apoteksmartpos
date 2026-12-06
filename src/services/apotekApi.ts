@@ -43,6 +43,7 @@ interface AuthMemoryState {
 
 const READ_METHODS = new Set([
   'bootstrap',
+  'bootstrapShell',
   'getBootstrapMaster',
   'getBootstrapProducts',
   'getBootstrapProductsPage',
@@ -52,13 +53,19 @@ const READ_METHODS = new Set([
   'getPurchaseOrderOptions',
   'getPurchasePlanOptions',
   'getPurchaseInvoiceOptions',
+  'getPurchaseInvoicePlanOptions',
+  'getPurchaseOrderPrintData',
+  'getPurchaseReturnPrintData',
   'getApotekBranding',
   'getApotekProfile',
   'getApotekProfileStatus',
   'getConfig',
   'getKasirRecentTransactions',
+  'getSalesNotificationFeed',
   'getStockCard',
+  'getStockHistory',
   'getReportPreview',
+  'getInventory',
   'getInventoryPage',
   'getTransactions',
   'getTransactionsPage',
@@ -68,8 +75,35 @@ const READ_METHODS = new Set([
   'getSaleReturnEligibility',
   'getSoldProductIds',
   'getAuditLogs',
+  'getAuditLogRetentionSettings',
+  'listAuditLogBackups',
+  'getAuditLogBackupFile',
+  'getAuditLogBackupDeletePreview',
   'getUsersPage',
   'getDataRevision',
+  'getMyFeatureAccess',
+  'getFeatureAccess',
+  'getMyLicenseInfo',
+  'listMyDelegatedUsers',
+  'listLicenses',
+  'listTenants',
+  'getTenantLicenseDetails',
+  'getBackupStatus',
+  'validateBackupFile',
+  'validateBackupDryRun',
+  'getBatchStockIntegrity',
+  'getSpreadsheetHealth',
+  'runTahap4DReadOnlyStressTest',
+  'getSystemHealthDashboardSnapshot',
+  'getSystemHealthHistory',
+  'getDataArchiveStatus',
+  'getDataArchiveStatusForTenants',
+  'getIntegrityMonitoringStatus',
+  'getIntegrityRecoveryAudit',
+  'getIntegrityRepairHistory',
+  'getTransactionRecoveryQueue',
+  'getTransactionWalReport',
+  'verifyTransactionWalSnapshot',
 ]);
 
 const PUBLIC_AUTH_METHODS = new Set([
@@ -288,7 +322,14 @@ class ApotekSecureClient {
 
     const requestId = requestIdOverride || this.makeRequestId();
     const isLookup = method === 'getBarcodeProductFast';
-    const timeoutMs = isLookup ? 30000 : 60000;
+    const isHeavyOwnerCall =
+      method === 'runSystemHealthCenter' ||
+      method === 'runDataIntegrityCenter' ||
+      method === 'runIntegrityEngineTenantAction' ||
+      method === 'exportFullBackup' ||
+      method === 'importFullBackup' ||
+      method === 'runTahap4DFailureInjectionSuite';
+    const timeoutMs = isLookup ? 30000 : isHeavyOwnerCall ? 180000 : 75000;
 
     return new Promise<T>((resolve, reject) => {
       const frame = document.createElement('iframe');
@@ -411,7 +452,7 @@ class ApotekSecureClient {
               new Error(
                 isEmbedded
                   ? `Aplikasi sedang dibuka di dalam iframe/preview sehingga balasan gateway (window.top.postMessage ke "${window.location.origin}") terblokir. Buka langsung di tab browser utama.`
-                  : `Backend Apps Script merespons tanpa pesan gateway (kemungkinan origin "${window.location.origin}" belum didaftarkan / Forbidden atau deployment lama). Pastikan setupPwaGatewayOrigin() sudah dijalankan lalu coba lagi.`,
+                  : `Backend Apps Script merespons tanpa pesan gateway (kemungkinan origin "${window.location.origin}" belum didaftarkan / Forbidden atau deployment lama). Pastikan configurePwaGatewayOrigins(['${window.location.origin}']) sudah dijalankan lalu coba lagi.`,
               ),
             );
           }, 20000);

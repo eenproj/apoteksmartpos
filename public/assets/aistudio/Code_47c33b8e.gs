@@ -10676,13 +10676,19 @@ var APOTEK_PWA_GATEWAY_PUBLIC_METHODS_ = new Set([
 /** Run manually from Apps Script editor by the script owner during deployment.
  * Example: configurePwaGatewayOrigins(['https://yourname.github.io']);
  */
+var APOTEK_PWA_DEFAULT_ORIGINS_ = ['https://eenproj.github.io'];
+
 function configurePwaGatewayOrigins(origins) {
+  if (typeof origins === 'undefined' || origins === null) {
+    origins = APOTEK_PWA_DEFAULT_ORIGINS_.slice();
+  } else if (typeof origins === 'string') {
+    origins = [origins];
+  }
+
   if (!Array.isArray(origins) || !origins.length) {
     throw new Error('Minimal satu origin HTTPS PWA harus dikonfigurasi.');
   }
 
-  // Google Apps Script runtime tidak selalu menyediakan global URL.
-  // Validasi origin secara eksplisit tanpa bergantung pada constructor URL.
   var clean = origins.map(function(value) {
     var raw = String(value || '').trim();
     var match = raw.match(/^https:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::([0-9]{1,5}))?\/?$/i);
@@ -10694,7 +10700,6 @@ function configurePwaGatewayOrigins(origins) {
     var host = match[1].toLowerCase();
     var port = match[2] || '';
 
-    // Tolak hostname dengan label kosong atau label yang diawali/diakhiri tanda hubung.
     var labels = host.split('.');
     var validHost = labels.every(function(label) {
       return label.length > 0 &&
@@ -10723,7 +10728,14 @@ function configurePwaGatewayOrigins(origins) {
     JSON.stringify(clean)
   );
 
-  return {ok:true, origins:clean};
+  Logger.log('PWA Gateway Origins tersimpan: ' + JSON.stringify(clean));
+  return { ok: true, origins: clean };
+}
+
+function checkPwaGatewayOrigins() {
+  var origins = getPwaGatewayOrigins_();
+  Logger.log('PWA Gateway Origins aktif: ' + JSON.stringify(origins));
+  return { ok: origins.length > 0, origins: origins };
 }
 function getPwaGatewayOrigins_() {
   try {

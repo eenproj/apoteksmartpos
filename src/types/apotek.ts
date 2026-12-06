@@ -19,13 +19,21 @@ export type AppPageId =
   | 'laporan'
   | 'profilApotek'
   | 'pengaturan'
+  | 'backupRestore'
   | 'printerStruk'
   | 'auditLog'
-  | 'hostingModular';
+  | 'hostingModular'
+  | 'licenses'
+  | 'tenants'
+  | 'systemHealthDashboard'
+  | 'systemHealth'
+  | 'dataIntegrity'
+  | 'dataArchiving';
 
 export interface UserSession {
   id?: string;
   userId?: string;
+  username?: string;
   nama: string;
   email: string;
   role: string;
@@ -47,6 +55,12 @@ export interface ApotekProfile {
   apotekerEmail?: string;
   nomorSIPA?: string;
   logoData?: string;
+  logoName?: string;
+}
+
+export interface ApotekProfileStatus {
+  complete: boolean;
+  missing: string[];
 }
 
 export interface Product {
@@ -88,6 +102,7 @@ export interface Supplier {
 
 export interface ManagedUser {
   ID: string | number;
+  Username?: string;
   Nama: string;
   Email: string;
   Role: string;
@@ -195,6 +210,8 @@ export interface CartItem {
   barcode?: string;
   nama: string;
   satuan?: string;
+  SatuanID?: string | number;
+  JenisObat?: string;
   HargaJual: number;
   SifatHarga?: string;
   Qty: number;
@@ -209,6 +226,7 @@ export interface SaleReceiptItem {
   subtotal: number;
   batch?: string;
   expired?: string;
+  lokasi?: string;
 }
 
 export interface SaleReceipt {
@@ -280,4 +298,200 @@ export interface ReceiptPrefs {
   showCashInfo: boolean;
   showThankYou: boolean;
   footerText: string;
+}
+
+export interface MyFeatureAccessResponse {
+  role: string;
+  features: string[];
+}
+
+export interface FeatureAccessConfig {
+  features: Record<string, string>;
+  roles: Record<string, string[]>;
+}
+
+export interface LicenseRecord {
+  LicenseID: string;
+  Email: string;
+  StartDate: string;
+  DurationDays: number;
+  ExpiryDate: string;
+  Status: string;
+  CreatedAt?: string;
+  UpdatedAt?: string;
+  CreatedBy?: string;
+  ParentLicenseID?: string;
+  OwnerAdminEmail?: string;
+  LicenseType?: 'MASTER' | 'DELEGATED' | string;
+}
+
+export interface MyLicenseInfo {
+  found?: boolean;
+  Email?: string;
+  StartDate?: string;
+  ExpiryDate?: string;
+  Status?: string;
+  IsValid?: boolean;
+  Message?: string;
+}
+
+export interface TenantRecord {
+  id?: string;
+  code: string;
+  name: string;
+  adminEmail?: string;
+  status: string;
+  spreadsheetId?: string;
+  folderId?: string;
+  createdAt?: string;
+}
+
+export interface TenantLicenseDetails {
+  tenant: {code: string; name: string; status: string};
+  licenseExpiry?: string;
+  daysRemaining: number | null;
+  master: Array<{email: string; status: string; expiryDate?: string; allowed: boolean}>;
+  delegated: Array<{email: string; status: string; expiryDate?: string; allowed: boolean}>;
+  unlicensed: Array<{email: string}>;
+}
+
+export interface PurchaseOrderPrintData {
+  NoPesanan: string;
+  Tanggal: string;
+  Config: {
+    namaSarana?: string;
+    alamatApotek?: string;
+    provinsi?: string;
+    kabupaten?: string;
+    kecamatan?: string;
+    kelurahan?: string;
+    nomorSIA?: string;
+    apotekerNama?: string;
+    nomorSIPA?: string;
+    kotaSurat?: string;
+    logoData?: string;
+  };
+  Supplier: {
+    Nama?: string;
+    Alamat?: string;
+    Telepon?: string;
+    Kontak?: string;
+  };
+  Items: Array<{
+    NamaProduk: string;
+    Satuan: string;
+    Qty: number;
+    Keterangan?: string;
+  }>;
+}
+
+export interface PurchaseReturnPrintData {
+  NoRetur: string;
+  Tanggal: string;
+  NoFaktur: string;
+  TanggalFaktur?: string;
+  Supplier: string;
+  Kontak?: string;
+  Telepon?: string;
+  AlamatSupplier?: string;
+  Alasan?: string;
+  Terbilang?: string;
+  taxPercent?: number;
+  total: number;
+  totalPajak: number;
+  grandTotal: number;
+  items: Array<{
+    NamaProduk: string;
+    KodeProduk?: string;
+    Satuan?: string;
+    NoBatch?: string;
+    Expired?: string;
+    Qty: number;
+    HargaBeli: number;
+    Subtotal: number;
+    Alasan?: string;
+  }>;
+  profile?: ApotekProfile;
+}
+
+export interface SaleNotificationFeedItem {
+  noStruk: string;
+  tanggal: string;
+  customer: string;
+  items: Array<{nama: string; qty: number}>;
+}
+
+export interface BackupStatusInfo {
+  scheduled?: boolean;
+  lastSuccess?: string;
+  lastError?: string;
+  auditLastError?: string;
+  lastDurationMs?: number;
+  folderConfigured?: boolean;
+  folderName?: string;
+  tenantCode?: string;
+}
+
+export interface AuditLogRetentionSettings {
+  retentionDays: number;
+  totalLogs?: number;
+  eligibleForRetention?: number;
+  lastBackupAt?: string;
+  lastRetentionAt?: string;
+}
+
+export interface AuditLogBackupItem {
+  id: string;
+  name: string;
+  createdAt?: string;
+  rowCount?: number;
+  sizeBytes?: number;
+}
+
+export interface SystemHealthCheckItem {
+  name: string;
+  status: 'PASS' | 'WARNING' | 'FAIL' | string;
+  summary?: string;
+  message?: string;
+  checkedAt?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface SystemHealthTenantResult {
+  tenantId?: string;
+  tenantCode: string;
+  tenantName: string;
+  status: 'PASS' | 'WARNING' | 'FAIL' | string;
+  checks: SystemHealthCheckItem[];
+}
+
+export interface SystemHealthReport {
+  executionId?: string;
+  status: string;
+  startedAt?: string;
+  finishedAt?: string;
+  durationMs?: number;
+  tenantCount?: number;
+  counts?: {PASS?: number; WARNING?: number; FAIL?: number};
+  results: SystemHealthTenantResult[];
+}
+
+export interface SystemHealthHistoryItem {
+  executionId?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  savedAt?: string;
+  tenantCount?: number;
+  status?: string;
+  counts?: {PASS?: number; WARNING?: number; FAIL?: number};
+}
+
+export interface DataArchiveStatus {
+  enabled: boolean;
+  retentionDays: number;
+  lastRunAt?: string;
+  lastSummary?: string;
+  archivedCount?: number;
+  eligibleCounts?: Record<string, number>;
+  note?: string;
 }

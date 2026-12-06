@@ -8,22 +8,55 @@ import {AppShell} from './components/AppShell';
 import {ConfirmModal} from './components/ConfirmModal';
 import {ToastContainer} from './components/ToastContainer';
 import {ApotekProvider, useApotek} from './context/ApotekContext';
+import {BackupRestorePage} from './pages/BackupRestorePage';
 import {DashboardPage} from './pages/DashboardPage';
 import {HostingModularPage} from './pages/HostingModularPage';
 import {KasirPage} from './pages/KasirPage';
 import {LaporanConfigPage} from './pages/LaporanConfigPage';
+import {LicensingTenantsPage} from './pages/LicensingTenantsPage';
 import {LoginView} from './pages/LoginView';
 import {MasterDataPage} from './pages/MasterDataPage';
 import {PembelianPage} from './pages/PembelianPage';
 import {PenjualanPage} from './pages/PenjualanPage';
 import {PersediaanPage} from './pages/PersediaanPage';
+import {SystemHealthCenterPage} from './pages/SystemHealthCenterPage';
+import type {AppPageId} from './types/apotek';
+
+const OWNER_PAGES = new Set<AppPageId>([
+  'licenses',
+  'tenants',
+  'systemHealthDashboard',
+  'systemHealth',
+  'dataIntegrity',
+  'dataArchiving',
+]);
+
+const ADMIN_ONLY_PAGES = new Set<AppPageId>([
+  'users',
+  'pengaturan',
+  'auditLog',
+  'backupRestore',
+  'hostingModular',
+]);
 
 const ApotekWorkspace: React.FC = () => {
-  const {isAuthenticated, isBootstrapping, activePage} = useApotek();
+  const {
+    isAuthenticated,
+    isBootstrapping,
+    activePage,
+    profileComplete,
+    user,
+    hasFeature,
+    featureAccessReady,
+  } = useApotek();
 
   if (!isAuthenticated) {
     return <LoginView />;
   }
+
+  const role = String(user?.role || '').toUpperCase();
+  const isAdmin = role === 'ADMIN';
+  const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
 
   const renderPage = () => {
     if (isBootstrapping && activePage === 'dashboard') {
@@ -40,6 +73,47 @@ const ApotekWorkspace: React.FC = () => {
           </div>
         </div>
       );
+    }
+
+    if (!profileComplete && activePage !== 'profilApotek' && activePage !== 'hostingModular' && !OWNER_PAGES.has(activePage)) {
+      if (isAdmin) {
+        return <LaporanConfigPage mode="profilApotek" />;
+      }
+      return (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+          Profil apotek belum dilengkapi. Hubungi Admin apotek untuk melengkapi Profil Apotek terlebih dahulu.
+        </div>
+      );
+    }
+
+    if (!isAdmin && ADMIN_ONLY_PAGES.has(activePage)) {
+      return (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+          Akses halaman ini hanya tersedia untuk Admin apotek.
+        </div>
+      );
+    }
+
+    if (OWNER_PAGES.has(activePage) && !isOwner) {
+      return (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+          Akses fitur ini hanya tersedia untuk Admin Pemilik Skrip.
+        </div>
+      );
+    }
+
+    if (!isAdmin && featureAccessReady && !OWNER_PAGES.has(activePage) && activePage !== 'hostingModular') {
+      const allowed =
+        activePage === 'kasir' && role === 'GUDANG'
+          ? hasFeature('kasirRecent')
+          : hasFeature(activePage);
+      if (!allowed) {
+        return (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+            Anda tidak memiliki hak akses ke modul ini. Hubungi Admin untuk pengaturan RBAC.
+          </div>
+        );
+      }
     }
 
     switch (activePage) {
@@ -73,6 +147,16 @@ const ApotekWorkspace: React.FC = () => {
       case 'printerStruk':
       case 'auditLog':
         return <LaporanConfigPage mode={activePage} />;
+      case 'backupRestore':
+        return <BackupRestorePage />;
+      case 'licenses':
+      case 'tenants':
+        return <LicensingTenantsPage mode={activePage} />;
+      case 'systemHealthDashboard':
+      case 'systemHealth':
+      case 'dataIntegrity':
+      case 'dataArchiving':
+        return <SystemHealthCenterPage mode={activePage} />;
       case 'hostingModular':
         return <HostingModularPage />;
       default:

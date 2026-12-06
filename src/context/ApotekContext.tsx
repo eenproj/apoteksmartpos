@@ -1,13 +1,16 @@
-import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {apotekApi} from '../services/apotekApi';
 import type {
   ApotekProfile,
+  ApotekProfileStatus,
   AppPageId,
   BootstrapData,
   CartItem,
+  MyFeatureAccessResponse,
   NotificationSummary,
   OfflineSaleQueueItem,
   ReceiptPrefs,
+  SaleNotificationFeedItem,
   UserSession,
 } from '../types/apotek';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
@@ -46,12 +49,27 @@ interface ApotekContextValue {
   user: UserSession | null;
   data: BootstrapData | null;
   profile: ApotekProfile;
+  profileComplete: boolean;
+  profileMissing: string[];
+  featureAccess: string[];
+  featureAccessReady: boolean;
+  hasFeature: (key: string) => boolean;
+  refreshFeatureAccess: () => Promise<void>;
+  refreshProfileStatus: () => Promise<void>;
   notifications: NotificationSummary;
+  pendingOrdersCount: number;
+  refreshSidebarCounts: () => Promise<void>;
   activePage: AppPageId;
   setActivePage: (page: AppPageId) => void;
   stockPreset: StockFilterPreset | null;
   openStockWithPreset: (preset: StockFilterPreset) => void;
   clearStockPreset: () => void;
+  purchaseReturnPresetInvoice: string | null;
+  openPurchaseReturnFromInvoice: (noFaktur: string) => void;
+  clearPurchaseReturnPreset: () => void;
+  saleReturnPresetStruk: string | null;
+  openSaleReturnFromStruk: (noStruk: string) => void;
+  clearSaleReturnPreset: () => void;
   darkMode: boolean;
   toggleDarkMode: () => void;
   cart: CartItem[];
@@ -69,6 +87,7 @@ interface ApotekContextValue {
   askConfirm: (options: ConfirmOptions) => Promise<boolean>;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  changeMyPassword: (oldPassword: string, newPassword: string) => Promise<void>;
   refreshBootstrap: () => Promise<void>;
   refreshNotifications: () => Promise<void>;
   gasEndpoint: string;
@@ -96,8 +115,35 @@ const DEFAULT_RECEIPT_PREFS: ReceiptPrefs = {
 const OFFLINE_QUEUE_KEY = 'apotek_react_offline_queue_v1';
 const RECEIPT_PREFS_KEY = 'apotek_printer_struk_v2';
 const THEME_STORAGE_KEY = 'apotek_theme_mode_v1';
+const IDLE_LOGOUT_MS = 15 * 60 * 1000;
 
 const ApotekContext = createContext<ApotekContextValue | null>(null);
+
+function playSaleChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [880, 1174].forEach((hz, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = hz;
+      gain.gain.setValueAtTime(0.0001, now + i * 0.13);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + i * 0.13 + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.13 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.13);
+      osc.stop(now + i * 0.13 + 0.2);
+    });
+  } catch {
+    // Ignore Web Audio restriction
+  }
+}
 
 export function ApotekProvider({children}: {children: React.ReactNode}) {
   const isOnline = useOnlineStatus();
@@ -106,6 +152,11 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const [user, setUser] = useState<UserSession | null>(null);
   const [data, setData] = useState<BootstrapData | null>(null);
   const [profile, setProfile] = useState<ApotekProfile>({});
+  const [profileComplete, setProfileComplete] = useState(true);
+  const [profileMissing, setProfileMissing] = useState<string[]>([]);
+  const [featureAccess, setFeatureAccess] = useState<string[]>([]);
+  const [featureAccessReady, setFeatureAccessReady] = useState(false);
+  const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
   const [notifications, setNotifications] = useState<NotificationSummary>({
     lowStock: [],
     expired: [],
@@ -113,11 +164,19 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   });
   const [activePage, setActivePage] = useState<AppPageId>('dashboard');
   const [stockPreset, setStockPreset] = useState<StockFilterPreset | null>(null);
+  const [purchaseReturnPresetInvoice, setPurchaseReturnPresetInvoice] = useState<string | null>(
+    null,
+  );
+  const [saleReturnPresetStruk, setSaleReturnPresetStruk] = useState<string | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [gasEndpoint, setGasEndpoint] = useState<string>(() => apotekApi.getEndpoint());
+
+  const lastRevisionRef = useRef<string>('');
+  const saleNotifyCursorRef = useRef<string>('');
+  const lastActivityRef = useRef<number>(Date.now());
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -166,7 +225,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     (message: string, kind: ToastKind = 'success') => {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev.slice(-4), {id, message, kind}]);
-      window.setTimeout(() => dismissToast(id), 4200);
+      window.setTimeout(() => dismissToast(id), 4500);
     },
     [dismissToast],
   );
@@ -181,6 +240,59 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         },
       });
     });
+  }, []);
+
+  const hasFeature = useCallback(
+    (key: string): boolean => {
+      const role = String(user?.role || '').toUpperCase();
+      if (role === 'ADMIN') return true;
+      if (!featureAccessReady) {
+        return key === 'dashboard';
+      }
+      return featureAccess.includes(key);
+    },
+    [user, featureAccess, featureAccessReady],
+  );
+
+  const refreshFeatureAccess = useCallback(async () => {
+    if (!apotekApi.isAuthenticated()) return;
+    try {
+      const mine = await apotekApi.call<MyFeatureAccessResponse>('getMyFeatureAccess');
+      setFeatureAccess(Array.isArray(mine?.features) ? mine.features : []);
+      setFeatureAccessReady(true);
+    } catch {
+      // Non-blocking fallback
+    }
+  }, []);
+
+  const refreshProfileStatus = useCallback(async () => {
+    if (!apotekApi.isAuthenticated()) return;
+    try {
+      const status = await apotekApi.call<ApotekProfileStatus>('getApotekProfileStatus');
+      if (status) {
+        setProfileComplete(status.complete !== false);
+        setProfileMissing(Array.isArray(status.missing) ? status.missing : []);
+      }
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
+  const refreshSidebarCounts = useCallback(async () => {
+    if (!apotekApi.isAuthenticated()) return;
+    try {
+      const rows = await apotekApi.call<Array<{NoPesanan?: string; Status?: string}>>(
+        'getPurchaseOrderOptions',
+      );
+      const uniqueDipesan = new Set(
+        (Array.isArray(rows) ? rows : [])
+          .filter((x) => String(x.Status || '').toUpperCase() === 'DIPESAN' && x.NoPesanan)
+          .map((x) => String(x.NoPesanan)),
+      );
+      setPendingOrdersCount(uniqueDipesan.size);
+    } catch {
+      // Ignore role restriction if purchase options not needed
+    }
   }, []);
 
   const saveReceiptPrefs = useCallback(
@@ -235,13 +347,19 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     try {
       const boot = await apotekApi.call<BootstrapData>('bootstrap');
       setData(boot);
+      if (boot.dataRevision) {
+        lastRevisionRef.current = JSON.stringify(boot.dataRevision);
+      }
       if (boot.user) setUser(boot.user);
       if (boot.apotek) setProfile(boot.apotek);
       void refreshNotifications();
+      void refreshFeatureAccess();
+      void refreshProfileStatus();
+      void refreshSidebarCounts();
     } finally {
       setIsBootstrapping(false);
     }
-  }, [refreshNotifications]);
+  }, [refreshNotifications, refreshFeatureAccess, refreshProfileStatus, refreshSidebarCounts]);
 
   const syncOfflineQueue = useCallback(
     async (includeFailed = false) => {
@@ -303,6 +421,9 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       const auth = await apotekApi.login(email, password);
       setUser(auth.user);
       setIsAuthenticated(true);
+      setProfileComplete(auth.profileComplete !== false);
+      setProfileMissing(Array.isArray(auth.profileMissing) ? auth.profileMissing : []);
+      lastActivityRef.current = Date.now();
       await refreshBootstrap();
       setActivePage(auth.profileComplete === false ? 'profilApotek' : 'dashboard');
       showToast(`Selamat datang, ${auth.user?.nama || 'Pengguna'}.`);
@@ -316,9 +437,112 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     setUser(null);
     setData(null);
     setCart([]);
+    setFeatureAccess([]);
+    setFeatureAccessReady(false);
+    setProfileComplete(true);
+    setProfileMissing([]);
+    setPendingOrdersCount(0);
+    saleNotifyCursorRef.current = '';
     setActivePage('dashboard');
     showToast('Anda telah keluar dari sistem.', 'info');
   }, [showToast]);
+
+  const changeMyPassword = useCallback(
+    async (oldPassword: string, newPassword: string) => {
+      await apotekApi.call('changeMyPassword', oldPassword, newPassword);
+      showToast('Password berhasil diperbarui.');
+    },
+    [showToast],
+  );
+
+  // Background dataRevision sync every 25s
+  useEffect(() => {
+    if (!isAuthenticated || !isOnline) return;
+    const timer = window.setInterval(async () => {
+      if (document.hidden || isBootstrapping) return;
+      try {
+        const rev = await apotekApi.call<Record<string, string | number>>('getDataRevision');
+        const nextStr = JSON.stringify(rev || {});
+        if (lastRevisionRef.current && nextStr !== '{}' && nextStr !== lastRevisionRef.current) {
+          lastRevisionRef.current = nextStr;
+          void refreshBootstrap();
+        }
+      } catch {
+        // Ignore transient revision polling failure
+      }
+    }, 25000);
+    return () => window.clearInterval(timer);
+  }, [isAuthenticated, isOnline, isBootstrapping, refreshBootstrap]);
+
+  // Real-time sales notification feed polling for GUDANG role
+  useEffect(() => {
+    const role = String(user?.role || '').toUpperCase();
+    if (!isAuthenticated || !isOnline || role !== 'GUDANG' || !hasFeature('kasirSaleNotify')) {
+      saleNotifyCursorRef.current = '';
+      return;
+    }
+
+    let cancelled = false;
+    const poll = async (initial: boolean) => {
+      try {
+        const res = await apotekApi.call<{
+          latestKey?: string;
+          sales?: SaleNotificationFeedItem[];
+        }>('getSalesNotificationFeed', saleNotifyCursorRef.current);
+        if (cancelled || !res) return;
+        if (initial || !saleNotifyCursorRef.current) {
+          saleNotifyCursorRef.current = res.latestKey || '';
+          return;
+        }
+        const sales = Array.isArray(res.sales) ? res.sales : [];
+        if (sales.length > 0) {
+          sales.forEach((sale) => {
+            const qty = (sale.items || []).reduce((n, it) => n + Number(it.qty || 0), 0);
+            const names = (sale.items || [])
+              .slice(0, 2)
+              .map((it) => `${it.nama} (${it.qty})`)
+              .join(', ');
+            showToast(
+              `Penjualan baru ${sale.noStruk}: ${sale.customer || 'Umum'} · ${qty} unit (${names})`,
+              'info',
+            );
+          });
+          playSaleChime();
+          saleNotifyCursorRef.current = res.latestKey || saleNotifyCursorRef.current;
+        }
+      } catch {
+        // Non-blocking
+      }
+    };
+
+    void poll(true);
+    const interval = window.setInterval(() => {
+      if (!document.hidden) void poll(false);
+    }, 10000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [isAuthenticated, isOnline, user, hasFeature, showToast]);
+
+  // 15-minute idle auto-logout
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const touch = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const events = ['pointerdown', 'keydown', 'scroll', 'touchstart'] as const;
+    events.forEach((ev) => window.addEventListener(ev, touch, {passive: true}));
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= IDLE_LOGOUT_MS) {
+        void signOut();
+      }
+    }, 30000);
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, touch));
+      window.clearInterval(timer);
+    };
+  }, [isAuthenticated, signOut]);
 
   const updateGasEndpoint = useCallback(
     (url: string) => {
@@ -342,6 +566,20 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
 
   const clearStockPreset = useCallback(() => setStockPreset(null), []);
 
+  const openPurchaseReturnFromInvoice = useCallback((noFaktur: string) => {
+    setPurchaseReturnPresetInvoice(noFaktur);
+    setActivePage('returBeli');
+  }, []);
+
+  const clearPurchaseReturnPreset = useCallback(() => setPurchaseReturnPresetInvoice(null), []);
+
+  const openSaleReturnFromStruk = useCallback((noStruk: string) => {
+    setSaleReturnPresetStruk(noStruk);
+    setActivePage('returJual');
+  }, []);
+
+  const clearSaleReturnPreset = useCallback(() => setSaleReturnPresetStruk(null), []);
+
   return (
     <ApotekContext.Provider
       value={{
@@ -351,12 +589,27 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         user,
         data,
         profile,
+        profileComplete,
+        profileMissing,
+        featureAccess,
+        featureAccessReady,
+        hasFeature,
+        refreshFeatureAccess,
+        refreshProfileStatus,
         notifications,
+        pendingOrdersCount,
+        refreshSidebarCounts,
         activePage,
         setActivePage,
         stockPreset,
         openStockWithPreset,
         clearStockPreset,
+        purchaseReturnPresetInvoice,
+        openPurchaseReturnFromInvoice,
+        clearPurchaseReturnPreset,
+        saleReturnPresetStruk,
+        openSaleReturnFromStruk,
+        clearSaleReturnPreset,
         darkMode,
         toggleDarkMode,
         cart,
@@ -374,6 +627,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         askConfirm,
         signIn,
         signOut,
+        changeMyPassword,
         refreshBootstrap,
         refreshNotifications,
         gasEndpoint,

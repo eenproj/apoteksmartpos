@@ -1,11 +1,15 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
   Barcode,
   Camera,
   CreditCard,
+  Eye,
   Minus,
   Plus,
+  Printer,
   Receipt,
+  RefreshCw,
   Search,
   ShoppingCart,
   Trash2,
@@ -14,20 +18,71 @@ import {
 import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
-import {formatRupiah, todayInputDate} from '../services/security';
+import {formatDateID, formatRupiah, todayInputDate} from '../services/security';
 import type {CartItem, Product, SaleReceipt} from '../types/apotek';
+
+interface RecentSaleGroup {
+  NoStruk: string;
+  Tanggal: string;
+  Customer: string;
+  MetodePembayaran: string;
+  JenisTransaksi: string;
+  NoResep: string;
+  items: Array<Record<string, unknown>>;
+}
+
+interface ExpiredBatchInfo {
+  NoBatch?: string;
+  Expired?: string;
+  Qty?: number;
+}
+
+interface ExpiredCartIssue {
+  ProdukID: string | number;
+  NamaProduk?: string;
+  Batches?: ExpiredBatchInfo[];
+}
+
+function parseExpiredCartIssue(error: unknown): ExpiredCartIssue[] | null {
+  const raw = String(error instanceof Error ? error.message : error || '');
+  const marker = 'EXPIRED_CART_ITEMS::';
+  const at = raw.indexOf(marker);
+  if (at < 0) return null;
+  try {
+    const parsed = JSON.parse(raw.slice(at + marker.length));
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is ExpiredCartIssue => Boolean(x && x.ProdukID != null))
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export const KasirPage: React.FC = () => {
   const {
+    user,
     data,
     cart,
     setCart,
     isOnline,
+    hasFeature,
     showToast,
     askConfirm,
     enqueueOfflineSale,
     refreshBootstrap,
   } = useApotek();
+
+  const role = String(user?.role || '').toUpperCase();
+  const isGudangViewOnly = role === 'GUDANG';
+  const canShowRecentActions = hasFeature('kasirRecentActions');
+
+  const draftKey = useMemo(
+    () =>
+      `apotek_kasir_draft_v1_${String(user?.tenantCode || 'DEFAULT')}_${String(
+        user?.username || user?.email || 'GUEST',
+      )}`,
+    [user],
+  );
 
   const [searchTerm, setSearchTerm] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -47,17 +102,100 @@ export const KasirPage: React.FC = () => {
   const [taxPercent, setTaxPercent] = useState<number>(
     Number(data?.settings?.taxPercent || 0),
   );
+  const [draftRestored, setDraftRestored] = useState(false);
 
   const [cashModalOpen, setCashModalOpen] = useState(false);
   const [cashReceived, setCashReceived] = useState<string>('');
   const [postingSale, setPostingSale] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<SaleReceipt | null>(null);
-  const [recentTx, setRecentTx] = useState<Array<Record<string, unknown>>>([]);
+
+  const [recentGroups, setRecentGroups] = useState<RecentSaleGroup[]>([]);
+  const [recentLoading, setRecentLoading] = useState(false);
+  const [detailGroup, setDetailGroup] = useState<RecentSaleGroup | null>(null);
+  const [expiredIssues, setExpiredIssues] = useState<ExpiredCartIssue[]>([]);
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const barcodeRef = useRef<HTMLInputElement | null>(null);
+  const noResepRef = useRef<HTMLInputElement | null>(null);
+
+  // Restore saved Kasir draft once per session/user
+  useEffect(() => {
+    if (isGudangViewOnly || draftRestored) return;
+    setDraftRestored(true);
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        cart?: CartItem[];
+        tanggal?: string;
+        noStruk?: string;
+        customer?: string;
+        jenisTransaksi?: 'Tanpa Resep' | 'Resep';
+        noResep?: string;
+        metodePembayaran?: 'Cash' | 'QRIS' | 'Transfer' | 'Debit';
+        discountPercent?: number;
+        taxPercent?: number;
+      };
+      if (Array.isArray(parsed.cart) && parsed.cart.length > 0 && cart.length === 0) {
+        setCart(parsed.cart);
+      }
+      if (parsed.tanggal) setTanggal(parsed.tanggal);
+      if (parsed.noStruk) setNoStruk(parsed.noStruk);
+      if (parsed.customer) setCustomer(parsed.customer);
+      if (parsed.jenisTransaksi) setJenisTransaksi(parsed.jenisTransaksi);
+      if (parsed.noResep) setNoResep(parsed.noResep);
+      if (parsed.metodePembayaran) setMetodePembayaran(parsed.metodePembayaran);
+      if (typeof parsed.discountPercent === 'number') setDiscountPercent(parsed.discountPercent);
+      if (typeof parsed.taxPercent === 'number') setTaxPercent(parsed.taxPercent);
+    } catch {
+      // Ignore corrupt draft
+    }
+  }, [draftKey, draftRestored, isGudangViewOnly, cart.length, setCart]);
+
+  // Persist Kasir draft
+  useEffect(() => {
+    if (isGudangViewOnly || !draftRestored) return;
+    const timer = window.setTimeout(() => {
+      try {
+        if (!cart.length && !noResep && customer === 'Umum' && !noStruk) {
+          localStorage.removeItem(draftKey);
+          return;
+        }
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            cart,
+            tanggal,
+            noStruk,
+            customer,
+            jenisTransaksi,
+            noResep,
+            metodePembayaran,
+            discountPercent,
+            taxPercent,
+          }),
+        );
+      } catch {
+        // Ignore storage quota issues
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    isGudangViewOnly,
+    draftRestored,
+    draftKey,
+    cart,
+    tanggal,
+    noStruk,
+    customer,
+    jenisTransaksi,
+    noResep,
+    metodePembayaran,
+    discountPercent,
+    taxPercent,
+  ]);
 
   const activeProducts = useMemo(
     () =>
@@ -65,6 +203,11 @@ export const KasirPage: React.FC = () => {
         (p) => String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF',
       ),
     [data],
+  );
+
+  const productById = useMemo(
+    () => new Map(activeProducts.map((p) => [String(p.ID), p])),
+    [activeProducts],
   );
 
   const filteredCatalog = useMemo(() => {
@@ -76,7 +219,7 @@ export const KasirPage: React.FC = () => {
           ),
         )
       : activeProducts;
-    return list.slice(0, 30);
+    return list.slice(0, 40);
   }, [activeProducts, searchTerm]);
 
   const totals = useMemo(() => {
@@ -90,52 +233,106 @@ export const KasirPage: React.FC = () => {
 
   const loadRecent = useCallback(async () => {
     if (!isOnline) return;
+    setRecentLoading(true);
     try {
       const rows = await apotekApi.call<Array<Record<string, unknown>>>(
         'getKasirRecentTransactions',
-        8,
+        10,
       );
-      if (Array.isArray(rows)) setRecentTx(rows);
+      const groups = new Map<string, RecentSaleGroup>();
+      const allProducts = new Map(
+        (data?.master?.produk || []).map((p) => [String(p.ID), p]),
+      );
+      (Array.isArray(rows) ? rows : [])
+        .filter((x) => String(x.Status || 'POSTED').toUpperCase() === 'POSTED')
+        .forEach((x) => {
+          const key = String(x.NoStruk || x.ID || '');
+          if (!key) return;
+          if (!groups.has(key)) {
+            groups.set(key, {
+              NoStruk: String(x.NoStruk || key),
+              Tanggal: String(x.Tanggal || ''),
+              Customer: String(x.Customer || 'Umum'),
+              MetodePembayaran: String(x.MetodePembayaran || 'Cash'),
+              JenisTransaksi: String(x.JenisTransaksi || 'Tanpa Resep'),
+              NoResep: String(x.NoResep || ''),
+              items: [],
+            });
+          }
+          const prod = allProducts.get(String(x.ProdukID || ''));
+          groups.get(key)!.items.push({
+            ...x,
+            NamaProduk: prod?.NamaProduk || x.NamaProduk || x.ProdukID || 'Produk',
+          });
+        });
+      setRecentGroups(Array.from(groups.values()).slice(0, 10));
     } catch {
       // Non-blocking recent list
+    } finally {
+      setRecentLoading(false);
     }
-  }, [isOnline]);
+  }, [isOnline, data]);
 
   useEffect(() => {
     void loadRecent();
   }, [loadRecent]);
 
   const addProductToCart = useCallback(
-    (product: Product) => {
-      const pid = String(product.ID);
-      const stok = Number(product.Stok ?? 0);
+    async (rawProduct: Product) => {
+      let prod = rawProduct;
+      if ((prod.Stok === undefined || prod.Stok === null) && isOnline) {
+        try {
+          const detail = await apotekApi.call<Product>('getProductDetail', String(prod.ID));
+          if (detail) prod = {...prod, ...detail};
+        } catch {
+          // Keep cached product info
+        }
+      }
+
+      const pid = String(prod.ID);
+      const stok = Number(prod.Stok ?? 0);
+      const jenisObat = String(prod.JenisObat || 'Bebas');
+
+      if (jenisObat.toLowerCase() === 'keras' && jenisTransaksi !== 'Resep') {
+        setJenisTransaksi('Resep');
+        showToast(
+          `${prod.NamaProduk} termasuk Obat Keras. Jenis transaksi otomatis diubah menjadi Resep Dokter — lengkapi Nomor Resep.`,
+          'warning',
+        );
+        window.setTimeout(() => noResepRef.current?.focus(), 60);
+      }
+
       setCart((prev) => {
         const idx = prev.findIndex((item) => item.ProdukID === pid);
+        const alreadyQty = idx >= 0 ? prev[idx].Qty : 0;
+        const nextQty = alreadyQty + 1;
+        if (isOnline && stok > 0 && nextQty > stok) {
+          showToast(`Stok ${prod.NamaProduk} hanya tersedia ${stok} unit.`, 'warning');
+          return prev;
+        }
         if (idx >= 0) {
           const next = [...prev];
-          const updatedQty = next[idx].Qty + 1;
-          if (stok > 0 && updatedQty > stok) {
-            showToast(`Stok ${product.NamaProduk} tersisa ${stok}.`, 'warning');
-          }
-          next[idx] = {...next[idx], Qty: updatedQty};
+          next[idx] = {...next[idx], Qty: nextQty, StokTersedia: stok};
           return next;
         }
         const entry: CartItem = {
           ProdukID: pid,
-          kode: product.KodeProduk,
-          barcode: product.Barcode,
-          nama: product.NamaProduk,
-          satuan: product.Satuan,
-          HargaJual: Number(product.HargaJual || 0),
-          SifatHarga: product.SifatHarga,
+          kode: prod.KodeProduk,
+          barcode: prod.Barcode,
+          nama: prod.NamaProduk,
+          satuan: prod.Satuan,
+          SatuanID: prod.SatuanID,
+          JenisObat: jenisObat,
+          HargaJual: Number(prod.HargaJual || 0),
+          SifatHarga: prod.SifatHarga,
           Qty: 1,
           StokTersedia: stok,
-          _serverPriceAtAdd: Number(product.HargaJual || 0),
+          _serverPriceAtAdd: Number(prod.HargaJual || 0),
         };
         return [...prev, entry];
       });
     },
-    [setCart, showToast],
+    [isOnline, jenisTransaksi, setCart, showToast],
   );
 
   const handleBarcodeLookup = useCallback(
@@ -150,7 +347,7 @@ export const KasirPage: React.FC = () => {
           String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase(),
       );
       if (localMatch) {
-        addProductToCart(localMatch);
+        await addProductToCart(localMatch);
         showToast(`${localMatch.NamaProduk} ditambahkan ke keranjang.`);
         return;
       }
@@ -167,7 +364,7 @@ export const KasirPage: React.FC = () => {
           code,
         );
         if (res?.found && res.product) {
-          addProductToCart(res.product);
+          await addProductToCart(res.product);
           showToast(`${res.product.NamaProduk} ditambahkan ke keranjang.`);
         } else {
           showToast(`Produk dengan barcode "${code}" tidak ditemukan.`, 'warning');
@@ -190,7 +387,7 @@ export const KasirPage: React.FC = () => {
     setCameraOpen(false);
   }, []);
 
-  const startCameraScanner = async () => {
+  const startCameraScanner = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
       showToast('Browser tidak mendukung akses kamera.', 'error');
       return;
@@ -206,14 +403,19 @@ export const KasirPage: React.FC = () => {
         await videoRef.current.play();
       }
 
-      const Detector = (window as unknown as {
-        BarcodeDetector?: new (opts: {formats: string[]}) => {
-          detect: (src: HTMLVideoElement) => Promise<Array<{rawValue: string}>>;
-        };
-      }).BarcodeDetector;
+      const Detector = (
+        window as unknown as {
+          BarcodeDetector?: new (opts: {formats: string[]}) => {
+            detect: (src: HTMLVideoElement) => Promise<Array<{rawValue: string}>>;
+          };
+        }
+      ).BarcodeDetector;
 
       if (!Detector) {
-        showToast('Kamera aktif, tetapi browser ini tidak mendukung BarcodeDetector API otomatis. Gunakan scanner USB atau ketik barcode.', 'warning');
+        showToast(
+          'Kamera aktif, tetapi browser tidak mendukung BarcodeDetector otomatis. Gunakan scanner USB atau ketik barcode.',
+          'warning',
+        );
         return;
       }
 
@@ -240,16 +442,65 @@ export const KasirPage: React.FC = () => {
       stopCamera();
       showToast(err instanceof Error ? err.message : 'Izin kamera ditolak.', 'error');
     }
-  };
+  }, [handleBarcodeLookup, showToast, stopCamera]);
 
   useEffect(() => () => stopCamera(), [stopCamera]);
+
+  // F2 shortcut to toggle camera scanner + HID USB barcode buffer listener
+  useEffect(() => {
+    if (isGudangViewOnly) return;
+    let buffer = '';
+    let lastTick = 0;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        if (cameraOpen) stopCamera();
+        else void startCameraScanner();
+        return;
+      }
+
+      const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+      const isFocusedInput =
+        activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select';
+      if (isFocusedInput) return;
+
+      const now = Date.now();
+      if (now - lastTick > 100) buffer = '';
+      lastTick = now;
+
+      if (e.key === 'Enter' && buffer.length >= 4) {
+        e.preventDefault();
+        const scanned = buffer;
+        buffer = '';
+        void handleBarcodeLookup(scanned);
+        return;
+      }
+
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        buffer += e.key;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isGudangViewOnly, cameraOpen, stopCamera, startCameraScanner, handleBarcodeLookup]);
 
   const updateQty = (pid: string, nextQty: number) => {
     if (nextQty <= 0) {
       setCart((prev) => prev.filter((x) => x.ProdukID !== pid));
       return;
     }
-    setCart((prev) => prev.map((x) => (x.ProdukID === pid ? {...x, Qty: nextQty} : x)));
+    setCart((prev) =>
+      prev.map((x) => {
+        if (x.ProdukID !== pid) return x;
+        if (isOnline && x.StokTersedia > 0 && nextQty > x.StokTersedia) {
+          showToast(`Stok ${x.nama} maksimal ${x.StokTersedia}.`, 'warning');
+          return {...x, Qty: x.StokTersedia};
+        }
+        return {...x, Qty: nextQty};
+      }),
+    );
   };
 
   const updatePrice = (pid: string, nextPrice: number) => {
@@ -258,18 +509,97 @@ export const KasirPage: React.FC = () => {
     );
   };
 
+  const buildRecentReceipt = (g: RecentSaleGroup): SaleReceipt => {
+    const items = g.items.map((x) => ({
+      nama: String(x.NamaProduk || x.ProdukID || 'Produk'),
+      qty: Number(x.Qty || 0),
+      harga: Number(x.HargaJual || 0),
+      subtotal: Number(x.Subtotal ?? Number(x.Qty || 0) * Number(x.HargaJual || 0)),
+      batch: String(x.NoBatch || ''),
+      expired: String(x.Expired || ''),
+      lokasi: String(x.LokasiDetail || ''),
+    }));
+    const gross = g.items.reduce((n, x) => n + Number(x.Subtotal || 0), 0);
+    const discount = g.items.reduce((n, x) => n + Number(x.Discount || 0), 0);
+    const tax = g.items.reduce((n, x) => n + Number(x.Tax || 0), 0);
+    const total = g.items.reduce(
+      (n, x) =>
+        n +
+        Number(
+          x.GrandTotal ?? Number(x.Subtotal || 0) - Number(x.Discount || 0) + Number(x.Tax || 0),
+        ),
+      0,
+    );
+    return {
+      noStruk: g.NoStruk,
+      tanggal: formatDateID(g.Tanggal),
+      customer: g.Customer || 'Umum',
+      metodePembayaran: g.MetodePembayaran || 'Cash',
+      jenisTransaksi: g.JenisTransaksi || 'Tanpa Resep',
+      noResep: g.NoResep || '',
+      items,
+      gross,
+      discount,
+      tax,
+      total,
+    };
+  };
+
+  const removeExpiredProduct = (productId: string | number) => {
+    const pid = String(productId);
+    setCart((prev) => prev.filter((x) => x.ProdukID !== pid));
+    setExpiredIssues((prev) => {
+      const next = prev.filter((x) => String(x.ProdukID) !== pid);
+      if (!next.length) {
+        showToast('Item kedaluwarsa telah dihapus. Silakan posting ulang transaksi.');
+      } else {
+        showToast('Produk bermasalah dihapus dari keranjang.', 'info');
+      }
+      return next;
+    });
+  };
+
+  const removeAllExpiredProducts = () => {
+    const ids = new Set(expiredIssues.map((x) => String(x.ProdukID)));
+    setCart((prev) => prev.filter((x) => !ids.has(x.ProdukID)));
+    setExpiredIssues([]);
+    showToast('Semua item bermasalah dihapus dari keranjang.', 'info');
+  };
+
   const handleCheckout = async (method: string, receivedCash?: number) => {
     if (!cart.length) {
       showToast('Keranjang belanja masih kosong.', 'warning');
       return;
     }
-    if (jenisTransaksi === 'Resep' && !noResep.trim()) {
-      showToast('Nomor resep wajib diisi untuk transaksi dengan resep.', 'warning');
+
+    const hasKeras = cart.some((x) => String(x.JenisObat || '').toLowerCase() === 'keras');
+    if (hasKeras && jenisTransaksi !== 'Resep') {
+      setJenisTransaksi('Resep');
+      showToast(
+        'Keranjang berisi Obat Keras. Jenis transaksi wajib Resep Dokter dan Nomor Resep harus diisi.',
+        'warning',
+      );
+      window.setTimeout(() => noResepRef.current?.focus(), 60);
       return;
     }
 
+    if (jenisTransaksi === 'Resep' && !noResep.trim()) {
+      showToast('Nomor resep wajib diisi untuk transaksi dengan resep.', 'warning');
+      noResepRef.current?.focus();
+      return;
+    }
+
+    const specialZero = cart.find((x) => x.SifatHarga === 'KHUSUS' && Number(x.HargaJual) <= 0);
+    if (specialZero) {
+      showToast(`Harga khusus untuk ${specialZero.nama} wajib diisi lebih dari 0.`, 'warning');
+      return;
+    }
+
+    const clientNoStruk = noStruk.trim();
+    const fallbackNo = clientNoStruk || `OFF-${Date.now().toString(36).toUpperCase()}`;
+
     const receiptBase: SaleReceipt = {
-      noStruk: noStruk.trim() || `OFF-${Date.now().toString(36).toUpperCase()}`,
+      noStruk: fallbackNo,
       tanggal,
       customer: customer.trim() || 'Umum',
       metodePembayaran: method,
@@ -291,23 +621,32 @@ export const KasirPage: React.FC = () => {
 
     const payload = {
       tanggal,
-      noStruk: noStruk.trim(),
+      noStruk: clientNoStruk,
       customer: customer.trim() || 'Umum',
       discountPercent,
       taxPercent,
       metodePembayaran: method,
       jenisTransaksi,
       noResep: noResep.trim(),
-      items: cart.map((x) => ({
+      idempotencyKey: `SALE_${tanggal}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      items: cart.map((x) => {
+        const srvProd = productById.get(x.ProdukID);
+        return {
+          ProdukID: x.ProdukID,
+          Qty: Number(x.Qty),
+          HargaJual: Number(x.HargaJual),
+          SatuanID: x.SatuanID || srvProd?.SatuanID || '',
+        };
+      }),
+      serverPriceSnapshot: cart.map((x) => ({
         ProdukID: x.ProdukID,
-        Qty: Number(x.Qty),
-        HargaJual: Number(x.HargaJual),
+        HargaJual: Number(productById.get(x.ProdukID)?.HargaJual ?? x._serverPriceAtAdd ?? x.HargaJual),
       })),
     };
 
     if (!isOnline) {
       enqueueOfflineSale({
-        id: receiptBase.noStruk,
+        id: fallbackNo,
         status: 'PENDING',
         createdAt: new Date().toISOString(),
         payload,
@@ -316,78 +655,63 @@ export const KasirPage: React.FC = () => {
       setCashModalOpen(false);
       setCart([]);
       setNoStruk('');
+      setNoResep('');
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        // Ignore
+      }
       setActiveReceipt({...receiptBase, offlinePending: true});
       return;
     }
 
-    setPostingSale(true);
-    try {
-      const validation = await apotekApi.call<{
-        ok: boolean;
-        validatedAt?: string;
-        revision?: string;
-        items: Array<{
-          ProdukID: string;
-          NamaProduk: string;
-          HargaJual: number;
-          StokLayak: number;
-          active: boolean;
-        }>;
-      }>(
-        'validateSaleCart',
-        cart.map((x) => ({ProdukID: x.ProdukID, Qty: Number(x.Qty)})),
-      );
-
-      if (!validation?.ok) {
-        throw new Error('Validasi keranjang dari server gagal.');
-      }
-
-      const byId = new Map(validation.items.map((x) => [String(x.ProdukID), x]));
-      const issues: string[] = [];
-      const snapshots: Array<{ProdukID: string; HargaJual: number}> = [];
-
-      cart.forEach((item) => {
-        const srv = byId.get(item.ProdukID);
-        if (!srv || !srv.active) {
-          issues.push(`${item.nama}: produk tidak aktif.`);
-          return;
-        }
-        if (item.Qty > Number(srv.StokLayak || 0)) {
-          issues.push(`${item.nama}: diminta ${item.Qty}, stok tersedia ${srv.StokLayak}.`);
-          return;
-        }
-        snapshots.push({ProdukID: item.ProdukID, HargaJual: Number(srv.HargaJual || 0)});
-      });
-
-      if (issues.length) {
-        showToast(issues.join(' '), 'error');
+    // Validate local stock thresholds before posting
+    for (const item of cart) {
+      const srvProd = productById.get(item.ProdukID);
+      if (srvProd && String(srvProd.Status || 'AKTIF').toUpperCase() !== 'AKTIF') {
+        showToast(`${item.nama} sudah tidak aktif di master produk.`, 'error');
         return;
       }
+      const available = Number(srvProd?.Stok ?? item.StokTersedia ?? 0);
+      if (item.Qty > available) {
+        showToast(`${item.nama}: diminta ${item.Qty}, stok tersedia ${available}.`, 'error');
+        return;
+      }
+    }
 
-      const result = await apotekApi.call<SaleReceipt>('saveSale', {
-        ...payload,
-        serverPriceSnapshot: snapshots,
-        serverValidatedAt: validation.validatedAt,
-        serverRevision: validation.revision,
-      });
+    setPostingSale(true);
+    try {
+      const result = await apotekApi.call<SaleReceipt & {NoStruk?: string}>('saveSale', payload);
 
       setCashModalOpen(false);
       setCart([]);
       setNoStruk('');
       setNoResep('');
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        // Ignore
+      }
       setActiveReceipt({
         ...receiptBase,
         ...result,
+        noStruk: result?.noStruk || result?.NoStruk || receiptBase.noStruk,
         uangDiterima: receivedCash ?? null,
         kembalian:
           receivedCash != null
-            ? Math.max(0, receivedCash - Number(result.total ?? receiptBase.total))
+            ? Math.max(0, receivedCash - Number(result?.total ?? receiptBase.total))
             : null,
       });
       showToast('Transaksi penjualan berhasil disimpan.');
       void refreshBootstrap();
       void loadRecent();
     } catch (err) {
+      const issues = parseExpiredCartIssue(err);
+      if (issues && issues.length) {
+        setCashModalOpen(false);
+        setExpiredIssues(issues);
+        return;
+      }
       showToast(err instanceof Error ? err.message : 'Gagal memproses penjualan.', 'error');
     } finally {
       setPostingSale(false);
@@ -415,29 +739,236 @@ export const KasirPage: React.FC = () => {
       confirmText: 'Kosongkan',
       danger: true,
     });
-    if (ok) setCart([]);
+    if (ok) {
+      setCart([]);
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        // Ignore
+      }
+    }
   };
 
   const receivedNum = Math.max(0, Number(cashReceived || 0));
   const changeAmount = receivedNum - totals.total;
 
+  if (isGudangViewOnly) {
+    if (!hasFeature('kasirRecent')) {
+      return (
+        <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+          Akses transaksi kasir terbaru belum diaktifkan untuk role Gudang.
+        </section>
+      );
+    }
+    return (
+      <div className="space-y-4">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Pantauan Transaksi Kasir Terbaru
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Mode Gudang — menampilkan alokasi batch dan lokasi penyimpanan untuk penyiapan obat.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadRecent()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${recentLoading ? 'animate-spin' : ''}`} />
+              <span>Muat Ulang</span>
+            </button>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            {recentLoading && recentGroups.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500">
+                Memuat transaksi terbaru...
+              </div>
+            ) : recentGroups.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500">
+                Belum ada transaksi penjualan yang tercatat.
+              </div>
+            ) : (
+              recentGroups.map((g) => {
+                const groupTotal = g.items.reduce(
+                  (n, x) =>
+                    n +
+                    Number(
+                      x.GrandTotal ??
+                        Number(x.Subtotal || 0) - Number(x.Discount || 0) + Number(x.Tax || 0),
+                    ),
+                  0,
+                );
+                const groupQty = g.items.reduce((n, x) => n + Number(x.Qty || 0), 0);
+                return (
+                  <div
+                    key={g.NoStruk}
+                    className="rounded-xl border border-slate-200 p-4 dark:border-slate-800"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-mono text-sm font-extrabold text-cyan-700 dark:text-cyan-400">
+                          {g.NoStruk}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {formatDateID(g.Tanggal)} · {g.Customer} · {g.MetodePembayaran}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="font-mono text-sm font-extrabold text-emerald-600 tabular-nums">
+                          {formatRupiah(groupTotal)}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {g.items.length} alokasi batch · {groupQty} unit
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-3 divide-y divide-dashed divide-slate-200 text-xs dark:divide-slate-800">
+                      {g.items.map((x, idx) => (
+                        <div
+                          key={idx}
+                          className="grid grid-cols-2 gap-2 py-2 sm:grid-cols-4"
+                        >
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            {String(x.NamaProduk)}
+                          </span>
+                          <span className="font-mono tabular-nums">{Number(x.Qty || 0)} unit</span>
+                          <div>
+                            <span className="font-semibold">Batch:</span>{' '}
+                            <span className="font-mono">{String(x.NoBatch || '-')}</span>
+                            <div className="text-[11px] text-slate-500">
+                              Exp: {formatDateID(x.Expired)}
+                            </div>
+                          </div>
+                          <div>
+                            <span className="font-semibold">Lokasi:</span>{' '}
+                            {String(x.LokasiDetail || '-')}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {canShowRecentActions && (
+                      <div className="mt-3 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDetailGroup(g)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>Detail Transaksi</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveReceipt(buildRecentReceipt(g))}
+                          className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-800"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>Cetak Ulang Struk</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+
+        {detailGroup && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Detail Transaksi · {detailGroup.NoStruk}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDetailGroup(null)}
+                  className="rounded-lg p-1 text-slate-400"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 text-xs text-slate-500">
+                Tanggal: <strong>{formatDateID(detailGroup.Tanggal)}</strong> · Pelanggan:{' '}
+                <strong>{detailGroup.Customer}</strong> · Pembayaran:{' '}
+                <strong>{detailGroup.MetodePembayaran}</strong>
+              </div>
+              <div className="mt-3 max-h-72 overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-2 font-semibold">Produk</th>
+                      <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                      <th className="py-2 pr-2 font-semibold">Batch</th>
+                      <th className="py-2 pr-2 font-semibold">Exp</th>
+                      <th className="py-2 pr-2 font-semibold">Lokasi</th>
+                      <th className="py-2 text-right font-semibold">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {detailGroup.items.map((x, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                          {Number(x.Qty || 0)}
+                        </td>
+                        <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
+                        <td className="py-2 pr-2 font-mono">{formatDateID(x.Expired)}</td>
+                        <td className="py-2 pr-2">{String(x.LokasiDetail || '-')}</td>
+                        <td className="py-2 text-right font-mono font-bold tabular-nums">
+                          {formatRupiah(x.Subtotal || 0)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rec = buildRecentReceipt(detailGroup);
+                    setDetailGroup(null);
+                    setActiveReceipt(rec);
+                  }}
+                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                >
+                  Cetak Ulang Struk
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        <ReceiptPreviewModal receipt={activeReceipt} onClose={() => setActiveReceipt(null)} />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Left: Barcode + Catalog */}
         <div className="space-y-4 xl:col-span-7">
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Pemindai Barcode &amp; Pencarian Obat
-              </h2>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Pemindai Barcode &amp; Katalog Obat
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Mendukung scanner USB/Bluetooth dan pintasan keyboard F2 untuk kamera.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => void startCameraScanner()}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Camera className="h-3.5 w-3.5" />
-                <span>Pindai Kamera</span>
+                <span>Pindai Kamera (F2)</span>
               </button>
             </div>
 
@@ -467,7 +998,7 @@ export const KasirPage: React.FC = () => {
                   type="search"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Cari nama obat atau kode..."
+                  placeholder="Cari nama obat, kode, atau barcode..."
                   className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3 pl-10 text-sm text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
@@ -500,6 +1031,7 @@ export const KasirPage: React.FC = () => {
                           <div className="font-mono text-[11px] text-slate-500">
                             {prod.KodeProduk}
                             {prod.Barcode ? ` · ${prod.Barcode}` : ''}
+                            {prod.JenisObat ? ` · ${prod.JenisObat}` : ''}
                           </div>
                         </td>
                         <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
@@ -511,7 +1043,7 @@ export const KasirPage: React.FC = () => {
                         <td className="px-3.5 py-2.5 text-right">
                           <button
                             type="button"
-                            onClick={() => addProductToCart(prod)}
+                            onClick={() => void addProductToCart(prod)}
                             className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-800"
                           >
                             <Plus className="h-3.5 w-3.5" />
@@ -526,49 +1058,104 @@ export const KasirPage: React.FC = () => {
             </div>
           </section>
 
-          {/* Recent Transactions */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Transaksi Kasir Terakhir
-            </h3>
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-3 font-semibold">No. Struk</th>
-                    <th className="py-2 pr-3 font-semibold">Pelanggan</th>
-                    <th className="py-2 pr-3 font-semibold">Metode</th>
-                    <th className="py-2 text-right font-semibold">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {recentTx.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="py-5 text-center text-slate-500">
-                        Belum ada transaksi terbaru pada sesi ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    recentTx.map((tx, idx) => (
-                      <tr key={idx}>
-                        <td className="py-2 pr-3 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
-                          {String(tx.NoStruk || '-')}
-                        </td>
-                        <td className="py-2 pr-3">{String(tx.Customer || 'Umum')}</td>
-                        <td className="py-2 pr-3">{String(tx.MetodePembayaran || 'Cash')}</td>
-                        <td className="py-2 text-right font-mono font-bold tabular-nums">
-                          {formatRupiah(tx.Total)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Transaksi Kasir Terakhir
+              </h3>
+              <button
+                type="button"
+                onClick={() => void loadRecent()}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
+              >
+                <RefreshCw className={`h-3 w-3 ${recentLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+            <div className="mt-3 space-y-2.5">
+              {recentGroups.length === 0 ? (
+                <div className="py-5 text-center text-xs text-slate-500">
+                  Belum ada transaksi terbaru pada sesi ini.
+                </div>
+              ) : (
+                recentGroups.map((g) => {
+                  const total = g.items.reduce(
+                    (n, x) =>
+                      n +
+                      Number(
+                        x.GrandTotal ??
+                          Number(x.Subtotal || 0) - Number(x.Discount || 0) + Number(x.Tax || 0),
+                      ),
+                    0,
+                  );
+                  const qty = g.items.reduce((n, x) => n + Number(x.Qty || 0), 0);
+                  return (
+                    <div
+                      key={g.NoStruk}
+                      className="rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                            {g.NoStruk}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {formatDateID(g.Tanggal)} · {g.Customer} · {g.MetodePembayaran}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-mono font-extrabold text-emerald-600 tabular-nums">
+                            {formatRupiah(total)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {g.items.length} batch · {qty} unit
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2 divide-y divide-dashed divide-slate-200 dark:divide-slate-800">
+                        {g.items.map((x, idx) => (
+                          <div
+                            key={idx}
+                            className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11px]"
+                          >
+                            <span className="font-semibold text-slate-800 dark:text-slate-200">
+                              {String(x.NamaProduk)} ({Number(x.Qty || 0)})
+                            </span>
+                            <span className="font-mono text-slate-500">
+                              Batch {String(x.NoBatch || '-')} · Exp {formatDateID(x.Expired)} ·{' '}
+                              {String(x.LokasiDetail || '-')}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {canShowRecentActions && (
+                        <div className="mt-2 flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailGroup(g)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                          >
+                            <Eye className="h-3 w-3" />
+                            <span>Detail</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveReceipt(buildRecentReceipt(g))}
+                            className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-800"
+                          >
+                            <Printer className="h-3 w-3" />
+                            <span>Cetak Ulang</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </section>
         </div>
 
-        {/* Right: Cart & Payment */}
         <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 xl:col-span-5 dark:border-slate-800 dark:bg-slate-900">
           <div>
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
@@ -649,11 +1236,12 @@ export const KasirPage: React.FC = () => {
                     Nomor Resep Dokter
                   </label>
                   <input
+                    ref={noResepRef}
                     type="text"
                     value={noResep}
                     onChange={(e) => setNoResep(e.target.value)}
                     placeholder="Masukkan nomor resep..."
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    className="mt-1 w-full rounded-lg border border-cyan-400 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-cyan-700 dark:border-cyan-700 dark:bg-slate-800"
                   />
                 </div>
               )}
@@ -671,8 +1259,8 @@ export const KasirPage: React.FC = () => {
                       <div className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
                         {item.nama}
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
-                        {item.SifatHarga === 'FLEKSIBEL' ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                        {item.SifatHarga === 'FLEKSIBEL' || item.SifatHarga === 'KHUSUS' ? (
                           <input
                             type="number"
                             min={0}
@@ -684,6 +1272,11 @@ export const KasirPage: React.FC = () => {
                           <span className="font-mono">{formatRupiah(item.HargaJual)}</span>
                         )}
                         <span>· Stok {item.StokTersedia}</span>
+                        {String(item.JenisObat || '').toLowerCase() === 'keras' && (
+                          <span className="font-semibold text-amber-600 dark:text-amber-400">
+                            · Obat Keras
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -795,7 +1388,175 @@ export const KasirPage: React.FC = () => {
         </section>
       </div>
 
-      {/* Camera Barcode Scanner Modal */}
+      {detailGroup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Detail Transaksi Kasir · {detailGroup.NoStruk}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDetailGroup(null)}
+                className="rounded-lg p-1 text-slate-400"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 text-xs text-slate-500">
+              Tanggal: <strong>{formatDateID(detailGroup.Tanggal)}</strong> · Pelanggan:{' '}
+              <strong>{detailGroup.Customer}</strong> · Pembayaran:{' '}
+              <strong>{detailGroup.MetodePembayaran}</strong>
+            </div>
+            <div className="mt-3 max-h-72 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2 pr-2 font-semibold">Produk</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                    <th className="py-2 pr-2 font-semibold">No. Batch</th>
+                    <th className="py-2 pr-2 font-semibold">Kadaluarsa</th>
+                    <th className="py-2 pr-2 font-semibold">Lokasi</th>
+                    <th className="py-2 text-right font-semibold">Subtotal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {detailGroup.items.map((x, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
+                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                        {Number(x.Qty || 0)}
+                      </td>
+                      <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
+                      <td className="py-2 pr-2 font-mono">{formatDateID(x.Expired)}</td>
+                      <td className="py-2 pr-2">{String(x.LokasiDetail || '-')}</td>
+                      <td className="py-2 text-right font-mono font-bold tabular-nums">
+                        {formatRupiah(x.Subtotal || 0)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDetailGroup(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = buildRecentReceipt(detailGroup);
+                  setDetailGroup(null);
+                  setActiveReceipt(rec);
+                }}
+                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+              >
+                Cetak Ulang Struk
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {expiredIssues.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-2xl rounded-2xl border border-rose-200 bg-white p-5 shadow-2xl dark:border-rose-900 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400">
+                <AlertTriangle className="h-4 w-4" />
+                <h3 className="text-sm font-bold">Pemulihan Keranjang — Produk Kedaluwarsa</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpiredIssues([])}
+                className="rounded-lg p-1 text-slate-400"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+              <p className="font-bold">Produk tidak dapat diproses karena batch kedaluwarsa.</p>
+              <p className="mt-0.5">
+                Hapus item terkait dari keranjang. Master Produk, stok, dan data batch tidak akan diubah.
+              </p>
+            </div>
+
+            <div className="mt-3 max-h-64 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2 pr-2 font-semibold">Produk</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                    <th className="py-2 pr-2 font-semibold">Batch Kedaluwarsa</th>
+                    <th className="py-2 text-right font-semibold">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {expiredIssues.map((issue) => {
+                    const pid = String(issue.ProdukID);
+                    const cartItem = cart.find((c) => c.ProdukID === pid);
+                    return (
+                      <tr key={pid}>
+                        <td className="py-2 pr-2 font-semibold">
+                          {cartItem?.nama || issue.NamaProduk || pid}
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                          {cartItem?.Qty ?? 0}
+                        </td>
+                        <td className="py-2 pr-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          {(issue.Batches || []).length
+                            ? issue.Batches!.map((b, i) => (
+                                <div key={i} className="font-mono">
+                                  {b.NoBatch || '-'} · Exp {formatDateID(b.Expired)} · Qty {Number(b.Qty || 0)}
+                                </div>
+                              ))
+                            : 'Batch kedaluwarsa'}
+                        </td>
+                        <td className="py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => removeExpiredProduct(pid)}
+                            className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
+                          >
+                            Hapus
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setExpiredIssues([])}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={removeAllExpiredProducts}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+              >
+                Hapus Semua Item Bermasalah
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {cameraOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -812,13 +1573,12 @@ export const KasirPage: React.FC = () => {
               className="mt-3 aspect-video w-full rounded-xl bg-slate-950 object-cover"
             />
             <p className="mt-2 text-xs text-slate-500">
-              Arahkan kamera ke barcode kemasan obat.
+              Arahkan kamera ke barcode kemasan obat. Tekan F2 untuk menutup.
             </p>
           </div>
         </div>
       )}
 
-      {/* Cash Payment Modal */}
       {cashModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"

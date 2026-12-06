@@ -1,6 +1,7 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {
   Activity,
+  Archive,
   BarChart3,
   Bell,
   Boxes,
@@ -8,10 +9,16 @@ import {
   ChevronDown,
   ClipboardList,
   Code2,
+  DatabaseBackup,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FolderKanban,
+  HeartPulse,
   History,
+  KeyRound,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   Moon,
@@ -23,11 +30,15 @@ import {
   RefreshCw,
   RotateCcw,
   Scale,
+  ShieldAlert,
+  ShieldCheck,
   ShoppingBag,
   ShoppingCart,
+  Store,
   Sun,
   Tags,
   Truck,
+  UserCog,
   Users,
   Warehouse,
   Wifi,
@@ -43,10 +54,13 @@ import {PWAInstallButton} from './PWAInstallButton';
 interface NavGroup {
   id: string;
   label: string;
+  ownerOnly?: boolean;
   items: Array<{
     id: AppPageId;
     label: string;
     icon: React.ComponentType<{className?: string}>;
+    adminOnly?: boolean;
+    ownerOnly?: boolean;
   }>;
 }
 
@@ -88,7 +102,7 @@ const NAV_GROUPS: NavGroup[] = [
       {id: 'satuan', label: 'Satuan', icon: Scale},
       {id: 'rak', label: 'Rak', icon: Warehouse},
       {id: 'supplier', label: 'Supplier', icon: Truck},
-      {id: 'users', label: 'Pengguna', icon: Users},
+      {id: 'users', label: 'Pengguna', icon: Users, adminOnly: true},
     ],
   },
   {
@@ -97,10 +111,31 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       {id: 'laporan', label: 'Laporan PDF / Excel', icon: FileSpreadsheet},
       {id: 'profilApotek', label: 'Profil Apotek', icon: Building2},
-      {id: 'pengaturan', label: 'Pajak & Diskon', icon: Percent},
+      {id: 'pengaturan', label: 'Pajak & Diskon', icon: Percent, adminOnly: true},
+      {id: 'backupRestore', label: 'Backup & Restore', icon: DatabaseBackup, adminOnly: true},
       {id: 'printerStruk', label: 'Printer & Struk', icon: Printer},
-      {id: 'auditLog', label: 'Audit Log', icon: Activity},
-      {id: 'hostingModular', label: 'GitHub & Modul GAS', icon: Code2},
+      {id: 'auditLog', label: 'Audit Log', icon: Activity, adminOnly: true},
+      {id: 'hostingModular', label: 'GitHub & Modul GAS', icon: Code2, adminOnly: true},
+    ],
+  },
+  {
+    id: 'ownerLicensing',
+    label: 'Lisensi & Toko',
+    ownerOnly: true,
+    items: [
+      {id: 'licenses', label: 'Daftar Lisensi', icon: KeyRound, ownerOnly: true},
+      {id: 'tenants', label: 'Manajemen Toko', icon: Store, ownerOnly: true},
+    ],
+  },
+  {
+    id: 'ownerHealth',
+    label: 'System Health Center',
+    ownerOnly: true,
+    items: [
+      {id: 'systemHealthDashboard', label: 'Health & Integritas', icon: ShieldCheck, ownerOnly: true},
+      {id: 'systemHealth', label: 'System Health', icon: HeartPulse, ownerOnly: true},
+      {id: 'dataIntegrity', label: 'Data Integrity Engine', icon: ShieldAlert, ownerOnly: true},
+      {id: 'dataArchiving', label: 'Arsip & Retensi Data', icon: Archive, ownerOnly: true},
     ],
   },
 ];
@@ -126,9 +161,16 @@ const PAGE_LABELS: Record<AppPageId, string> = {
   laporan: 'Laporan Keuangan & Stok',
   profilApotek: 'Profil Apotek',
   pengaturan: 'Konfigurasi Pajak & Diskon',
+  backupRestore: 'Backup & Restore',
   printerStruk: 'Pengaturan Printer & Struk',
   auditLog: 'Audit Log Aktivitas',
   hostingModular: 'GitHub Hosting & Modul GAS',
+  licenses: 'Lisensi Penggunaan',
+  tenants: 'Manajemen Toko (Tenant)',
+  systemHealthDashboard: 'Dashboard Health & Integritas',
+  systemHealth: 'System Health Monitor',
+  dataIntegrity: 'Integrity Diagnosis & Repair Engine',
+  dataArchiving: 'Arsip & Retensi Data',
 };
 
 export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
@@ -136,28 +178,79 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
     isOnline,
     user,
     profile,
+    profileComplete,
+    profileMissing,
+    hasFeature,
     notifications,
+    pendingOrdersCount,
     activePage,
     setActivePage,
     darkMode,
     toggleDarkMode,
     signOut,
+    changeMyPassword,
     refreshBootstrap,
     isBootstrapping,
     openStockWithPreset,
     offlineQueue,
     syncOfflineQueue,
+    showToast,
   } = useApotek();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [oldPwd, setOldPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
+  const [pwdSaving, setPwdSaving] = useState(false);
+  const [clockText, setClockText] = useState('');
+
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     penjualan: true,
     persediaan: true,
     pembelian: false,
     master: false,
     laporan: false,
+    ownerLicensing: false,
+    ownerHealth: false,
   });
+
+  useEffect(() => {
+    const tick = () => {
+      const now = new Date();
+      setClockText(
+        now.toLocaleTimeString('id-ID', {hour: '2-digit', minute: '2-digit', second: '2-digit'}),
+      );
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const role = String(user?.role || '').toUpperCase();
+  const isAdmin = role === 'ADMIN';
+  const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
+
+  const visibleGroups = useMemo(() => {
+    return NAV_GROUPS.filter((g) => !g.ownerOnly || isOwner)
+      .map((g) => ({
+        ...g,
+        items: g.items.filter((item) => {
+          if (item.ownerOnly && !isOwner) return false;
+          if (item.adminOnly && !isAdmin) return false;
+          if (item.ownerOnly || item.id === 'hostingModular') return isAdmin;
+          if (!profileComplete && item.id !== 'profilApotek') return false;
+          if (item.id === 'kasir' && role === 'GUDANG') {
+            return hasFeature('kasirRecent');
+          }
+          return hasFeature(item.id);
+        }),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [isOwner, isAdmin, role, hasFeature, profileComplete]);
 
   const alertCount = useMemo(
     () =>
@@ -179,9 +272,43 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   };
 
   const navigateTo = (id: AppPageId) => {
-    setActivePage(id);
+    if (!profileComplete && id !== 'profilApotek') {
+      showToast('Lengkapi Profil Apotek terlebih dahulu sebelum membuka modul lain.', 'warning');
+      setActivePage('profilApotek');
+    } else {
+      setActivePage(id);
+    }
     setMobileMenuOpen(false);
     setNotifOpen(false);
+    setUserMenuOpen(false);
+  };
+
+  const submitPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!oldPwd || !newPwd) {
+      showToast('Password lama dan baru wajib diisi.', 'warning');
+      return;
+    }
+    if (newPwd.length < 6) {
+      showToast('Password baru minimal 6 karakter.', 'warning');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      showToast('Konfirmasi password baru tidak cocok.', 'error');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await changeMyPassword(oldPwd, newPwd);
+      setPwdModalOpen(false);
+      setOldPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal mengubah password.', 'error');
+    } finally {
+      setPwdSaving(false);
+    }
   };
 
   const sidebarContent = (
@@ -198,9 +325,16 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
           ) : (
             <img src="./icon.svg" alt="APOTEK SMART POS" className="h-9 w-9 shrink-0 rounded-lg" />
           )}
-          <span className="truncate text-base font-bold tracking-tight text-white">
-            {profile.namaApotek || 'Apotek Smart'}
-          </span>
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold tracking-tight text-white">
+              {profile.namaApotek || 'Apotek Smart'}
+            </div>
+            {user?.tenantCode && (
+              <div className="truncate font-mono text-[10px] text-cyan-400">
+                {user.tenantCode}
+              </div>
+            )}
+          </div>
         </div>
         <button
           type="button"
@@ -213,21 +347,23 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
       </div>
 
       <div className="flex-1 space-y-1.5 overflow-y-auto px-3 py-4">
-        <button
-          type="button"
-          onClick={() => navigateTo('dashboard')}
-          className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap transition ${
-            activePage === 'dashboard'
-              ? 'bg-cyan-700 text-white'
-              : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-          }`}
-        >
-          <LayoutDashboard className="h-4 w-4 shrink-0" />
-          <span>Dashboard</span>
-        </button>
+        {profileComplete && hasFeature('dashboard') && (
+          <button
+            type="button"
+            onClick={() => navigateTo('dashboard')}
+            className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold whitespace-nowrap transition ${
+              activePage === 'dashboard'
+                ? 'bg-cyan-700 text-white'
+                : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+            }`}
+          >
+            <LayoutDashboard className="h-4 w-4 shrink-0" />
+            <span>Dashboard</span>
+          </button>
+        )}
 
-        {NAV_GROUPS.map((group) => {
-          const isOpen = Boolean(openGroups[group.id]);
+        {visibleGroups.map((group) => {
+          const isOpen = Boolean(openGroups[group.id]) || group.items.some((i) => i.id === activePage);
           const hasActiveChild = group.items.some((i) => i.id === activePage);
 
           return (
@@ -269,8 +405,13 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                           <span className="truncate">{item.label}</span>
                         </span>
                         {item.id === 'stok' && notifications.lowStock.length > 0 && (
-                          <span className="font-mono text-xs text-amber-300 tabular-nums">
+                          <span className="font-mono text-xs font-bold text-amber-300 tabular-nums">
                             {notifications.lowStock.length}
+                          </span>
+                        )}
+                        {item.id === 'pesanan' && pendingOrdersCount > 0 && (
+                          <span className="font-mono text-xs font-bold text-cyan-300 tabular-nums">
+                            {pendingOrdersCount}
                           </span>
                         )}
                       </button>
@@ -286,7 +427,9 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
       <div className="border-t border-slate-800/80 p-3">
         <div className="mb-2 px-2 text-xs text-slate-400">
           <div className="truncate font-semibold text-slate-200">{user?.nama || 'Pengguna'}</div>
-          <div className="truncate">{user?.role || 'STAFF'} · {user?.email || '-'}</div>
+          <div className="truncate">
+            {user?.role || 'STAFF'} · {user?.email || '-'}
+          </div>
         </div>
         <button
           type="button"
@@ -302,12 +445,10 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Desktop Sidebar */}
       <aside className="no-print hidden w-64 shrink-0 border-r border-slate-200 lg:block dark:border-slate-800">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="no-print fixed inset-0 z-50 flex lg:hidden">
           <div
@@ -318,11 +459,9 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
         </div>
       )}
 
-      {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
           <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
-            {/* Breadcrumb Zone */}
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
@@ -345,7 +484,6 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
               </div>
             </div>
 
-            {/* Action Zone */}
             <div className="flex shrink-0 items-center gap-2">
               {pendingOffline > 0 && isOnline && (
                 <button
@@ -356,6 +494,12 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>Sinkronkan ({pendingOffline})</span>
                 </button>
+              )}
+
+              {clockText && (
+                <span className="hidden font-mono text-xs text-slate-500 xl:inline tabular-nums dark:text-slate-400">
+                  {clockText}
+                </span>
               )}
 
               <span
@@ -391,7 +535,10 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setNotifOpen((prev) => !prev)}
+                  onClick={() => {
+                    setNotifOpen((prev) => !prev);
+                    setUserMenuOpen(false);
+                  }}
                   aria-label="Peringatan stok dan kedaluwarsa"
                   className="relative rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
@@ -488,6 +635,67 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                 )}
               </div>
 
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserMenuOpen((p) => !p);
+                    setNotifOpen(false);
+                  }}
+                  aria-label="Menu akun pengguna"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <UserCog className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
+                  <span className="hidden max-w-[110px] truncate sm:inline">
+                    {user?.nama || 'Akun'}
+                  </span>
+                  <ChevronDown className="h-3 w-3 opacity-60" />
+                </button>
+
+                {userMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+                    <div className="border-b border-slate-100 px-3 py-2 text-xs dark:border-slate-800">
+                      <div className="truncate font-bold text-slate-900 dark:text-white">
+                        {user?.nama}
+                      </div>
+                      <div className="truncate text-slate-500">
+                        {user?.role} · {user?.email}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('profilApotek')}
+                      className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Building2 className="h-3.5 w-3.5" />
+                      <span>Profil Apotek</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setPwdModalOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>Ubah Password</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        void signOut();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Keluar</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div className="hidden sm:block">
                 <PWAInstallButton />
               </div>
@@ -496,6 +704,29 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 pb-24 sm:px-6 lg:pb-8">
+          {!profileComplete && (
+            <div className="no-print mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold">Profil Apotek Belum Lengkap</div>
+                  <div className="mt-0.5 text-amber-800/90 dark:text-amber-300">
+                    {isAdmin
+                      ? `Lengkapi kolom wajib terlebih dahulu (${profileMissing.join(', ') || 'Nama Apotek, Alamat, Wilayah, Apoteker, No. SIPA'}) agar semua modul transaksi dan cetak Surat Pesanan aktif.`
+                      : 'Admin belum melengkapi Profil Apotek. Hubungi Admin untuk melengkapi data wajib apotek.'}
+                  </div>
+                </div>
+                {isAdmin && activePage !== 'profilApotek' && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePage('profilApotek')}
+                    className="rounded-xl bg-amber-700 px-3.5 py-2 font-bold text-white hover:bg-amber-800"
+                  >
+                    Lengkapi Profil
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {children}
         </main>
       </div>
@@ -538,6 +769,98 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
           <span>Menu</span>
         </button>
       </nav>
+
+      {/* Change Password Modal */}
+      {pwdModalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={submitPasswordChange}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                Ubah Password Akun
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPwdModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Password Saat Ini
+                </label>
+                <div className="relative mt-1">
+                  <input
+                    type={showPwd ? 'text' : 'password'}
+                    required
+                    value={oldPwd}
+                    onChange={(e) => setOldPwd(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 pr-9 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwd((v) => !v)}
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400"
+                  >
+                    {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Password Baru (min. 6 karakter)
+                </label>
+                <input
+                  type={showPwd ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Konfirmasi Password Baru
+                </label>
+                <input
+                  type={showPwd ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPwdModalOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={pwdSaving}
+                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+              >
+                {pwdSaving ? 'Menyimpan...' : 'Simpan Password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <OfflineIndicator />
     </div>
