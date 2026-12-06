@@ -29,6 +29,7 @@ interface PendingEntry {
   responseAccepted: boolean;
   submitAttempt?: (isRetry: boolean) => void;
   retryTimer?: number | null;
+  postLoadTimer?: number | null;
 }
 
 interface AuthMemoryState {
@@ -208,6 +209,7 @@ class ApotekSecureClient {
       this.postAck(event, id, data.deliveryTrace);
       window.clearTimeout(entry.timer);
       if (entry.retryTimer) window.clearTimeout(entry.retryTimer);
+      if (entry.postLoadTimer) window.clearTimeout(entry.postLoadTimer);
       this.pending.delete(id);
 
       this.completed.set(id, {expiresAt: Date.now() + 12000, frame: entry.frame});
@@ -287,11 +289,17 @@ class ApotekSecureClient {
       frame.style.cssText = 'position:absolute;width:1px;height:1px;left:-10000px;border:0';
 
       let frameReady = false;
+      let dispatched = false;
       const submitAttempt = () => {
         if (!navigator.onLine) return;
         const entry = this.pending.get(requestId);
         if (!entry) return;
+        if (entry.postLoadTimer) {
+          window.clearTimeout(entry.postLoadTimer);
+          entry.postLoadTimer = null;
+        }
         entry.attempts += 1;
+        dispatched = true;
 
         const form = document.createElement('form');
         form.method = 'POST';
@@ -323,6 +331,7 @@ class ApotekSecureClient {
         } catch (err) {
           form.remove();
           window.clearTimeout(entry.timer);
+          if (entry.postLoadTimer) window.clearTimeout(entry.postLoadTimer);
           this.pending.delete(requestId);
           frame.remove();
           reject(err instanceof Error ? err : new Error('Gagal mengirim permintaan API.'));
@@ -334,6 +343,7 @@ class ApotekSecureClient {
       const timer = window.setTimeout(() => {
         const entry = this.pending.get(requestId);
         if (entry?.retryTimer) window.clearTimeout(entry.retryTimer);
+        if (entry?.postLoadTimer) window.clearTimeout(entry.postLoadTimer);
         this.pending.delete(requestId);
         const cleanupTimer = window.setTimeout(() => {
           this.lateWatches.delete(requestId);
@@ -363,13 +373,40 @@ class ApotekSecureClient {
         responseAccepted: false,
         submitAttempt,
         retryTimer: null,
+        postLoadTimer: null,
       });
 
       frame.addEventListener('load', () => {
         if (!frameReady) {
           frameReady = true;
           submitAttempt();
+          return;
         }
+        if (!dispatched) return;
+        const entry = this.pending.get(requestId);
+        if (!entry || entry.responseAccepted) return;
+        if (entry.postLoadTimer) window.clearTimeout(entry.postLoadTimer);
+        entry.postLoadTimer = window.setTimeout(() => {
+          const current = this.pending.get(requestId);
+          if (!current || current.responseAccepted) return;
+          window.clearTimeout(current.timer);
+          if (current.retryTimer) window.clearTimeout(current.retryTimer);
+          this.pending.delete(requestId);
+          const cleanupTimer = window.setTimeout(() => {
+            this.lateWatches.delete(requestId);
+            frame.remove();
+          }, 12000);
+          this.lateWatches.set(requestId, {
+            expiresAt: Date.now() + 12000,
+            frame,
+            cleanupTimer,
+          });
+          reject(
+            new Error(
+              `Backend Apps Script merespons tanpa pesan gateway (kemungkinan origin "${window.location.origin}" belum didaftarkan / Forbidden). Jalankan configurePwaGatewayOrigins(['${window.location.origin}']) di Google Apps Script lalu coba lagi.`,
+            ),
+          );
+        }, 8000);
       });
 
       document.body.appendChild(frame);

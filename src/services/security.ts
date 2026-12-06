@@ -2,7 +2,7 @@ const GAS_ENDPOINT_REGEX =
   /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,160}\/exec$/;
 
 export const DEFAULT_GAS_ENDPOINT =
-  'https://script.google.com/macros/s/AKfycbxhtRJl_oxPdQDS5adWc7b6sANfeDkEcdhuqfkaZb85gSPPcoPyVKRmD9fyinjLkunw1Q/exec';
+  'https://script.google.com/macros/s/AKfycbxcsjBPhUrqjhJy0CneKyWoV5bR2tmHP97YfVc1KCfz8k7Y-RCmFIYF9K0Y7DLalBLl/exec';
 
 export function isValidGasEndpoint(url: string): boolean {
   return GAS_ENDPOINT_REGEX.test(String(url || '').trim());
