@@ -1,0 +1,6 @@
+{
+  "name": "APOTEK · SMART POS",
+  "description": "Arsitektur modular Google Apps Script dan Progressive Web App (PWA) offline-ready untuk APOTEK · SMART POS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

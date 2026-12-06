@@ -1,0 +1,214 @@
+<script>
+// === MODUL DASHBOARD: Kartu Metrik, Grafik Interaktif & Notifikasi Stok/Kedaluwarsa ===
+let DASH_MONEY_MODE='monthly', DASH_MONEY_OFFSET=0;
+let DASH_ACTIVITY_MODE='monthly', DASH_ACTIVITY_OFFSET=0;
+let DASH_CHART_DATA=null;
+
+function renderDashboard(){
+ const c=DATA.dashboard.cards;
+ $('view').innerHTML=`<div class="cards dashboard-cards">
+ ${dashboardMetric('🛒','Total Penjualan',money(c.totalSales),'primary',null,dashboardSalesWeeklyTrend(c.totalSalesCurrentWeek,c.totalSalesPreviousWeek))}${dashboardMetric('🛍️','Total Pembelian',money(c.totalPurch))}${dashboardMetric('↩️','Total Retur Penjualan',money(c.totalReturSales||0),'warning')}${dashboardMetric('📦','Total Retur Pembelian',money(c.totalReturPurch||0),'warning')}${dashboardMetric('📈','Total Keuntungan',money(c.profit),'success',null,dashboardSalesWeeklyTrend(c.profitCurrentWeek,c.profitPreviousWeek,'keuntungan'))}
+ ${dashboardMetric('🧪','Total Jenis Produk',c.totalJenis)}${dashboardMetric('💊','Total Produk',c.totalProduk)}${dashboardMetric('⚠️','Stok Negatif',c.negative,'danger','negative')}${dashboardMetric('⏳','Dekat Kadaluarsa <90 Hari',c.near,'warning','near-expiry')}${dashboardMetric('🗓️','Sudah Kadaluarsa',c.expired,'danger','expired')}
+ </div>
+ <div class="grid2">
+   <div class="card chart-card">
+     <div class="chart-head"><h3>Penjualan &amp; Pembelian</h3><div class="chart-legend"><span class="legend-item"><span class="legend-dot purchase"></span>Pembelian</span><span class="legend-item"><span class="legend-dot sales"></span>Penjualan</span></div></div>
+     <div class="chart-tabs" data-chart="money"><button class="chart-tab" data-mode="weekly" onclick="setChartMode('money','weekly')">Mingguan</button><button class="chart-tab active" data-mode="monthly" onclick="setChartMode('money','monthly')">Bulanan</button><button class="chart-tab" data-mode="yearly" onclick="setChartMode('money','yearly')">Tahunan</button></div>
+     <div class="chart-nav"><button onclick="moveChart('money',-1)">&lsaquo;&nbsp; Prev</button><div id="chartPeriod1" class="chart-period">Memuat...</div><button onclick="moveChart('money',1)">Next&nbsp; &rsaquo;</button></div>
+     <div id="chart1Wrap" class="interactive-chart"><div id="chart1Tip" class="chart-tooltip"></div></div>
+   </div>
+   <div class="card chart-card dashboard-transaction-activity">
+     <div class="chart-head"><h3>Aktivitas Transaksi</h3><div class="chart-legend"><span class="legend-item"><span class="legend-dot purchase"></span>Pembelian</span><span class="legend-item"><span class="legend-dot sales"></span>Penjualan</span></div></div>
+     <div class="chart-tabs" data-chart="activity"><button class="chart-tab" data-mode="weekly" onclick="setChartMode('activity','weekly')">Mingguan</button><button class="chart-tab active" data-mode="monthly" onclick="setChartMode('activity','monthly')">Bulanan</button><button class="chart-tab" data-mode="yearly" onclick="setChartMode('activity','yearly')">Tahunan</button></div>
+     <div class="chart-nav"><button onclick="moveChart('activity',-1)">&lsaquo;&nbsp; Prev</button><div id="chartPeriod2" class="chart-period">Memuat...</div><button onclick="moveChart('activity',1)">Next&nbsp; &rsaquo;</button></div>
+     <div id="chart2Wrap" class="interactive-chart"><div id="chart2Tip" class="chart-tooltip"></div></div>
+   </div>
+ </div>
+ <div class="dashboard-notification-tables"><div id="notifBox" class="muted">Memuat...</div></div><div class="grid2"><div class="card"><h3>10 Produk Terlaris</h3><ul class="list">${DATA.dashboard.topProducts.map(x=>`<li><span>${esc(x.nama)}</span><b>${x.qty}</b></li>`).join('')||'<li>-</li>'}</ul></div>
+ <div class="card"><h3>10 Pelanggan Terloyal</h3><ul class="list">${DATA.dashboard.topCustomers.map(x=>`<li><span>${esc(x.nama)}</span><b>${money(x.total)}</b></li>`).join('')||'<li>-</li>'}</ul></div></div>`;
+ loadDashboardCharts();
+ loadNotifications();
+}
+
+async function setChartMode(chart,mode){
+ const state=chart==='activity'?'activity':'money';
+ if(state==='money'){DASH_MONEY_MODE=mode;DASH_MONEY_OFFSET=0;}else{DASH_ACTIVITY_MODE=mode;DASH_ACTIVITY_OFFSET=0;}
+ document.querySelectorAll(`.chart-tabs[data-chart="${state}"] .chart-tab`).forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
+ await loadDashboardChart(state);
+}
+async function moveChart(chart,step){
+ if(chart==='activity')DASH_ACTIVITY_OFFSET+=step;else DASH_MONEY_OFFSET+=step;
+ await loadDashboardChart(chart);
+}
+async function loadDashboardCharts(){await Promise.all([loadDashboardChart('money'),loadDashboardChart('activity')]);}
+async function loadDashboardChart(chart){
+ const state=chart==='activity'?'activity':'money';
+ const mode=state==='money'?DASH_MONEY_MODE:DASH_ACTIVITY_MODE;
+ const offset=state==='money'?DASH_MONEY_OFFSET:DASH_ACTIVITY_OFFSET;
+ const periodId=state==='money'?'chartPeriod1':'chartPeriod2';
+ const wrapId=state==='money'?'chart1Wrap':'chart2Wrap';
+ const tipId=state==='money'?'chart1Tip':'chart2Tip';
+ try{
+   const r=await call('getDashboardChart',TOKEN,mode,offset);
+   DASH_CHART_DATA=r;
+   $(periodId).textContent=r.title;
+   if(state==='money')renderInteractiveBarChart(wrapId,tipId,r.data,[{key:'pembelian',label:'Pembelian',color:'#20b8c5',format:'money'},{key:'penjualan',label:'Penjualan',color:'#3986dc',format:'money'}]);
+   else renderInteractiveBarChart(wrapId,tipId,r.data,[{key:'transaksiPembelian',label:'Pembelian',color:'#20b8c5',format:'number'},{key:'transaksiPenjualan',label:'Penjualan',color:'#3986dc',format:'number'}]);
+ }catch(e){if($(wrapId))$(wrapId).innerHTML='<div class="error">Gagal memuat grafik: '+esc(e.message||e)+'</div>';}
+}
+function renderInteractiveBarChart(wrapId,tipId,data,series){
+ const wrap=$(wrapId),tip=$(tipId); if(!wrap)return;
+ const W=Math.max(600,wrap.clientWidth||600),H=300;
+ const left=48,right=12,top=18,bottom=45,plotW=W-left-right,plotH=H-top-bottom;
+ const values=data.flatMap(d=>series.map(s=>Number(d[s.key])||0));
+ const max=Math.max(1,...values), tick=max/5;
+ const niceMax=Math.ceil(max/tick)*tick;
+ const groupW=plotW/Math.max(1,data.length),barW=Math.min(22,groupW/(series.length+1));
+ let svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Interactive chart">`;
+ for(let i=0;i<=5;i++){
+   const y=top+plotH-(plotH*i/5),val=niceMax*i/5;
+   svg+=`<line class="chart-grid-line" x1="${left}" x2="${W-right}" y1="${y}" y2="${y}"/><text class="chart-axis" x="${left-8}" y="${y+4}" text-anchor="end">${formatChartAxis(val,series[0].format)}</text>`;
+ }
+ data.forEach((d,i)=>{
+   const gx=left+i*groupW+groupW/2;
+   series.forEach((s,j)=>{
+     const val=Number(d[s.key])||0,h=(val/niceMax)*plotH,x=gx-(series.length*barW)/2+j*barW,y=top+plotH-h;
+     const payload=JSON.stringify({title:d.title||d.label,label:s.label,value:val,format:s.format}).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+     svg+=`<rect class="chart-bar" x="${x+1}" y="${y}" width="${Math.max(4,barW-2)}" height="${Math.max(0,h)}" rx="5" fill="${s.color}" data-tip="${payload}"/>`;
+   });
+   svg+=`<text class="chart-axis" x="${gx}" y="${H-15}" text-anchor="middle" transform="rotate(-25 ${gx} ${H-15})">${esc(d.label)}</text>`;
+ });
+ svg+='</svg>'; wrap.innerHTML=svg+`<div id="${tipId}" class="chart-tooltip"></div>`;
+ const newTip=$(tipId);
+ wrap.querySelectorAll('.chart-bar').forEach(bar=>{
+   bar.addEventListener('mouseenter',e=>{
+     const d=JSON.parse(bar.getAttribute('data-tip').replace(/&quot;/g,'"').replace(/&amp;/g,'&'));
+     newTip.innerHTML=`<strong>${esc(d.title)}</strong><div class="tooltip-row"><span class="tooltip-dot" style="background:${series.find(s=>s.label===d.label).color}"></span>${esc(d.label)}: <b>${d.format==='money'?money(d.value):Number(d.value).toLocaleString('id-ID')}</b></div>`;
+     newTip.style.display='block';
+     positionChartTooltip(newTip,bar,wrap);
+   });
+   bar.addEventListener('mouseleave',()=>{newTip.style.display='none'});
+ });
+}
+function positionChartTooltip(tip,bar,wrap){
+ const br=bar.getBoundingClientRect(),wr=wrap.getBoundingClientRect();
+ const left=br.left-wr.left+br.width/2-tip.offsetWidth/2;
+ const top=br.top-wr.top-tip.offsetHeight-10;
+ tip.style.left=Math.max(4,Math.min(wrap.clientWidth-tip.offsetWidth-4,left))+'px';
+ tip.style.top=Math.max(4,top)+'px';
+}
+function formatChartAxis(v,format){if(format==='money'){if(v>=1000000)return 'Rp'+(v/1000000).toFixed(v%1000000?1:0)+'jt';if(v>=1000)return 'Rp'+(v/1000).toFixed(v%1000?1:0)+'rb';return 'Rp'+Math.round(v).toLocaleString('id-ID')}return Math.round(v).toLocaleString('id-ID')}
+
+function metric(a,b,c){return `<div class="card"><div class="muted">${a}</div><div class="metric ${c||''}">${b}</div></div>`}
+function dashboardSalesWeeklyTrend(current,previous,metricLabel='penjualan'){
+ current=Number(current||0);previous=Number(previous||0);
+ const title=`Perbandingan ${metricLabel} 7 hari terakhir dengan 7 hari sebelumnya`;
+ if(previous<=0)return {direction:current>0?'up':'flat',percent:current>0?'Baru':'0%',title};
+ const delta=((current-previous)/Math.abs(previous))*100;
+ return {direction:delta>0?'up':delta<0?'down':'flat',percent:(delta>0?'+':'')+delta.toLocaleString('id-ID',{maximumFractionDigits:1})+'%',title};
+}
+function dashboardMetric(icon,label,value,color,stockFilter,weeklyTrend){
+ const trend=weeklyTrend||null;
+ const trendHtml=trend?`<span class="metric-trend ${trend.direction}" title="${esc(trend.title||'Perbandingan 7 hari terakhir dengan 7 hari sebelumnya')}"><span aria-hidden="true">${trend.direction==='up'?'↗':trend.direction==='down'?'↘':'→'}</span>${trend.percent}</span>`:'';
+ const watermark=`<span class="dashboard-metric-watermark" aria-hidden="true">${icon}</span>`;
+ const content=`${watermark}<div class="dashboard-metric-head"><span class="dashboard-metric-icon" aria-hidden="true">${icon}</span>${trendHtml}</div><div class="dashboard-metric-body"><div class="muted">${label}</div><div class="metric ${color||''}">${value}</div><div class="dashboard-metric-subtext">Sejak Minggu Terakhir</div>${stockFilter?'<span class="dashboard-metric-hint">Lihat daftar stok <span aria-hidden="true">→</span></span>':''}</div>`;
+ if(stockFilter){const descriptions={'negative':'Buka Daftar Stok dengan filter status Negatif','near-expiry':'Buka Daftar Stok dengan filter kadaluarsa Expired dalam 90 Hari','expired':'Buka Daftar Stok dengan filter Sudah Kadaluarsa'};return `<button type="button" class="card dashboard-metric-card dashboard-metric-action" onclick="openDashboardStockFilter('${stockFilter}')" aria-label="${descriptions[stockFilter]}">${content}</button>`;}
+ return `<div class="card dashboard-metric-card">${content}</div>`;
+}
+function openDashboardStockFilter(filter){
+ INVENTORY_SEARCH='';INVENTORY_LOW_STOCK_ONLY=false;
+ INVENTORY_STATUS_FILTER=filter==='negative'?'NEGATIF':'all';
+ INVENTORY_EXPIRY_FILTER=filter==='near-expiry'?'90d':filter==='expired'?'expired':'all';
+ page('stok');
+}
+
+const NOTIF_TABLE_STATE={stockPage:1,expiryPage:1,pageSize:5,hidden:{stock:new Set(),expiry:new Set()}};
+let NOTIF_DATA={stock:[],expiry:[]};
+function notifEscape(v){return esc(v==null?'':String(v))}
+function notifDownload(kind,fmt){
+ const rows=kind==='stock'?NOTIF_DATA.stock:NOTIF_DATA.expiry;
+ const cols=kind==='stock'?[['Produk',x=>x.NamaProduk],['Lokasi',x=>x.Lokasi||'-'],['Stok Saat Ini',x=>`${x.Stok} ${x.Satuan||'Pc(s)'}`],['Stok Min',x=>x.StokMinimal??0],['Status Stok',x=>x.StatusStok||'']]:[['Produk',x=>x.NamaProduk],['Lokasi',x=>x.Lokasi||'-'],['Stok Tersisa',x=>`${x.Qty} ${x.Satuan||'Pc(s)'}`],['Kedaluwarsa pada',x=>x.Expired]];
+ const csv=[cols.map(c=>c[0]),...rows.map(x=>cols.map(c=>c[1](x)))].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\r\n');
+ const base=kind==='stock'?'peringatan-stok':'peringatan-kedaluwarsa';
+ const blob=fmt==='excel'?new Blob(['\ufeff<table><thead><tr>'+cols.map(c=>'<th>'+c[0]+'</th>').join('')+'</tr></thead><tbody>'+rows.map(x=>'<tr>'+cols.map(c=>'<td>'+String(c[1](x)??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</td>').join('')+'</tr>').join('')+'</tbody></table>'],{type:'application/vnd.ms-excel;charset=utf-8;'}):new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8;'});
+ const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=base+(fmt==='excel'?'.xls':'.csv');a.click();URL.revokeObjectURL(url);
+}
+function notifPrint(kind){
+ const stock=kind==='stock',rows=stock?NOTIF_DATA.stock:NOTIF_DATA.expiry;
+ const headers=stock?['Produk','Lokasi','Stok Saat Ini','Stok Min','Status Stok']:['Produk','Lokasi','Stok Tersisa','Kedaluwarsa pada'];
+ const body=rows.map(x=>`<tr><td>${notifEscape(x.NamaProduk)}</td><td>${notifEscape(x.Lokasi||'-')}</td>${stock?`<td>${notifEscape(x.Stok)} ${notifEscape(x.Satuan||'Pc(s)')}</td><td>${notifEscape(x.StokMinimal??0)}</td><td>${notifEscape(x.StatusStok||'')}</td>`:`<td>${notifEscape(x.Qty)} ${notifEscape(x.Satuan||'Pc(s)')}</td><td>${notifEscape(x.Expired)}</td>`}</tr>`).join('');
+ const w=window.open('','_blank');if(!w)return customAlert('Izinkan pop-up untuk mencetak notifikasi.');
+ w.document.write(`<!doctype html><html><head><title>${stock?'Peringatan Stok Produk':'Peringatan Stok Kedaluwarsa'}</title><style>body{font:12px Arial;padding:18px}h2{font-size:18px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:8px;text-align:left}th{background:#f1f5f9}@page{size:A4 landscape;margin:10mm}</style></head><body><h2>${stock?'Peringatan Stok Produk':'Peringatan Stok Kedaluwarsa'}</h2><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table><script>window.onload=()=>window.print();<\/script>
+</body></html>`);w.document.close();
+}
+function notifToggleColumns(kind){
+ const key=kind==='stock'?'stock':'expiry',cols=kind==='stock'?['Produk','Kode','Lokasi','Stok Saat Ini','Stok Min','Status Stok']:['Produk','Kode','Batch','Lokasi','Stok Tersisa','Kedaluwarsa pada'];
+ const hidden=NOTIF_TABLE_STATE.hidden[key],html=cols.map(c=>`<label style="display:flex;align-items:center;gap:7px;margin:8px 0"><input type="checkbox" style="width:auto" ${hidden.has(c)?'':'checked'} onchange="notifSetColumn('${key}','${c}',this.checked)"> ${c}</label>`).join('');
+ openModal('Visibilitas Kolom',html+`<div style="text-align:right"><button class="btn primary" onclick="closeModal();renderNotifTables()">Selesai</button></div>`);
+}
+function notifSetColumn(kind,col,show){const set=NOTIF_TABLE_STATE.hidden[kind];if(show)set.delete(col);else set.add(col)}
+function renderNotifTable(kind){
+ const stock=kind==='stock',data=stock?NOTIF_DATA.stock:NOTIF_DATA.expiry,state=NOTIF_TABLE_STATE,key=stock?'stock':'expiry',pageKey=stock?'stockPage':'expiryPage';
+ const cols=stock?[['Produk',x=>x.NamaProduk],['Kode',x=>x.KodeProduk||'-'],['Lokasi',x=>x.Lokasi||'-'],['Stok Saat Ini',x=>`${x.Stok} ${x.Satuan||'Pc(s)'}`],['Stok Min',x=>x.StokMinimal??0],['Status Stok',x=>x.StatusStok||'']]:[['Produk',x=>x.NamaProduk],['Kode',x=>x.KodeProduk||'-'],['Batch',x=>x.NoBatch||'-'],['Lokasi',x=>x.Lokasi||'-'],['Stok Tersisa',x=>`${x.Qty} ${x.Satuan||'Pc(s)'}`],['Kedaluwarsa pada',x=>x.Expired]];
+ const pageCount=Math.max(1,Math.ceil(data.length/state.pageSize));state[pageKey]=Math.min(state[pageKey],pageCount);const start=(state[pageKey]-1)*state.pageSize,visible=data.slice(start,start+state.pageSize),hidden=state.hidden[key];
+ const title=stock?'⚠️ Peringatan Stok Produk':'⚠️ Peringatan Stok Kedaluwarsa';
+ const th=cols.filter(c=>!hidden.has(c[0])).map(c=>`<th>${c[0]}</th>`).join('');
+ const trs=visible.map(x=>`<tr>${cols.filter(c=>!hidden.has(c[0])).map(c=>`<td>${notifEscape(c[1](x))}</td>`).join('')}</tr>`).join('');
+ const toolbar=`<div class="notif-toolbar"><button onclick="notifDownload('${key}','excel')" style="background:#16a34a">▣ Ekspor Excel</button><button onclick="notifToggleColumns('${key}')" style="background:#06b6d4">◫ Visibilitas</button><button onclick="notifPrint('${key}')" style="background:#dc3545">▧ Ekspor PDF</button></div>`;
+ return `<div class="card notif-card dashboard-${stock?'stock-warning':'expiry-warning'}-table ${stock?'notif-stock':'notif-expiry'}"><h3>${title} <span title="Data notifikasi berdasarkan persediaan aktif">ℹ️</span></h3>${toolbar}<div class="table-wrap notif-table-wrap"><table class="table"><thead><tr>${th}</tr></thead><tbody>${trs||`<tr><td colspan="${Math.max(1,cols.filter(c=>!hidden.has(c[0])).length)}" class="muted">Tidak ada data</td></tr>`}</tbody></table></div><div class="notif-foot"><span>Menampilkan ${data.length?start+1:0} hingga ${Math.min(start+state.pageSize,data.length)} dari ${data.length} entri</span><div><button class="btn sm" onclick="notifPage('${key}',-1)" ${state[pageKey]<=1?'disabled':''}>Prev</button><button class="btn sm primary">${state[pageKey]}</button><button class="btn sm" onclick="notifPage('${key}',1)" ${state[pageKey]>=pageCount?'disabled':''}>Next</button></div></div></div>`;
+}
+function notifPage(kind,delta){const k=kind==='stock'?'stockPage':'expiryPage';NOTIF_TABLE_STATE[k]=Math.max(1,NOTIF_TABLE_STATE[k]+delta);renderNotifTables()}
+function renderNotifTables(){const box=$('notifBox');if(box)box.innerHTML=`<div class="notif-grid">${renderNotifTable('stock')}${renderNotifTable('expiry')}</div>`}
+async function loadNotifications(){
+ try{
+  const n=await call('getNotifications',TOKEN);
+  const products=Array.isArray(DATA?.master?.produk)?DATA.master.produk:(Array.isArray(DATA?.produk)?DATA.produk:[]);
+  const units=Array.isArray(DATA?.master?.satuan)?DATA.master.satuan:(Array.isArray(DATA?.satuan)?DATA.satuan:[]);
+  const unitById=Object.fromEntries(units.map(u=>[String(u.ID),u.Nama]));
+  const productById=Object.fromEntries(products.map(p=>[String(p.ID),p]));
+  const withUnit=x=>{const p=productById[String(x.ProdukID||x.IDProduk||'')];const unit=(p&&(p.Satuan||unitById[String(p.SatuanID)]))||x.Satuan||'Pc(s)';return {...x,Satuan:unit,Lokasi:x.Lokasi||'-'}};
+  NOTIF_DATA.stock=(n.lowStock||[]).map(withUnit);
+  NOTIF_DATA.expiry=(n.expired||[]).concat(n.expiring||[]).map(withUnit).sort((a,b)=>String(a.Expired).localeCompare(String(b.Expired)));
+  renderNotifTables();renderTopNotifications(n);
+ }catch(e){
+  const b=$('notifBox');if(b)b.innerHTML='<div class="muted">Notifikasi tidak dapat dimuat.</div>';
+  const list=$('topNotificationList');if(list)list.innerHTML='<div class="top-notification-empty">Notifikasi belum dapat dimuat.</div>';
+ }
+}
+function renderTopNotifications(data){
+ const low=data?.lowStock||NOTIF_DATA.stock||[],expired=data?.expired||[],expiring=data?.expiring||[];
+ const count=low.length+expired.length+expiring.length;
+ const badge=$('topNotificationCount'),summary=$('topNotificationSummary'),list=$('topNotificationList');
+ if(badge){badge.textContent=count>99?'99+':String(count);badge.hidden=count===0;}
+ if(summary)summary.textContent=count+' Item Memerlukan Perhatian';
+ if(!list)return;
+ const items=[];
+ expired.slice(0,8).forEach(x=>items.push({type:'expired',icon:'alert-triangle',title:'Batch Sudah Kedaluwarsa',desc:(x.NamaProduk||'Produk')+' · '+(x.KodeProduk||'-')+' · Batch '+(x.NoBatch||'-')+' · '+(x.Expired||'-')+' · '+(x.Lokasi||'-'),data:x}));
+ expiring.slice(0,8).forEach(x=>items.push({type:'expiry',icon:'alert-triangle',title:'Batch Kedaluwarsa ≤ 90 Hari',desc:(x.NamaProduk||'Produk')+' · '+(x.KodeProduk||'-')+' · Batch '+(x.NoBatch||'-')+' · '+(x.HariTersisa??'?')+' hari lagi · '+(x.Expired||'-')+' · '+(x.Lokasi||'-'),data:x}));
+ low.slice(0,8).forEach(x=>items.push({type:'low',icon:'boxes',title:x.StatusStok==='KOSONG'?'Produk Kehabisan Stok':'Produk Mencapai Stok Minimal',desc:(x.NamaProduk||'Produk')+' · '+(x.KodeProduk||'-')+' · Status '+(x.StatusStok||'NEGATIF')+' · Stok '+(x.Stok??0)+' '+(x.Satuan||'')+' (min. '+(x.StokMinimal??0)+') · '+(x.Lokasi||'-'),data:x}));
+ if(!items.length){list.innerHTML='<div class="top-notification-empty">✓ Tidak ada stok minimum atau batch yang mendekati kedaluwarsa.</div>';return;}
+ list.innerHTML=items.slice(0,12).map((it,i)=>`<button type="button" class="top-notification-item ${it.type}" onclick="openStockNotification(${i})"><span class="top-notification-icon ${it.type==='low'?'info':it.type==='expired'?'danger':'warning'}"><i data-lucide="${it.icon}"></i></span><span class="top-notification-copy"><b>${esc(it.title)}</b><small>${esc(it.desc)}</small></span></button>`).join('');
+ window.TOP_NOTIFICATION_ITEMS=items.slice(0,12);
+ if(window.lucide?.createIcons)window.lucide.createIcons();
+}
+function toggleTopNotification(event){
+ if(event)event.stopPropagation();const panel=$('topNotificationDropdown'),btn=$('topNotificationButton');if(!panel||!btn)return;
+ const opening=panel.hidden;closeTopNotification();if(opening){panel.hidden=false;btn.setAttribute('aria-expanded','true');if(window.lucide?.createIcons)window.lucide.createIcons();}
+}
+function closeTopNotification(){const panel=$('topNotificationDropdown'),btn=$('topNotificationButton');if(panel)panel.hidden=true;if(btn)btn.setAttribute('aria-expanded','false');}
+document.addEventListener('click',e=>{const root=$('topNotification');if(root&&!root.contains(e.target))closeTopNotification();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeTopNotification();});
+function openStockNotification(index){
+ const item=(window.TOP_NOTIFICATION_ITEMS||[])[Number(index)];if(!item)return;
+ closeTopNotification();INVENTORY_SEARCH='';INVENTORY_STATUS_FILTER='all';INVENTORY_LOW_STOCK_ONLY=false;
+ if(item.type==='low'){
+  INVENTORY_EXPIRY_FILTER='all';INVENTORY_LOW_STOCK_ONLY=true;
+ }else{
+  INVENTORY_EXPIRY_FILTER=item.type==='expired'?'expired':'90d';
+  INVENTORY_SEARCH=String(item.data?.NamaProduk||'');
+ }
+ page('stok');
+}
+function openAllStockNotifications(){closeTopNotification();INVENTORY_SEARCH='';INVENTORY_EXPIRY_FILTER='all';INVENTORY_STATUS_FILTER='all';INVENTORY_LOW_STOCK_ONLY=false;if(CURRENT_PAGE==='stok')void renderStok();else page('stok');}
+
+</script>

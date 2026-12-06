@@ -1,0 +1,583 @@
+<script>
+// === MODUL MASTER DATA: Produk, Kategori/Satuan/Rak, Supplier, Pengguna, Akses, Lisensi & Tenant ===
+function exportProductData(){
+ const products=DATA?.master?.produk||[],categories=DATA?.master?.kategori||[],units=DATA?.master?.satuan||[],shelves=DATA?.master?.rak||[];
+ const rows=products.map(p=>({
+  'Kode Produk':p.KodeProduk||'','Barcode':p.Barcode||'','Nama Produk':p.NamaProduk||'',
+  'Kategori':(categories.find(x=>String(x.ID)===String(p.KategoriID))||{}).Nama||'',
+  'Satuan':(units.find(x=>String(x.ID)===String(p.SatuanID))||{}).Nama||'',
+  'Jenis Obat':p.JenisObat||'Bebas','Harga Beli':Number(p.HargaBeli||0),'Harga Jual':Number(p.HargaJual||0),
+  'Sifat Harga':p.SifatHarga||'','Stok Minimal':Number(p.StokMinimal||0),
+  'Rak':(shelves.find(x=>String(x.ID)===String(p.RakID))||{}).Nama||'','Status':p.Status||'AKTIF'
+ }));
+ if(!rows.length)return customAlert('Tidak ada data produk untuk diekspor.');
+ const filename='Master_Produk_'+new Date().toISOString().slice(0,10);
+ if(window.XLSX){
+  const ws=XLSX.utils.json_to_sheet(rows);ws['!cols']=[{wch:16},{wch:18},{wch:32},{wch:20},{wch:14},{wch:16},{wch:16},{wch:16},{wch:16},{wch:12},{wch:18},{wch:12}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Master Produk');XLSX.writeFile(wb,filename+'.xlsx');
+ }else{
+  const cols=Object.keys(rows[0]),csv=[cols,...rows.map(r=>cols.map(c=>r[c]))].map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const blob=new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename+'.csv';a.click();URL.revokeObjectURL(url);
+ }
+}
+let PRODUCT_CATEGORY_FILTER="", PRODUCT_TYPE_FILTER="";
+let PRODUCT_PAGE_META=null,PRODUCT_PAGE_NUMBER=1,PRODUCT_PAGE_SIZE=25,PRODUCT_PAGE_REQUEST=0;
+function renderProduk(){
+ const cats=[...(DATA.master.kategori||[])].sort((x,y)=>String(x.Nama||'').localeCompare(String(y.Nama||''),'id',{sensitivity:'base'}));
+ $('view').innerHTML=`<div class="toolbar product-toolbar" style="align-items:center;gap:10px;flex-wrap:wrap">
+   <div class="product-search-wrap"><input id="productSearch" aria-label="Cari produk" type="search" value="${esc(PRODUCT_SEARCH)}" placeholder="Cari kode, nama, barcode..." autocomplete="off" oninput="PRODUCT_SEARCH=this.value;debounceTask('product-search',()=>loadProductTablePage(1),320)"></div>
+   <div class="product-filter-wrap"><select id="productCategoryFilter" aria-label="Filter kategori" onchange="PRODUCT_CATEGORY_FILTER=this.value;loadProductTablePage(1)"><option value="">Semua Kategori</option>${cats.map(c=>`<option value="${esc(c.ID)}" ${String(c.ID)===String(PRODUCT_CATEGORY_FILTER)?'selected':''}>${esc(c.Nama||'Tanpa Kategori')}</option>`).join('')}</select></div>
+   <div class="product-filter-wrap"><select id="productTypeFilter" aria-label="Filter jenis obat" onchange="PRODUCT_TYPE_FILTER=this.value;loadProductTablePage(1)"><option value="">Semua Jenis Obat</option>${['Bebas','Bebas Terbatas','Keras','Narkotika','Psikotropika'].map(t=>`<option value="${t}" ${PRODUCT_TYPE_FILTER===t?'selected':''}>${t}</option>`).join('')}</select></div>
+   <div class="product-quick-actions">
+    <button type="button" class="btn" onclick="exportProductData()"><i data-lucide="file-spreadsheet"></i><span>Ekspor</span></button>
+    <button type="button" class="btn" onclick="downloadProductTemplate()"><i data-lucide="download"></i><span>Template</span></button>
+    <button type="button" class="btn" onclick="$('productExcelFile').click()"><i data-lucide="upload"></i><span>Impor Excel</span></button>
+    <button type="button" class="btn primary" onclick="productForm()"><i data-lucide="plus"></i><span>Tambah Obat</span></button>
+   </div>
+   <input id="productExcelFile" type="file" accept=".xlsx,.xls" style="display:none" onchange="uploadProductTemplate(this.files[0])">
+ </div>
+ <div id="productTableCount" class="muted" style="margin:8px 0 12px">Memuat data produk...</div>
+ <div class="section" id="view_produk">${table(['Kode','Barcode','Nama','Kategori','Satuan','Jenis Obat','Harga Beli','Harga Jual','Sifat','Min.','Rak','Status','Aksi'],[])}</div>
+ <div id="productTablePager"></div>`;
+ if(window.lucide?.createIcons)window.lucide.createIcons();
+ void loadProductTablePage(1);
+}
+async function loadProductTablePage(page){
+ const request=++PRODUCT_PAGE_REQUEST,filters={q:PRODUCT_SEARCH,category:PRODUCT_CATEGORY_FILTER,kind:PRODUCT_TYPE_FILTER};
+ const count=$('productTableCount'),body=$('view_produk'),pager=$('productTablePager');
+ if(!body||CURRENT_PAGE!=='produk')return;
+ if(count)count.textContent='Memuat data produk...';
+ try{
+  const result=await call('getBootstrapProductsPage',TOKEN,page,PRODUCT_PAGE_SIZE,filters);
+  if(request!==PRODUCT_PAGE_REQUEST||CURRENT_PAGE!=='produk')return;
+  PRODUCT_PAGE_META=result||{rows:[],page:1,pageSize:PRODUCT_PAGE_SIZE,totalRecords:0,totalPages:1};
+  const rows=PRODUCT_PAGE_META.rows||[],k=DATA.master.kategori||[],u=DATA.master.satuan||[],r=DATA.master.rak||[];
+  const catMap=Object.fromEntries(k.map(x=>[String(x.ID),x.Nama||''])),unitMap=Object.fromEntries(u.map(x=>[String(x.ID),x.Nama||''])),rackMap=Object.fromEntries(r.map(x=>[String(x.ID),x.Nama||'']));
+  const productHeaders=['Kode','Barcode','Nama','Kategori','Satuan','Jenis Obat','Harga Beli','Harga Jual','Sifat','Min.','Rak','Status','Aksi'];const productRows=rows.map(x=>{const status=String(x.Status||'AKTIF').trim().toUpperCase()==='NONAKTIF'?'NONAKTIF':'AKTIF';const statusBadge=status==='AKTIF'?'<span class="badge green">AKTIF</span>':'<span class="badge red">NONAKTIF</span>';const statusAction=status==='AKTIF'?`<button class="btn sm danger" onclick="delMaster('produk','${String(x.ID).replace(/'/g,"\\'")}','NONAKTIF')" title="Nonaktifkan Produk" aria-label="Nonaktifkan Produk" type="button">⏻</button>`:`<button class="btn sm" onclick="delMaster('produk','${String(x.ID).replace(/'/g,"\\'")}','AKTIF')" title="Aktifkan Produk" aria-label="Aktifkan Produk" type="button">↻</button>`;return `<td>${esc(x.KodeProduk)}</td><td>${x.Barcode?`<button type="button" class="barcode-chip" title="Tes barcode ${esc(x.Barcode)}" data-barcode="${esc(x.Barcode)}" onclick="testBarcodeSample(this.dataset.barcode, 'product')">▦ ${esc(x.Barcode)}</button>`:`<span class="muted">—</span>`}</td><td>${esc(x.NamaProduk)}</td><td>${esc(x.KategoriNama||catMap[String(x.KategoriID)]||'')}</td><td>${esc(unitMap[String(x.SatuanID)]||'')}</td><td>${esc(x.JenisObat||'Bebas')}</td><td>${money(x.HargaBeli)}</td><td>${money(x.HargaJual)}</td><td>${esc(x.SifatHarga)}</td><td>${x.StokMinimal}</td><td>${esc(x.RakNama||rackMap[String(x.RakID)]||'')}</td><td>${statusBadge}</td><td><button class="btn sm" onclick='productForm(${JSON.stringify(x)})' title="Edit" aria-label="Edit" type="button">${apotekSvg('edit')}</button> ${statusAction}</td>`;});renderVirtualTable(body,productHeaders,productRows,{rowHeight:56,viewportHeight:560});
+  if(count)count.textContent=`Menampilkan ${rows.length?((PRODUCT_PAGE_META.page-1)*PRODUCT_PAGE_META.pageSize+1):0}–${Math.min(PRODUCT_PAGE_META.page*PRODUCT_PAGE_META.pageSize,PRODUCT_PAGE_META.totalRecords)} dari ${PRODUCT_PAGE_META.totalRecords} produk${PRODUCT_SEARCH?' untuk pencarian “'+PRODUCT_SEARCH+'”':''}.`;
+  if(pager){const pages=Math.max(1,PRODUCT_PAGE_META.totalPages||1),p=PRODUCT_PAGE_META.page||1;pager.innerHTML=`<div class="table-pager" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0"><label class="muted">Tampilkan <select style="width:auto" onchange="PRODUCT_PAGE_SIZE=Number(this.value)||25;loadProductTablePage(1)"><option value="10" ${PRODUCT_PAGE_SIZE===10?'selected':''}>10</option><option value="25" ${PRODUCT_PAGE_SIZE===25?'selected':''}>25</option><option value="50" ${PRODUCT_PAGE_SIZE===50?'selected':''}>50</option><option value="100" ${PRODUCT_PAGE_SIZE===100?'selected':''}>100</option></select> data</label><div style="display:flex;align-items:center;gap:8px"><button class="btn sm" ${p<=1?'disabled':''} onclick="loadProductTablePage(${p-1})">‹ Prev</button><span class="muted">Halaman ${p} / ${pages}</span><button class="btn sm" ${p>=pages?'disabled':''} onclick="loadProductTablePage(${p+1})">Next ›</button></div></div>`;}
+ }catch(e){if(request===PRODUCT_PAGE_REQUEST&&body)body.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}
+}
+async function downloadProductTemplate(){try{const r=await call('downloadProductTemplate',TOKEN);const bin=atob(r.base64),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=r.name||'Template_Master_Produk.xlsx';a.click();URL.revokeObjectURL(url)}catch(e){customAlert('Gagal mengunduh template: '+e.message)}}
+async function uploadProductTemplate(file){if(!file)return;if(!window.XLSX){customAlert('Komponen pembaca Excel belum termuat. Periksa koneksi internet lalu muat ulang halaman.');return}try{const buf=await file.arrayBuffer(),wb=XLSX.read(buf,{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]],rows=XLSX.utils.sheet_to_json(ws,{defval:'',raw:false});if(!rows.length)throw new Error('File Excel tidak berisi data produk.');const normalized=rows.filter(r=>Object.values(r).some(v=>String(v).trim()!==''));if(!normalized.length)throw new Error('Tidak ada baris produk yang berisi data.');const preview=await call('previewProductTemplateImport',TOKEN,normalized);const missing=preview.missing||{},parts=[];if((missing.kategori||[]).length)parts.push('Kategori baru:\n- '+missing.kategori.join('\n- '));if((missing.satuan||[]).length)parts.push('Satuan baru:\n- '+missing.satuan.join('\n- '));if((missing.rak||[]).length)parts.push('Rak baru:\n- '+missing.rak.join('\n- '));let createMissingMasters=false;if(parts.length){const detail=parts.join('\n\n');createMissingMasters=await customConfirm('Ditemukan master yang belum tersedia. Apakah ingin membuat master tersebut secara otomatis sebelum impor?\n\n'+detail+'\n\nMaster hanya dibuat setelah persetujuan Anda.');if(!createMissingMasters)return;}else if(!await customConfirm('Validasi master berhasil. Impor '+normalized.length+' baris produk dari Excel? Baris yang gagal akan dilaporkan.'))return;const res=await call('uploadProductTemplate',TOKEN,normalized,{createMissingMasters});await refreshAfterMutation_(['product','master']);renderProduk();let msg='Impor selesai. Berhasil: '+res.success+'. Gagal: '+res.failed+'.';const created=res.created||{};const createdCount=['kategori','satuan','rak'].reduce((n,k)=>n+(created[k]||[]).length,0);if(createdCount)msg+='\nMaster baru dibuat: '+createdCount+'.';if(res.errors&&res.errors.length)msg+='\n\n'+res.errors.slice(0,10).join('\n');customAlert(msg)}catch(e){customAlert('Gagal membaca/mengimpor Excel: '+e.message)}finally{const inp=$('productExcelFile');if(inp)inp.value=''}}
+function productForm(x={}){
+ const k=DATA.master.kategori,u=DATA.master.satuan,r=DATA.master.rak;
+ openModal(x.ID?'Edit Produk':'Tambah Produk',`<div class="form-grid">
+ <div><label>Kode Produk</label><input id="fKode" value="${esc(x.KodeProduk||'')}"></div><div><label>Barcode</label><div style="display:flex;gap:6px"><input id="fBarcode" value="${esc(x.Barcode||'')}" autocomplete="off" style="min-width:0;flex:1"><button class="btn" type="button" onclick="openBarcodeScanner('product')" title="Pindai barcode dengan kamera" aria-label="Pindai barcode">📷</button></div><div class="muted" style="font-size:11px;margin-top:4px">Bisa dipindai dengan kamera atau scanner USB/Bluetooth.</div></div><div><label>Nama Produk</label><input id="fNama" value="${esc(x.NamaProduk||'')}"></div>
+ <div><label>Kategori</label><select id="fKat">${opts(k,'ID','Nama',x.KategoriID)}</select></div><div><label>Satuan</label><select id="fSat">${opts(u,'ID','Nama',x.SatuanID)}</select></div>
+ <div><label>Harga Beli</label><input id="fHB" type="number" value="${x.HargaBeli||0}"></div><div><label>Harga Jual</label><input id="fHJ" type="number" value="${x.HargaJual||0}"></div>
+ <div><label>Jenis Obat</label><select id="fJenisObat"><option value="Bebas" ${String(x.JenisObat||'Bebas').toLowerCase()==='bebas'?'selected':''}>Bebas</option><option value="Keras" ${String(x.JenisObat||'').toLowerCase()==='keras'?'selected':''}>Keras</option></select></div><div><label>Sifat Harga</label><select id="fSifat"><option ${x.SifatHarga==='FLEKSIBEL'?'selected':''}>FLEKSIBEL</option><option ${x.SifatHarga==='KHUSUS'?'selected':''}>KHUSUS</option></select></div>
+ <div><label>Stok Minimal</label><input id="fMin" type="number" value="${x.StokMinimal||0}"></div><div><label>Rak Penyimpanan</label><select id="fRak"><option value="">-</option>${opts(r,'ID','Nama',x.RakID)}</select></div>
+ ${x.ID?`<div class="full"><label for="fAlasanPerubahan">Alasan Perubahan</label><textarea id="fAlasanPerubahan" rows="3" maxlength="500" placeholder="Jelaskan alasan perubahan data atau penyesuaian harga (maks. 500 karakter)"></textarea><div class="muted" style="font-size:11px;margin-top:4px">Wajib diisi apabila Harga Beli atau Harga Jual berubah. Alasan akan dicatat pada Laporan Riwayat Harga.</div></div>`:''}
+ <div class="full">${formButton('Simpan','saveProduct()')}</div></div>
+`);
+ window._edit=x;
+}
+async function saveProduct(){
+ try{
+  let x=window._edit||{};
+  const hargaBeli=Number($('fHB').value||0),hargaJual=Number($('fHJ').value||0);
+  const hargaBerubah=!!x.ID&&(hargaBeli!==Number(x.HargaBeli||0)||hargaJual!==Number(x.HargaJual||0));
+  const alasanPerubahan=String($('fAlasanPerubahan')?.value||'').trim();
+  if(hargaBerubah&&!alasanPerubahan){customAlert('Alasan Perubahan wajib diisi karena Harga Beli atau Harga Jual berubah.');$('fAlasanPerubahan')?.focus();return;}
+  await call('saveMaster',TOKEN,'produk',{ID:x.ID,KodeProduk:$('fKode').value,NamaProduk:$('fNama').value,Barcode:$('fBarcode').value,KategoriID:$('fKat').value,SatuanID:$('fSat').value,HargaBeli:$('fHB').value,HargaJual:$('fHJ').value,SifatHarga:$('fSifat').value,JenisObat:$('fJenisObat').value,StokMinimal:$('fMin').value,RakID:$('fRak').value,Status:(x.Status||'AKTIF'),AlasanPerubahan:alasanPerubahan});
+  closeModal();await refreshAfterMutation_(['product','stock']);renderProduk();showToast('Produk tersimpan');
+ }catch(e){customAlert(e.message)}
+}
+
+function renderSimpleMaster(type){
+ const a=DATA.master[type];
+ $('view').innerHTML=`<div class="toolbar"><button class="btn primary" onclick="simpleForm('${type}')">+ Tambah</button></div><div class="section">${table(['Nama','Status','Aksi'],a.map(x=>`<tr><td>${esc(x.Nama)}</td><td><span class="badge ${x.Status==='AKTIF'?'green':'red'}">${x.Status}</span></td><td><button class="btn sm" onclick='simpleForm("${type}",${JSON.stringify(x)})' title="Edit" aria-label="Edit" type="button">${apotekSvg('edit')}</button> <button class="btn sm danger" onclick="delMaster('${type}','${x.ID}')" title="Hapus" aria-label="Hapus" type="button">🗑️</button></td></tr>`))}</div>`;
+}
+function simpleForm(type,x={}){
+ openModal((x.ID?'Edit ':'Tambah ')+type,`<label>Nama</label><input id="simpleNama" value="${esc(x.Nama||'')}"><label>Status</label><select id="simpleStatus"><option ${x.Status!=='NONAKTIF'?'selected':''}>AKTIF</option><option ${x.Status==='NONAKTIF'?'selected':''}>NONAKTIF</option></select><br><br>${formButton('Simpan',`saveSimple('${type}','${x.ID||''}')`)}`);
+}
+async function saveSimple(type,id){try{await call('saveMaster',TOKEN,type,{ID:id||'',Nama:$('simpleNama').value,Status:$('simpleStatus').value});closeModal();await refreshAfterMutation_([type]);page(type);showToast('Data tersimpan')}catch(e){customAlert(e.message)}}
+async function delMaster(type,id,desiredStatus){
+ const isProduct=String(type||'').toLowerCase()==='produk';
+ const targetStatus=isProduct?String(desiredStatus||'NONAKTIF').toUpperCase():'';
+ const actionText=targetStatus==='AKTIF'?'mengaktifkan':'menonaktifkan';
+ const confirmed=await customConfirm(isProduct?(targetStatus==='AKTIF'?'Aktifkan kembali produk ini? Produk akan tersedia lagi pada daftar aktif dan proses transaksi.':'Nonaktifkan produk ini? Produk tidak akan tersedia untuk transaksi baru, tetapi riwayat transaksi dan kartu stok tetap dipertahankan.'):'Nonaktifkan data ini?');
+ if(!confirmed)return;
+ try{
+  const result=isProduct?await call('deleteMaster',TOKEN,type,id,targetStatus):await call('deleteMaster',TOKEN,type,id);
+  await refreshAfterMutation_(isProduct?['product','stock']: [type]);
+  if(isProduct){
+   PRODUCT_PAGE_NUMBER=1;
+   page('produk');
+   const actualStatus=result?.status||targetStatus;
+   showToast(result?.unchanged?(actualStatus==='AKTIF'?'Produk sudah aktif.':'Produk sudah nonaktif.'):(actualStatus==='AKTIF'?'Produk berhasil diaktifkan kembali.':'Produk berhasil dinonaktifkan.'));
+  }else{
+   page(type);
+   showToast(result?.alreadyDeleted?'Data memang sudah nonaktif.':'Data berhasil dinonaktifkan.');
+  }
+ }catch(e){customAlert(e.message||String(e));}
+}
+
+function renderSupplier(){
+ const a=DATA.master.supplier;
+ $('view').innerHTML=`<div class="toolbar"><button class="btn primary" onclick="supplierForm()">+ Tambah Supplier</button></div><div class="section">${table(['ID Supplier','Nama','Kontak','Telepon','Alamat','Email','Status','Aksi'],a.map(x=>`<tr><td>${esc(x.IDSupplier)}</td><td>${esc(x.Nama)}</td><td>${esc(x.Kontak)}</td><td>${esc(x.Telepon)}</td><td>${esc(x.Alamat)}</td><td>${esc(x.Email)}</td><td>${x.Status}</td><td><button class="btn sm" onclick='supplierForm(${JSON.stringify(x)})' title="Edit" aria-label="Edit" type="button">${apotekSvg('edit')}</button> <button class="btn sm danger" onclick="delMaster('supplier','${x.ID}')" title="Hapus" aria-label="Hapus" type="button">🗑️</button></td></tr>`))}</div>`;
+}
+function supplierForm(x={}){
+ openModal(x.ID?'Edit Supplier':'Tambah Supplier',`<div class="form-grid">
+ <div><label>ID Supplier</label><input id="sID" value="${esc(x.IDSupplier||'')}"></div><div><label>Nama Supplier</label><input id="sNama" value="${esc(x.Nama||'')}"></div><div><label>Kontak</label><input id="sKontak" value="${esc(x.Kontak||'')}"></div>
+ <div><label>Telepon</label><input id="sTel" value="${esc(x.Telepon||'')}"></div><div><label>Email</label><input id="sEmail" value="${esc(x.Email||'')}"></div><div><label>Status</label><select id="sStatus"><option>AKTIF</option><option ${x.Status==='NONAKTIF'?'selected':''}>NONAKTIF</option></select></div>
+ <div class="full"><label>Alamat</label><textarea id="sAlamat">${esc(x.Alamat||'')}</textarea></div><div class="full">${formButton('Simpan','saveSupplier()')}</div></div>`);
+ window._edit=x;
+}
+async function saveSupplier(){try{let x=window._edit||{};await call('saveMaster',TOKEN,'supplier',{ID:x.ID||'',IDSupplier:$('sID').value,Nama:$('sNama').value,Kontak:$('sKontak').value,Telepon:$('sTel').value,Alamat:$('sAlamat').value,Email:$('sEmail').value,Status:$('sStatus').value});closeModal();await refreshAfterMutation_(['supplier']);renderSupplier();showToast('Supplier tersimpan')}catch(e){customAlert(e.message)}}
+
+async function renderManajemenAkses(){
+ if(String(USER?.role||'').toUpperCase()!=='ADMIN'){
+  showToast('Manajemen Akses hanya tersedia untuk Admin.');return;
+ }
+ openModal('🔐 Manajemen Akses Fitur','<div id="featureAccessContent"><div class="muted">Memuat pengaturan akses...</div></div>');
+ let cfg;
+ try{cfg=await call('getFeatureAccess',TOKEN);}catch(e){const host=$('featureAccessContent');if(host)host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';return;}
+ FEATURE_LABELS=cfg.features||{};
+ const roles=['KASIR','PEMBELIAN','GUDANG'];
+ // Pengelompokan mengikuti Grup Menu pada sidebar; fitur di dalam grup diurutkan A-Z.
+ const accessMenuGroups=[
+   {title:'Dashboard',keys:['dashboard']},
+   {title:'Master Data',keys:['produk','kategori','satuan','rak','supplier','users']},
+   {title:'Pembelian',keys:['rencana','pesanan','pembelian','returBeli']},
+   {title:'Penjualan',keys:['kasir','kasirRecent','kasirRecentActions','kasirSaleNotify','penjualan','returJual','salesDetailAction','salesKebabAction']},
+   {title:'Persediaan',keys:['stok','stokKebabAction','opname','kartuStok','kartuStokKebabAction']},
+   {title:'Laporan & Konfigurasi',keys:['laporan','reportKartuStok','reportLabaRugi','reportPembelian','reportPenjualan','reportPersediaan','reportStokNegatif','reportStokKadaluarsa','reportRetur','reportPriceHistory','profilApotek','pengaturan','backupRestore','printerStruk','auditLog']}
+ ];
+ const groupedKeys=new Set(accessMenuGroups.flatMap(group=>group.keys));
+ const extraKeys=Object.keys(FEATURE_LABELS).filter(key=>!groupedKeys.has(key));
+ if(extraKeys.length)accessMenuGroups.push({title:'Lainnya',keys:extraKeys});
+ let rows='';
+ accessMenuGroups.forEach(group=>{
+   const keys=group.keys.filter(key=>Object.prototype.hasOwnProperty.call(FEATURE_LABELS,key))
+     .sort((a,b)=>String(FEATURE_LABELS[a]).localeCompare(String(FEATURE_LABELS[b]),'id',{sensitivity:'base'}));
+   if(!keys.length)return;
+   rows+=`<tr class="feature-access-group-row"><td colspan="5">${esc(group.title)}</td></tr>`;
+   keys.forEach(key=>{
+     rows+=`<tr><td>${esc(FEATURE_LABELS[key])}</td>${roles.map(role=>`<td><label class="feature-access-cell" title="${esc(role)} — ${esc(FEATURE_LABELS[key])}"><input type="checkbox" class="feature-access-check" data-role="${role}" data-feature="${key}" ${(cfg.roles[role]||[]).includes(key)?'checked':''} aria-label="${esc(role)} — ${esc(FEATURE_LABELS[key])}"></label></td>`).join('')}<td><span class="badge green">Semua</span></td></tr>`;
+   });
+ });
+ const host=$('featureAccessContent');
+ if(!host)return;
+ host.innerHTML=`<div class="muted" style="margin-bottom:12px">Atur fitur yang dapat diakses oleh masing-masing role. Admin selalu memiliki akses penuh.</div><div class="toolbar" style="justify-content:flex-end;margin-bottom:12px"><button class="btn" type="button" onclick="resetFeatureAccessDefaults()">Reset Default</button><button class="btn primary" type="button" onclick="saveFeatureAccessSettings()">Simpan Hak Akses</button></div><div class="section table-wrap"><table class="table feature-access-table"><thead><tr><th>Fitur</th><th>Kasir</th><th>Pembelian</th><th>Gudang</th><th>Admin</th></tr></thead><tbody>${rows}</tbody></table></div><div class="muted" style="margin-top:10px">Catatan: pembatasan menu diterapkan pada antarmuka aplikasi. Operasi yang sudah memiliki pemeriksaan izin backend tetap mengikuti pemeriksaan tersebut.</div>`;
+}
+async function saveFeatureAccessSettings(){
+ const roles={KASIR:[],PEMBELIAN:[],GUDANG:[]};
+ document.querySelectorAll('.feature-access-check:checked').forEach(el=>{if(roles[el.dataset.role])roles[el.dataset.role].push(el.dataset.feature);});
+ try{await call('saveFeatureAccess',TOKEN,{roles});showToast('Hak akses fitur berhasil disimpan.');const mine=await call('getMyFeatureAccess',TOKEN);FEATURE_ACCESS={[mine.role]:mine.features};FEATURE_ACCESS_READY=true;applyAdminMenuVisibility();}
+ catch(e){customAlert(e.message||e);}
+}
+async function resetFeatureAccessDefaults(){
+ if(!await customConfirm('Kembalikan hak akses ke pengaturan default?'))return;
+ try{const cfg=await call('getFeatureAccess',TOKEN);const defaults={KASIR:['dashboard','kasir','penjualan','returJual','stok','stokKebabAction','kartuStok','kartuStokKebabAction','profilApotek'],PEMBELIAN:['dashboard','produk','kategori','satuan','rak','supplier','rencana','pesanan','pembelian','returBeli','stok','stokKebabAction','kartuStok','kartuStokKebabAction','profilApotek'],GUDANG:['dashboard','produk','kategori','satuan','rak','supplier','stok','stokKebabAction','opname','kartuStok','kartuStokKebabAction','profilApotek','kasirRecent','kasirSaleNotify']};defaults.KASIR.push('kasirRecentActions','salesDetailAction','salesKebabAction');await call('saveFeatureAccess',TOKEN,{roles:defaults});await renderManajemenAkses();showToast('Hak akses dikembalikan ke default.');}catch(e){customAlert(e.message||e);}
+}
+async function delAccessUser(id){if(!await customConfirm('Nonaktifkan akun?'))return;try{await call('deleteUser',TOKEN,id);await renderManajemenAkses();showToast('Akun dinonaktifkan.')}catch(e){customAlert(e.message)}}
+
+let USERS_RENDER_SEQUENCE=0;
+let USERS_RENDER_CACHE=[];
+let USERS_VISIBLE_ROWS=[];
+let USERS_CURRENT_PAGE=1;
+const USERS_PAGE_SIZE=25;
+let USERS_SEARCH_QUERY='';
+let USERS_TOTAL_RECORDS=0;
+let USERS_TOTAL_PAGES=1;
+let USERS_REQUEST_SEQUENCE=0;
+
+function renderUsersTablePage_(){
+ const host=$('userManagementTableHost');
+ if(!host)return;
+ const rows=USERS_VISIBLE_ROWS.map((x,i)=>`<tr>
+  <td>${esc(x.Username)}</td><td>${esc(x.Nama)}</td><td>${esc(x.Email||'')}</td>
+  <td>${esc(x.Role||'')}</td><td>${esc(x.Status||'')}</td>
+  <td class="user-actions-cell"><div class="user-actions">
+   <button class="btn sm icon-btn user-action-btn" onclick="editManagedUser_(${i})" title="Edit" aria-label="Edit" type="button">${apotekSvg('edit')}</button>
+   <button class="btn sm danger icon-btn user-action-btn" type="button" title="Nonaktifkan pengguna" aria-label="Nonaktifkan pengguna" onclick="disableManagedUser_(${i})">${apotekSvg('power')}</button>
+   <button class="btn sm danger icon-btn user-action-btn" type="button" title="Hapus pengguna" aria-label="Hapus pengguna" onclick="deleteManagedUser_(${i})">${apotekSvg('trash')}</button>
+  </div></td>
+ </tr>`);
+ const total=USERS_TOTAL_RECORDS;
+ const start=total?(USERS_CURRENT_PAGE-1)*USERS_PAGE_SIZE+1:0;
+ const to=Math.min(USERS_CURRENT_PAGE*USERS_PAGE_SIZE,total);
+ const tableHtml=total?table(['Username','Nama','Email','Role','Status','Aksi'],rows):'<div class="muted" style="padding:18px 8px;text-align:center">'+(USERS_SEARCH_QUERY?'Tidak ada pengguna yang cocok dengan pencarian.':'Belum ada data pengguna.')+'</div>';
+ host.innerHTML=tableHtml+`<div class="users-pagination" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px">
+  <span class="muted" style="font-size:12px">Menampilkan ${start}–${to} dari ${total} pengguna</span>
+  <div style="display:flex;align-items:center;gap:8px">
+   <button class="btn sm" type="button" onclick="changeUsersPage_(-1)" ${USERS_CURRENT_PAGE<=1?'disabled':''}>‹ Sebelumnya</button>
+   <span class="muted" style="font-size:12px">Halaman ${USERS_CURRENT_PAGE} / ${USERS_TOTAL_PAGES}</span>
+   <button class="btn sm" type="button" onclick="changeUsersPage_(1)" ${USERS_CURRENT_PAGE>=USERS_TOTAL_PAGES?'disabled':''}>Berikutnya ›</button>
+  </div>
+ </div>`;
+}
+
+async function loadUsersPage_(page, query, renderSequence){
+ const host=$('userManagementTableHost');
+ if(!host)return;
+ const requestSequence=++USERS_REQUEST_SEQUENCE;
+ const requestedPage=Math.max(1,Number(page)||1);
+ const requestedQuery=String(query??USERS_SEARCH_QUERY);
+ if(!USERS_VISIBLE_ROWS.length){
+  host.innerHTML='<div class="muted" role="status" aria-live="polite" style="padding:24px 8px;text-align:center">Memuat daftar pengguna...</div>';
+ }
+ try{
+  const result=await call('getUsersPage',TOKEN,requestedQuery,requestedPage,USERS_PAGE_SIZE);
+  if(requestSequence!==USERS_REQUEST_SEQUENCE||renderSequence!==USERS_RENDER_SEQUENCE||CURRENT_PAGE!=='users')return;
+  const rows=Array.isArray(result?.rows)?result.rows:[];
+  USERS_RENDER_CACHE=rows;
+  USERS_VISIBLE_ROWS=rows;
+  USERS_CURRENT_PAGE=Math.max(1,Number(result?.page)||requestedPage);
+  USERS_TOTAL_RECORDS=Math.max(0,Number(result?.totalRecords)||0);
+  USERS_TOTAL_PAGES=Math.max(1,Number(result?.totalPages)||1);
+  renderUsersTablePage_();
+ }catch(e){
+  if(requestSequence!==USERS_REQUEST_SEQUENCE||renderSequence!==USERS_RENDER_SEQUENCE||CURRENT_PAGE!=='users')return;
+  host.innerHTML='<div class="error" style="padding:16px">'+esc(e.message||'Gagal memuat daftar pengguna.')+'</div>';
+ }
+}
+function changeUsersPage_(delta){
+ const pendingSearch=DEBOUNCE_TASKS.get('users-server-search');
+ if(pendingSearch)clearTimeout(pendingSearch);
+ DEBOUNCE_TASKS.delete('users-server-search');
+ const next=Math.min(USERS_TOTAL_PAGES,Math.max(1,USERS_CURRENT_PAGE+Number(delta||0)));
+ if(next===USERS_CURRENT_PAGE)return;
+ USERS_CURRENT_PAGE=next;
+ void loadUsersPage_(next,USERS_SEARCH_QUERY,USERS_RENDER_SEQUENCE);
+}
+function filterUsersTable_(value){
+ USERS_SEARCH_QUERY=String(value||'').slice(0,120);
+ USERS_CURRENT_PAGE=1;
+ debounceTask('users-server-search',()=>loadUsersPage_(1,USERS_SEARCH_QUERY,USERS_RENDER_SEQUENCE),300);
+}
+function editManagedUser_(index){const user=USERS_VISIBLE_ROWS[Number(index)];if(user)userForm(user);}
+function disableManagedUser_(index){const user=USERS_VISIBLE_ROWS[Number(index)];if(user)delUser(user.ID);}
+function deleteManagedUser_(index){
+ const user=USERS_VISIBLE_ROWS[Number(index)];
+ if(user)permanentlyDeleteUser(user.ID,user.Email||user.Username||'pengguna');
+}
+
+async function renderUsers(){
+ const renderSequence=++USERS_RENDER_SEQUENCE;
+ const isAdmin=String(USER?.role||'').toUpperCase()==='ADMIN';
+ const canDelegate=isAdmin&&!USER?.isLicenseOwner;
+ USERS_RENDER_CACHE=[];USERS_VISIBLE_ROWS=[];USERS_CURRENT_PAGE=1;USERS_SEARCH_QUERY='';
+ USERS_TOTAL_RECORDS=0;USERS_TOTAL_PAGES=1;USERS_REQUEST_SEQUENCE++;
+
+ // Kerangka halaman ditampilkan sebelum request selesai agar navigasi tetap responsif.
+ $('view').innerHTML=`<div class="toolbar" style="justify-content:space-between;align-items:center">
+   <button class="btn primary" onclick="userForm()">+ Tambah Pengguna</button>
+   ${isAdmin?'<button class="btn" type="button" onclick="renderManajemenAkses()">🔐 Manajemen Akses</button>':''}
+  </div>
+  ${canDelegate?`
+   <div id="userAdminLicensePanel" class="card section" style="border-left:4px solid var(--primary);margin-bottom:14px">
+    <h3 style="margin:0 0 8px">Lisensi Admin Anda</h3>
+    <div class="muted">Memuat informasi lisensi...</div>
+   </div>
+   <div id="userDelegatedLicensePanel" class="card section" style="border-left:4px solid var(--primary)">
+    <h3 style="margin:0 0 8px">Lisensi Pengguna Bawahan</h3>
+    <div class="muted">Memuat daftar lisensi pengguna bawahan...</div>
+   </div>`:''}
+  <section class="users-management-card" aria-label="Daftar Pengguna">
+   <div class="users-management-head">
+    <div class="users-management-title">
+     <h3>Daftar Pengguna</h3>
+     <p class="muted">Kelola akun, peran, dan status pengguna aplikasi.</p>
+    </div>
+    <div class="users-management-search">
+     <label for="usersTableSearch">Cari Pengguna</label>
+     <input id="usersTableSearch" type="search" placeholder="Username, nama, email, role, atau status..." autocomplete="off" oninput="filterUsersTable_(this.value)">
+    </div>
+   </div>
+   <div id="userManagementTableHost" class="users-management-table-host">
+    <div class="muted" role="status" aria-live="polite" style="padding:24px 8px;text-align:center">Memuat daftar pengguna...</div>
+   </div>
+  </section>`;
+
+ // Data tabel dan panel lisensi berjalan paralel; panel lisensi tidak menahan tabel.
+ void loadUsersPage_(1,'',renderSequence);
+ if(canDelegate){
+  void loadUserLicensePanels_(renderSequence).catch(error=>{
+   console.warn('Panel lisensi pengguna gagal dimuat:',error);
+  });
+ }
+}
+
+async function loadUserLicensePanels_(renderSequence){
+ const [licenseResult,delegatedResult]=await Promise.allSettled([
+  call('getMyLicenseInfo',TOKEN),
+  call('listMyDelegatedUsers',TOKEN)
+ ]);
+ if(renderSequence!==USERS_RENDER_SEQUENCE||CURRENT_PAGE!=='users')return;
+
+ const myLicense=licenseResult.status==='fulfilled'?(licenseResult.value||null):null;
+ const myLicenseError=licenseResult.status==='rejected'
+  ?(licenseResult.reason?.message||'Informasi lisensi Admin tidak dapat dimuat.'):
+  '';
+ const delegated=delegatedResult.status==='fulfilled'?(delegatedResult.value||[]):[];
+ const delegatedError=delegatedResult.status==='rejected'
+  ?(delegatedResult.reason?.message||'Lisensi pengguna bawahan tidak dapat dimuat.'):
+  '';
+
+ const licenseHost=$('userAdminLicensePanel');
+ if(licenseHost){
+  licenseHost.innerHTML=`<h3 style="margin:0 0 8px">Lisensi Admin Anda</h3>
+   <div class="muted" style="margin-bottom:12px">Lisensi ini diberikan dan dikelola oleh Pengembang.</div>
+   ${myLicenseError?`<div class="error">${esc(myLicenseError)}</div>`:!myLicense||!myLicense.found?`<div class="muted">${esc(myLicense?.Message||'Lisensi Admin belum ditemukan.')}</div>`:`<div class="grid2" style="gap:12px">
+    <div><div class="muted" style="font-size:12px">Email Admin</div><strong>${esc(myLicense.Email||'-')}</strong></div>
+    <div><div class="muted" style="font-size:12px">Tanggal Mulai</div><strong>${esc(formatLicenseDate(myLicense.StartDate)||'-')}</strong></div>
+    <div><div class="muted" style="font-size:12px">Tanggal Kedaluwarsa</div><strong>${esc(formatLicenseDate(myLicense.ExpiryDate)||'-')}</strong></div>
+    <div><div class="muted" style="font-size:12px">Status Lisensi</div><span class="badge ${String(myLicense.Status).toUpperCase()==='AKTIF'&&myLicense.IsValid?'green':'red'}">${esc(myLicense.Status||'NONAKTIF')}${!myLicense.IsValid&&myLicense.Status==='AKTIF'?' — TIDAK BERLAKU':''}</span></div>
+   </div>${myLicense.Message?`<div class="muted" style="margin-top:10px">${esc(myLicense.Message)}</div>`:''}`}
+  `;
+ }
+
+ const delegatedHost=$('userDelegatedLicensePanel');
+ if(delegatedHost){
+  delegatedHost.innerHTML=`<h3 style="margin:0 0 8px">Lisensi Pengguna Bawahan</h3>
+   <div class="muted" style="margin-bottom:12px">Daftar ini menampilkan akun pengguna yang lisensinya diterbitkan oleh Admin Anda. Masa berlaku mengikuti tanggal kedaluwarsa lisensi Admin Anda.</div>
+   ${delegatedError?`<div class="error">${esc(delegatedError)}</div>`:table(['Email Pengguna','Berlaku Sampai','Status Lisensi','Aksi'],delegated.map(d=>`<tr>
+    <td>${esc(d.Email)}</td><td>${esc(d.ExpiryDate||'-')}</td>
+    <td><span class="badge ${String(d.Status).toUpperCase()==='AKTIF'?'green':'red'}">${esc(d.Status||'-')}</span></td>
+    <td><button class="btn sm ${String(d.Status).toUpperCase()==='AKTIF'?'danger':'success'}" type="button" onclick="toggleDelegatedLicense('${esc(d.LicenseID)}','${String(d.Status).toUpperCase()==='AKTIF'?'NONAKTIF':'AKTIF'}')">${String(d.Status).toUpperCase()==='AKTIF'?'Nonaktifkan Lisensi':'Aktifkan Lisensi'}</button></td>
+   </tr>`))}
+  `;
+ }
+}
+
+function toggleUserPasswordVisibility(){
+ const input=$('uPass'),button=$('toggleUserPasswordBtn');
+ if(!input||!button)return;
+ const show=input.type==='password';
+ input.type=show?'text':'password';
+ button.innerHTML=apotekSvg(show?'eye-off':'eye');
+ button.setAttribute('aria-label',show?'Sembunyikan password':'Tampilkan password');
+ button.setAttribute('title',show?'Sembunyikan password':'Tampilkan password');
+ button.setAttribute('aria-pressed',show?'true':'false');
+ input.focus();
+}
+function userForm(x={}){
+ const delegatedNote=String(USER?.role||'').toUpperCase()==='ADMIN'&&!USER?.isLicenseOwner?'<div class="full" style="padding:10px 12px;border-radius:9px;background:#eff6ff;color:#1e40af;font-size:12px">Akun ini akan memperoleh lisensi delegasi otomatis. Masa berlaku mengikuti tanggal kedaluwarsa lisensi Admin yang sedang login.</div>':'';
+ openModal(x.ID?'Edit Pengguna':'Tambah Pengguna',`<div class="form-grid"><div><label>Username</label><input id="uUser" value="${esc(x.Username||'')}"></div><div><label>Nama</label><input id="uNama" value="${esc(x.Nama||'')}"></div><div><label>Email Pengguna</label><input id="uEmail" type="email" value="${esc(x.Email||'')}" placeholder="nama@email.com" required></div><div><label>Role</label><select id="uRole"><option ${x.Role==='ADMIN'?'selected':''}>ADMIN</option><option ${x.Role==='KASIR'?'selected':''}>KASIR</option><option ${x.Role==='PEMBELIAN'?'selected':''}>PEMBELIAN</option><option ${x.Role==='GUDANG'?'selected':''}>GUDANG</option></select></div><div><label>Status</label><select id="uStatus"><option>AKTIF</option><option ${x.Status==='NONAKTIF'?'selected':''}>NONAKTIF</option></select></div><div class="full"><label for="uPass">Password ${x.ID?'(kosongkan jika tidak diubah)':''}</label><div class="password-input-wrap"><input id="uPass" type="password" autocomplete="new-password" placeholder="${x.ID?'Kosongkan jika tidak ingin mengubah password':'Masukkan password'}"><button id="toggleUserPasswordBtn" class="password-toggle-btn" type="button" onclick="toggleUserPasswordVisibility()" aria-label="Tampilkan password" aria-pressed="false" title="Tampilkan password">${apotekSvg('eye')}</button></div></div>${delegatedNote}<div class="full">${formButton('Simpan','saveUser()')}</div></div>`);window._edit=x;
+}
+async function saveUser(){try{let x=window._edit||{};await call('saveUser',TOKEN,{ID:x.ID||'',Username:$('uUser').value,Nama:$('uNama').value,Email:$('uEmail').value,Role:$('uRole').value,Status:$('uStatus').value,Password:$('uPass').value});closeModal();page('users');showToast('Pengguna tersimpan. Lisensi delegasi mengikuti masa berlaku lisensi Admin.')}catch(e){customAlert(e.message)}}
+async function toggleDelegatedLicense(id,status){try{await call('setDelegatedLicenseStatus',TOKEN,id,status);showToast('Status lisensi pengguna diperbarui.');await renderUsers();}catch(e){customAlert(e.message)}}
+async function delUser(id){if(!await customConfirm('Nonaktifkan akun?'))return;try{await call('deleteUser',TOKEN,id);page('users')}catch(e){customAlert(e.message)}}
+
+async function permanentlyDeleteUser(id,label){
+ const ok=await customConfirm('Hapus permanen pengguna '+label+' beserta lisensi yang terkait? Tindakan ini tidak dapat dibatalkan.');
+ if(!ok)return;
+ try{await call('deleteManagedUser',TOKEN,id);showToast('Pengguna dan lisensi terkait berhasil dihapus.');await renderUsers();}
+ catch(e){customAlert(e.message||e);}
+}
+
+
+function formatLicenseDate(value){
+ const s=String(value??'').trim();if(!s)return '';
+ const m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?$/);
+ if(m)return `${m[3].padStart(2,'0')}-${m[2].padStart(2,'0')}-${m[1]}`;
+ const d=new Date(s);if(Number.isNaN(d.getTime()))return s;
+ return new Intl.DateTimeFormat('id-ID',{day:'2-digit',month:'2-digit',year:'numeric'}).format(d);
+}
+function renderLicenseWorkspaceTabs(activeTab){
+ const active=String(activeTab||'licenses').toLowerCase();
+ return `<div class="license-workspace-toolbar" role="tablist" aria-label="Navigasi Lisensi Penggunaan">
+   <button type="button" role="tab" aria-selected="${active==='licenses'?'true':'false'}" class="license-workspace-tab ${active==='licenses'?'active':''}" onclick="page('licenses')"><i data-lucide="key-round" aria-hidden="true"></i><span>Daftar Lisensi</span></button>
+   <button type="button" role="tab" aria-selected="${active==='tenants'?'true':'false'}" class="license-workspace-tab ${active==='tenants'?'active':''}" onclick="page('tenants')"><i data-lucide="store" aria-hidden="true"></i><span>Manajemen Toko</span></button>
+ </div>`;
+}
+async function renderTenantManagement(){
+ if(!USER?.isLicenseOwner){showToast('Manajemen Toko hanya tersedia untuk Admin Pemilik Skrip.');return;}
+
+ // Tampilkan navigasi, judul, dan skeleton segera; jangan menahan seluruh halaman
+ // sampai Apps Script selesai membaca registry tenant.
+ $('view').innerHTML=`${renderLicenseWorkspaceTabs('tenants')}
+ <div class="card section">
+  <div class="license-list-card-head">
+   <div><h3>Daftar Toko Terdaftar</h3><p class="muted">Kelola database toko, status operasional, dan detail lisensi setiap toko.</p></div>
+   <button class="btn primary license-create-trigger" type="button" onclick="openTenantCreateModal()"><i data-lucide="store" aria-hidden="true"></i><span>Daftarkan Toko Baru</span></button>
+  </div>
+  <div class="muted" role="status" aria-live="polite" style="padding:24px 8px;text-align:center">Memuat daftar toko...</div>
+ </div>`;
+ if(window.lucide?.createIcons)window.lucide.createIcons();
+
+ let tenants=[];
+ try{tenants=await call('listTenants',TOKEN)||[];}
+ catch(e){
+  if(CURRENT_PAGE&&CURRENT_PAGE!=='tenants')return;
+  $('view').innerHTML=renderLicenseWorkspaceTabs('tenants')+'<div class="card"><div class="error">'+esc(e.message)+'</div></div>';
+  return;
+ }
+ // Jangan biarkan respons lama mengganti halaman lain yang sudah dibuka.
+ if(CURRENT_PAGE&&CURRENT_PAGE!=='tenants')return;
+ const tenantTable=table(['Kode Toko','Nama Toko','Email Admin','Status','Aksi'],tenants.map(t=>{
+  const active=String(t.status).toUpperCase()==='AKTIF';
+  const code=esc(t.code);
+  const statusClass=active?'green':'red';
+  const actionClass=active?'danger':'success';
+  const statusLabel=active?'Nonaktifkan toko':'Aktifkan toko';
+  const nextStatus=active?'NONAKTIF':'AKTIF';
+  const statusIcon=active
+    ? '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'
+    : '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>';
+  const disabled=(String(t.code).toUpperCase()==='DEFAULT'||active)?'disabled':'';
+  return '<tr><td><strong>'+code+'</strong></td>'+
+    '<td>'+esc(t.name)+'</td><td>'+esc(t.adminEmail||'-')+'</td>'+
+    '<td><span class="badge '+statusClass+'">'+esc(t.status)+'</span></td>'+
+    '<td><div class="tenant-action-group">'+
+    "<button class=\"btn icon-btn\" type=\"button\" title=\"Detail lisensi toko\" aria-label=\"Detail lisensi toko\" onclick=\"showTenantDetails('"+code+"')\">"+
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg></button>'+
+    "<button class=\"btn icon-btn "+actionClass+"\" type=\"button\" title=\""+statusLabel+"\" aria-label=\""+statusLabel+"\" onclick=\"toggleTenantStatus('"+code+"','"+nextStatus+"')\">"+
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+statusIcon+'</svg></button>'+
+    "<button class=\"btn icon-btn danger\" type=\"button\" title=\"Hapus toko\" aria-label=\"Hapus toko\" "+disabled+" onclick=\"deleteTenantFromList('"+code+"')\">"+
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6"/></svg></button>'+
+    '</div></td></tr>';
+ }))
+
+ $('view').innerHTML=`${renderLicenseWorkspaceTabs('tenants')}
+ <div class="card section">
+  <div class="license-list-card-head">
+   <div><h3>Daftar Toko Terdaftar</h3><p class="muted">Kelola database toko, status operasional, dan detail lisensi setiap toko.</p></div>
+   <button class="btn primary license-create-trigger" type="button" onclick="openTenantCreateModal()"><i data-lucide="store" aria-hidden="true"></i><span>Daftarkan Toko Baru</span></button>
+  </div>
+  <div class="management-search"><label for="tenantTableSearch">🔎 Cari Toko</label><input id="tenantTableSearch" type="search" placeholder="Cari kode toko, nama toko, email admin, atau status..." oninput="filterManagementRows('tenantTableSearch','tenantTableHost')"></div>
+  <div id="tenantTableHost" class="table-wrap">${tenantTable}</div>
+ </div><div id="tenantDetailModalHost"></div>`;
+}
+function openTenantCreateModal(){
+ const body=`<div class="muted" style="margin-bottom:14px">Kode Toko dibuat otomatis. Setiap toko memperoleh database dan folder Google Drive terpisah. Email Admin Toko harus sudah terdaftar pada Lisensi Penggunaan dan memiliki lisensi aktif. Password Admin Awal dibuat otomatis dan hanya ditampilkan setelah toko berhasil dibuat.</div>
+ <div class="form-grid tenant-create-form">
+  <div class="full"><label for="tenantNewName">Nama Toko / Apotek</label><input id="tenantNewName" placeholder="Contoh: Apotek Sehat Sentosa" autocomplete="organization"></div>
+  <div class="full"><label for="tenantAdminEmail">Email Admin Toko</label><input id="tenantAdminEmail" type="email" placeholder="admin@apotek.com" autocomplete="email"></div>
+  <div class="full"><label for="tenantAdminPass">Password Admin Awal (Dibuat Otomatis)</label><div class="login-input-wrap"><input id="tenantAdminPass" type="password" readonly placeholder="Dibuat otomatis setelah toko berhasil dibuat" autocomplete="new-password" style="padding-left:14px"><button type="button" class="login-password-toggle" id="toggleTenantAdminPass" onclick="toggleTenantAdminPassword()" aria-label="Lihat Password" aria-pressed="false" title="Lihat Password"><svg class="eye-show" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-hide" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7s-3.6 7-10 7a10 10 0 0 1-4-.8"/></svg></button></div></div>
+ </div><div id="tenantCreateResult" class="muted" style="margin-top:12px"></div>
+ <div class="modal-actions"><button class="btn" type="button" onclick="closeModal()">Batal</button><button class="btn primary" type="button" onclick="submitCreateTenant()">＋ Buat Database Toko</button></div>`;
+ openModal('Daftarkan Toko Baru',body);
+ if(window.lucide?.createIcons)window.lucide.createIcons();
+ setTimeout(()=>$('tenantNewName')?.focus(),40);
+}
+function filterManagementRows(inputId,hostId){
+ const q=String($(inputId)?.value||'').trim().toLocaleLowerCase('id');
+ const host=$(hostId);if(!host)return;
+ host.querySelectorAll('tbody tr').forEach(row=>{
+  row.style.display=String(row.innerText||row.textContent||'').toLocaleLowerCase('id').includes(q)?'':'none';
+ });
+}
+async function showTenantDetails(code){
+ const host=$('tenantDetailModalHost');
+ if(host)host.innerHTML='<div class="tenant-detail-backdrop"><div class="tenant-detail-modal"><div class="muted">Memuat detail lisensi toko...</div></div></div>';
+ try{
+  const d=await call('getTenantLicenseDetails',TOKEN,code);
+  const renderList=(items,type)=>items.length?`<div class="tenant-detail-email-list">${items.map(x=>`<div class="tenant-detail-email-row"><div><strong>${esc(x.email)}</strong><div class="muted">${esc(x.status)} · Berakhir: ${esc(x.expiryDate||'-')}</div></div><span class="badge ${x.allowed?'green':'red'}">${x.allowed?'Aktif':'Tidak Aktif'}</span></div>`).join('')}</div>`:'<div class="muted">Belum ada email.</div>';
+  if(host)host.innerHTML=`<div class="tenant-detail-backdrop" role="dialog" aria-modal="true" aria-label="Detail lisensi toko"><div class="tenant-detail-modal"><div class="tenant-detail-head"><div><h3>Detail Lisensi Toko</h3><div class="muted">${esc(d.tenant.name)} · ${esc(d.tenant.code)}</div></div><button class="btn icon-btn" type="button" title="Tutup" onclick="closeTenantDetails()">${apotekSvg('x')}</button></div><div class="tenant-detail-summary"><div><span>Masa Aktif Lisensi Terdekat</span><strong>${d.daysRemaining===null?'Belum tersedia':d.daysRemaining+' hari'}</strong><small>Berakhir: ${esc(d.licenseExpiry||'-')}</small></div><div><span>Email Master</span><strong>${d.master.length}</strong></div><div><span>Email Delegated</span><strong>${d.delegated.length}</strong></div></div><section><h4>Daftar Email Master</h4>${renderList(d.master,'MASTER')}</section><section><h4>Daftar Email Delegated</h4>${renderList(d.delegated,'DELEGATED')}</section>${d.unlicensed.length?`<section><h4>Email Tanpa Lisensi</h4>${renderList(d.unlicensed.map(x=>({...x,status:'TIDAK ADA LISENSI',allowed:false,expiryDate:''})),'NONE')}</section>`:''}</div></div>`;
+ }catch(e){if(host)host.innerHTML=`<div class="tenant-detail-backdrop"><div class="tenant-detail-modal"><div class="error">${esc(e.message||e)}</div><button class="btn" onclick="closeTenantDetails()">Tutup</button></div></div>`;}
+}
+function closeTenantDetails(){const host=$('tenantDetailModalHost');if(host)host.innerHTML='';}
+function toggleTenantAdminPassword(){
+ const input=$('tenantAdminPass'),btn=$('toggleTenantAdminPass');if(!input||!btn)return;
+ const show=input.type==='password';input.type=show?'text':'password';
+ btn.setAttribute('aria-label',show?'Sembunyikan Password':'Lihat Password');
+ btn.setAttribute('title',show?'Sembunyikan Password':'Lihat Password');
+ btn.setAttribute('aria-pressed',show?'true':'false');
+ btn.classList.toggle('is-visible',show);
+}
+
+async function deleteTenantFromList(code){
+ const ok=await customConfirm('Hapus toko '+code+'? Database dan folder Google Drive toko akan dipindahkan ke Sampah. Tindakan ini hanya tersedia untuk toko berstatus NONAKTIF. Ketik Kode Toko pada konfirmasi berikutnya untuk melanjutkan.','Hapus Toko');
+ if(!ok)return;
+ const typed=await customPrompt('Masukkan Kode Toko '+code+' untuk mengonfirmasi penghapusan.','', 'Konfirmasi Kode Toko');
+ if(String(typed||'').trim().toUpperCase()!==String(code).toUpperCase()){
+   showToast('Penghapusan dibatalkan: Kode Toko tidak cocok.');return;
+ }
+ try{
+   await call('deleteTenant',TOKEN,code,typed);
+   showToast('Toko '+code+' berhasil dihapus dan dipindahkan ke Sampah Google Drive.');
+   await renderTenantManagement();
+ }catch(e){customAlert(e.message||'Gagal menghapus toko.');}
+}
+async function toggleTenantStatus(code,status){try{await call('setTenantStatus',TOKEN,code,status);showToast('Status toko '+code+' diperbarui.');await renderTenantManagement();}catch(e){customAlert(e.message||'Gagal memperbarui status toko.');}}
+async function submitCreateTenant(){
+ const name=$('tenantNewName')?.value.trim()||'',email=$('tenantAdminEmail')?.value.trim().toLowerCase()||'';
+ const out=$('tenantCreateResult');
+ if(!name||!email){if(out)out.textContent='Nama toko dan Email Admin Toko wajib diisi.';return;}
+ const btn=document.querySelector('#modal .modal-actions button.primary');
+ if(btn){btn.disabled=true;btn.textContent='Membuat database...';}
+ try{
+   const r=await call('createTenant',TOKEN,name,email);
+   window._newTenantCredentials={code:r.tenantCode,email:r.adminEmail,password:r.adminPassword};
+   if(out)out.innerHTML='<div class="tenant-create-success"><strong>Toko berhasil dibuat.</strong><div>Kode Toko: <strong>'+esc(r.tenantCode)+'</strong></div><div>Email Admin: <strong>'+esc(r.adminEmail)+'</strong></div><div>Password Admin Awal: <strong>'+esc(r.adminPassword)+'</strong></div><button type="button" class="btn sm" onclick="GenCopyTenantCredentials()">Salin Kredensial</button><div class="muted">Simpan password ini sekarang. Password tidak akan ditampilkan kembali setelah modal ditutup.</div></div>';
+   const pass=$('tenantAdminPass');if(pass)pass.value=r.adminPassword||'';
+   if(btn){btn.disabled=false;btn.textContent='Selesai';btn.onclick=()=>{closeModal();renderTenantManagement();};}
+   showToast('Database toko '+r.tenantCode+' berhasil dibuat.');
+ }catch(e){
+   if(out)out.textContent=e.message||'Gagal membuat database toko.';
+   if(btn){btn.disabled=false;btn.textContent='＋ Buat Database Toko';}
+ }
+}
+function GenCopyTenantCredentials(){
+ const c=window._newTenantCredentials;if(!c)return;
+ const value='Kode Toko: '+c.code+'\\nEmail: '+c.email+'\\nPassword: '+c.password;
+ if(navigator.clipboard?.writeText)navigator.clipboard.writeText(value).then(()=>showToast('Kredensial berhasil disalin.')).catch(()=>customAlert(value));
+ else customAlert(value);
+}
+
+async function renderLicenseManagement(){
+ if(!USER?.isLicenseOwner){$('view').innerHTML='<div class="card"><div class="error">Akses hanya untuk pemilik skrip.</div></div>';return;}
+ // Render shell terlebih dahulu agar navigasi dan status loading langsung terlihat.
+ $('view').innerHTML=`${renderLicenseWorkspaceTabs('licenses')}<div class="card"><div class="license-list-card-head"><div><h3>Daftar Lisensi Penggunaan</h3><p class="muted">Kelola lisensi master dan delegated, masa berlaku, serta status akses pengguna.</p></div></div><div class="muted" role="status" aria-live="polite" style="padding:24px 8px;text-align:center">Memuat daftar lisensi...</div></div>`;
+ if(window.lucide?.createIcons)window.lucide.createIcons();
+ let rows=[];try{rows=await call('listLicenses',TOKEN)||[];}catch(e){if(CURRENT_PAGE&&CURRENT_PAGE!=='licenses')return;$('view').innerHTML=renderLicenseWorkspaceTabs('licenses')+'<div class="card"><div class="error">'+esc(e.message)+'</div></div>';return;}
+ // Abaikan respons usang bila pengguna sudah berpindah menu selama request berjalan.
+ if(CURRENT_PAGE&&CURRENT_PAGE!=='licenses')return;
+ $('view').innerHTML=`${renderLicenseWorkspaceTabs('licenses')}<div class="card">
+  <div class="license-list-card-head">
+   <div><h3>Daftar Lisensi Penggunaan</h3><p class="muted">Kelola lisensi master dan delegated, masa berlaku, serta status akses pengguna.</p></div>
+   <button class="btn primary license-create-trigger" type="button" onclick="openLicenseCreateModal()"><i data-lucide="key-round" aria-hidden="true"></i><span>Tambah / Perpanjang Lisensi</span></button>
+  </div>
+  <div class="management-search"><label for="licenseTableSearch">🔎 Cari Lisensi</label><input id="licenseTableSearch" type="search" placeholder="Cari email, tipe, pembuat, tanggal, atau status..." oninput="filterManagementRows('licenseTableSearch','licenseTableHost')"></div>
+  <div id="licenseTableHost" class="table-wrap">${table(['Email','Tipe','Pembuat','Mulai','Durasi','Berakhir','Status','Aksi'],rows.map(x=>{const licenseType=String(x.LicenseType||'MASTER').toUpperCase();const isMaster=licenseType==='MASTER';return `<tr><td>${esc(x.Email)}</td><td><span class="badge ${isMaster?'green':'red'} license-type-badge">${esc(licenseType==='DELEGATED'?'Delegated':'Master')}</span></td><td>${esc(x.CreatedBy||'-')}</td><td>${esc(formatLicenseDate(x.StartDate))}</td><td>${esc(x.DurationDays)} hari</td><td>${esc(formatLicenseDate(x.ExpiryDate))}</td><td>${esc(x.Status)}</td><td class="license-actions-cell"><div class="license-actions"><button class="btn sm icon-btn license-action-btn ${String(x.Status).toUpperCase()==='AKTIF'?'danger':'success'}" type="button" title="${String(x.Status).toUpperCase()==='AKTIF'?'Nonaktifkan lisensi':'Aktifkan lisensi'}" aria-label="${String(x.Status).toUpperCase()==='AKTIF'?'Nonaktifkan lisensi':'Aktifkan lisensi'}" onclick='toggleLicense(${JSON.stringify(String(x.LicenseID||''))},${JSON.stringify(String(x.Status).toUpperCase()==='AKTIF'?'NONAKTIF':'AKTIF')})'>${apotekSvg('power')}</button><button class="btn sm icon-btn license-action-btn" type="button" title="Perpanjang lisensi" aria-label="Perpanjang lisensi" onclick="renewLicense('${esc(x.Email)}','${esc(x.LicenseID)}')">${apotekSvg('refresh-cw')}</button><button class="btn sm danger icon-btn license-action-btn" type="button" title="Hapus lisensi" aria-label="Hapus lisensi" onclick='permanentlyDeleteLicense(${JSON.stringify(String(x.LicenseID||''))},${JSON.stringify(String(x.Email||''))},${JSON.stringify(String(x.ParentLicenseID||''))})'>${apotekSvg('trash')}</button></div></td></tr>`}))}</div>
+ </div>`;
+ if(window.lucide?.createIcons)window.lucide.createIcons();
+}
+function openLicenseCreateModal(email='',licenseId=''){
+ const t=new Date(),today=t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');
+ window._renewLicenseId=licenseId||'';
+ const body=`<div class="muted" style="margin-bottom:14px">Lisensi diikat ke email akun pengguna. Masa berlaku dihitung berdasarkan tanggal mulai dan durasi hari kalender.</div>
+ <div class="form-grid license-create-form">
+  <div class="full"><label for="licEmail">Email Pengguna</label><input id="licEmail" type="email" placeholder="pengguna@email.com" value="${esc(email)}" autocomplete="email"></div>
+  <div><label for="licStart">Tanggal Mulai</label><input id="licStart" type="date" value="${today}"></div>
+  <div><label for="licDays">Durasi (hari)</label><input id="licDays" type="number" min="1" max="3650" value="30"></div>
+ </div><div id="licenseCreateError" class="error" role="alert"></div>
+ <div class="modal-actions"><button class="btn" type="button" onclick="closeModal()">Batal</button><button class="btn primary" type="button" onclick="submitLicense()">Simpan Lisensi</button></div>`;
+ openModal(licenseId?'Perpanjang Lisensi':'Tambah / Perpanjang Lisensi',body);
+ setTimeout(()=>$('licEmail')?.focus(),40);
+}
+async function submitLicense(){
+ const email=$('licEmail')?.value.trim()||'',start=$('licStart')?.value||'',days=Number($('licDays')?.value||0);
+ const error=$('licenseCreateError');
+ if(!email||!start||!Number.isInteger(days)||days<1||days>3650){if(error)error.textContent='Lengkapi email, tanggal mulai, dan durasi 1–3650 hari.';return;}
+ const btn=document.querySelector('#modal .modal-actions button.primary');
+ if(btn){btn.disabled=true;btn.textContent='Menyimpan...';}
+ try{
+  const r=await call('saveLicense',TOKEN,{LicenseID:window._renewLicenseId||'',Email:email,StartDate:start,DurationDays:days,Status:'AKTIF'});
+  window._renewLicenseId='';
+  closeModal();
+  showToast('Lisensi tersimpan sampai '+r.license.ExpiryDate);
+  await renderLicenseManagement();
+ }catch(e){if(error)error.textContent=e.message||'Gagal menyimpan lisensi.';if(btn){btn.disabled=false;btn.textContent='Simpan Lisensi';}}
+}
+async function toggleLicense(id,status){try{id=String(id||'').trim();if(!id){customAlert('ID lisensi belum tersedia. Muat ulang daftar lisensi terlebih dahulu.');return;}await call('setLicenseStatus',TOKEN,id,status);showToast('Status lisensi diperbarui.');await renderLicenseManagement();}catch(e){customAlert(e.message);}}
+
+async function permanentlyDeleteLicense(id,email,parentLicenseId){
+ const isChild=!!String(parentLicenseId||'').trim();
+ const detail=isChild
+  ?'Lisensi yang dipilih adalah lisensi turunan. Hanya record lisensi ini yang akan dihapus.'
+  :'Lisensi yang dipilih adalah lisensi induk. Seluruh record lisensi turunannya akan ikut dihapus.';
+ const ok=await customConfirm('Hapus permanen lisensi '+email+' (LicenseID: '+id+')?\\n\\n'+detail+'\\n\\nAkun pengguna tetap tersimpan. Pengguna tanpa lisensi aktif tidak dapat login. Tindakan ini tidak dapat dibatalkan.');
+ if(!ok)return;
+ try{
+  const result=await call('deleteLicenseRecord',TOKEN,id);
+  showToast('Lisensi dihapus. '+(result.deletedCount||1)+' record lisensi dihapus.');
+  await renderLicenseManagement();
+ }catch(e){customAlert(e.message||e);}
+}
+function renewLicense(email,id){openLicenseCreateModal(email,id);}
+</script>

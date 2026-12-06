@@ -1,0 +1,24 @@
+<!-- Modul Global Modals, Toast, Dialog Kustom & Panduan PWA -->
+<div id="modal" class="modal hidden"><div class="modal-card"><div class="modal-head"><h3 id="modalTitle"></h3><button class="btn sm" onclick="closeModal()">✕</button></div><div id="modalBody"></div></div></div>
+<div id="toast" class="toast notification-stack hidden" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
+<div id="customDialog" class="dialog-backdrop hidden" role="presentation">
+ <section class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="customDialogTitle" aria-describedby="customDialogMessage" tabindex="-1">
+  <div class="dialog-top"><div id="customDialogIcon" class="dialog-icon info">i</div><div style="flex:1;min-width:0"><div id="customDialogTitle" class="dialog-title">Pemberitahuan</div><div id="customDialogMessage" class="dialog-message"></div><input id="customDialogInput" class="dialog-input hidden" autocomplete="off"></div></div>
+  <div id="customDialogActions" class="dialog-actions"></div>
+ </section>
+</div>
+
+<div id="pwaOfflineBanner" class="pwa-offline-banner hidden" role="status" aria-live="polite">
+  <span class="pwa-offline-dot" aria-hidden="true"></span>
+  <span>Mode Offline aktif — Aset aplikasi dimuat dari cache. Transaksi server ditangguhkan hingga koneksi kembali.</span>
+</div>
+<div id="pwaIosGuideModal" class="forgot-password-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pwaIosGuideTitle">
+  <section class="forgot-password-card">
+    <button type="button" class="forgot-password-close" onclick="closePwaIosGuide()" aria-label="Tutup">&times;</button>
+    <h3 id="pwaIosGuideTitle">Instal APOTEK · SMART POS di iPhone / iPad</h3>
+    <p class="forgot-password-intro">1. Ketuk tombol <strong>Bagikan (Share)</strong> di bilah Safari.<br>2. Gulir ke bawah lalu pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.<br>3. Ketuk <strong>Tambah</strong> untuk membuka aplikasi dalam mode standalone.</p>
+    <div class="forgot-password-actions">
+      <button type="button" class="btn primary" onclick="closePwaIosGuide()">Mengerti</button>
+    </div>
+  </section>
+</div>

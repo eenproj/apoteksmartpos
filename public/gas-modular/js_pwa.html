@@ -1,0 +1,116 @@
+<script>
+// === MODUL PWA & BOOTSTRAP: Service Worker (Cache First), In-App Install Prompt, Offline Banner & Init Aplikasi ===
+(function initApotekPwaShell() {
+  'use strict';
+
+  var deferredInstallPrompt = null;
+  var installBtn = document.getElementById('pwaInstallHeaderBtn');
+  var offlineBanner = document.getElementById('pwaOfflineBanner');
+  var iosGuideModal = document.getElementById('pwaIosGuideModal');
+
+  function isStandaloneMode() {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function isIosSafari() {
+    var ua = (window.navigator.userAgent || '').toLowerCase();
+    return /iphone|ipad|ipod/.test(ua) && !window.MSStream;
+  }
+
+  function refreshInstallButtonVisibility() {
+    if (!installBtn) return;
+    if (isStandaloneMode()) {
+      installBtn.classList.add('hidden');
+      return;
+    }
+    if (deferredInstallPrompt || isIosSafari()) {
+      installBtn.classList.remove('hidden');
+    } else {
+      installBtn.classList.add('hidden');
+    }
+  }
+
+  window.openPwaIosGuide = function () {
+    if (iosGuideModal) iosGuideModal.classList.remove('hidden');
+  };
+
+  window.closePwaIosGuide = function () {
+    if (iosGuideModal) iosGuideModal.classList.add('hidden');
+  };
+
+  window.addEventListener('beforeinstallprompt', function (event) {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    refreshInstallButtonVisibility();
+  });
+
+  window.addEventListener('appinstalled', function () {
+    deferredInstallPrompt = null;
+    refreshInstallButtonVisibility();
+    if (typeof showToast === 'function') {
+      showToast('APOTEK · SMART POS berhasil diinstal.');
+    }
+  });
+
+  if (installBtn) {
+    installBtn.addEventListener('click', async function () {
+      if (deferredInstallPrompt) {
+        await deferredInstallPrompt.prompt();
+        var choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          deferredInstallPrompt = null;
+        }
+        refreshInstallButtonVisibility();
+        return;
+      }
+      if (isIosSafari()) {
+        window.openPwaIosGuide();
+      }
+    });
+  }
+
+  function syncOfflineBanner() {
+    if (!offlineBanner) return;
+    offlineBanner.classList.toggle('hidden', navigator.onLine !== false);
+    if (typeof updateOfflineStatus === 'function') {
+      updateOfflineStatus();
+    }
+  }
+
+  window.addEventListener('online', syncOfflineBanner);
+  window.addEventListener('offline', syncOfflineBanner);
+
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    var isGasHost =
+      location.hostname === 'script.google.com' ||
+      location.hostname.endsWith('.googleusercontent.com');
+    if (isGasHost) return; // GAS /exec tidak mengizinkan registrasi SW pada root scope
+
+    navigator.serviceWorker
+      .register('./service-worker.js', { scope: './' })
+      .catch(function (err) {
+        console.warn('[APOTEK PWA] Gagal mendaftarkan service worker:', err);
+      });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      refreshInstallButtonVisibility();
+      syncOfflineBanner();
+      registerServiceWorker();
+    }, { once: true });
+  } else {
+    refreshInstallButtonVisibility();
+    syncOfflineBanner();
+    registerServiceWorker();
+  }
+})();
+
+// Bootstrap utama dijalankan setelah seluruh modul JS selesai dimuat
+if (typeof initSidebarGroups === 'function') initSidebarGroups();
+if (typeof init === 'function') init();
+</script>

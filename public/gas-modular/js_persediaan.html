@@ -1,0 +1,414 @@
+<script>
+// === MODUL PERSEDIAAN: Daftar Produk/Stok Batch, Stok Opname & Kartu Stok Mutasi ===
+function renderInventoryTable(rows){
+ const host=$('view_stok');if(!host)return;
+ const headers=['Produk','Kode','Kategori','Batch','Qty','Satuan','Status','Kadaluarsa','Lokasi Penyimpanan','Aksi'];
+ const htmlRows=rows.map(x=>`<td>${esc(x.NamaProduk)}</td><td>${esc(x.KodeProduk)}</td><td>${esc(x.Kategori)}</td><td>${esc(x.NoBatch)}</td><td>${x.Qty}</td><td>${esc(x.Satuan)}</td><td><span class="badge ${x.StatusStok==='POSITIF'?'green':x.StatusStok==='NEGATIF'?'red':x.StatusStok==='NORMAL'?'blue':'yellow'}">${x.StatusStok}</span></td><td>${esc(x.Expired)}</td><td>${esc([x.LokasiRak,x.LokasiDetail].filter(Boolean).join(', ')||'-')}</td><td>${hasClientFeatureAccess('stokKebabAction')?`<details class="kebab-menu"><summary class="btn sm" title="Opsi stok produk" aria-label="Opsi stok produk">⋮</summary><div class="kebab-menu-pop"><button type="button" onclick="openPurchasePlanFromStock('${String(x.ProdukID).replace(/'/g, "\\'")}',${Number(x.TotalQty||0)},${Number(x.HargaBeli||0)})">🛒 Beli / Rencana Pembelian</button><button type="button" onclick="startOpnameForProduct('${String(x.ProdukID).replace(/'/g, "\\'")}','${encodeURIComponent(String(x.NoBatch||''))}','${encodeURIComponent(String(x.Expired||''))}')">🔎 Stok Opname</button><button type="button" onclick="editBatchLocation('${String(x.ID).replace(/'/g, "\\'")}','${encodeURIComponent(String(x.LokasiDetail||''))}')">📍 Atur Lokasi Batch</button><button type="button" class="danger-text" onclick="delMaster('produk','${String(x.ProdukID).replace(/'/g, "\\'")}')">🗑️ Hapus Produk</button></div></details>`:'—'}</td>`);
+ renderVirtualTable(host,headers,htmlRows,{rowHeight:56,viewportHeight:560});
+}
+
+async function applyInventoryFilters(page=1){
+ const request=++STOK_PAGE_REQUEST;
+ const filters={q:INVENTORY_SEARCH,expiry:INVENTORY_EXPIRY_FILTER,status:INVENTORY_STATUS_FILTER,lowStock:INVENTORY_LOW_STOCK_ONLY};
+ const count=$('inventoryCount');if(count)count.textContent='Memuat persediaan...';
+ try{
+  const result=await call('getInventoryPage',TOKEN,page,STOK_PAGE_SIZE,filters);
+  if(request!==STOK_PAGE_REQUEST||CURRENT_PAGE!=='stok')return;
+  STOK_PAGE_META=result||{rows:[],page:1,pageSize:STOK_PAGE_SIZE,totalRecords:0,totalPages:1,summary:{}};
+  STOK_INVENTORY_CACHE=Array.isArray(result?.rows)?result.rows:[];
+  STOK_INVENTORY_CACHE_AT=Date.now();
+  renderInventoryTable(STOK_INVENTORY_CACHE);
+  const total=Number(STOK_PAGE_META.totalRecords||0),p=Number(STOK_PAGE_META.page||1),size=Number(STOK_PAGE_META.pageSize||STOK_PAGE_SIZE);
+  if(count)count.innerHTML=`Filter diterapkan. Menampilkan ${total?((p-1)*size+1):0}–${Math.min(p*size,total)} dari ${total} baris batch persediaan.`;
+  const pager=$('inventoryPager');
+  if(pager){const pages=Math.max(1,Number(STOK_PAGE_META.totalPages)||1);pager.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0"><label class="muted">Tampilkan <select style="width:auto" onchange="STOK_PAGE_SIZE=Number(this.value)||25;applyInventoryFilters(1)"><option value="10" ${STOK_PAGE_SIZE===10?'selected':''}>10</option><option value="25" ${STOK_PAGE_SIZE===25?'selected':''}>25</option><option value="50" ${STOK_PAGE_SIZE===50?'selected':''}>50</option><option value="100" ${STOK_PAGE_SIZE===100?'selected':''}>100</option></select> baris</label><div style="display:flex;align-items:center;gap:8px"><button class="btn sm" ${p<=1?'disabled':''} onclick="applyInventoryFilters(${p-1})">‹ Prev</button><span class="muted">Halaman ${p} / ${pages}</span><button class="btn sm" ${p>=pages?'disabled':''} onclick="applyInventoryFilters(${p+1})">Next ›</button></div></div>`;}
+ }catch(e){if(request===STOK_PAGE_REQUEST&&count)count.innerHTML='<span class="error">'+esc(e.message||e)+'</span>';}
+}
+function renderInventoryPager(){
+ const pager=$('inventoryPager'),meta=STOK_PAGE_META;if(!pager||!meta)return;
+ const p=Number(meta.page||1),pages=Math.max(1,Number(meta.totalPages)||1),total=Number(meta.totalRecords||0),size=Number(meta.pageSize||STOK_PAGE_SIZE);
+ pager.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0"><label class="muted">Tampilkan <select style="width:auto" onchange="STOK_PAGE_SIZE=Number(this.value)||25;applyInventoryFilters(1)"><option value="10" ${STOK_PAGE_SIZE===10?'selected':''}>10</option><option value="25" ${STOK_PAGE_SIZE===25?'selected':''}>25</option><option value="50" ${STOK_PAGE_SIZE===50?'selected':''}>50</option><option value="100" ${STOK_PAGE_SIZE===100?'selected':''}>100</option></select> baris</label><div style="display:flex;align-items:center;gap:8px"><button class="btn sm" ${p<=1?'disabled':''} onclick="applyInventoryFilters(${p-1})">‹ Prev</button><span class="muted">Halaman ${p} / ${pages}</span><button class="btn sm" ${p>=pages?'disabled':''} onclick="applyInventoryFilters(${p+1})">Next ›</button></div></div>`;
+}
+async function renderStok(){
+ const renderId=++STOK_RENDER_SEQUENCE;
+ const now=Date.now();
+ const inventoryFresh=false;
+ const salesFresh=STOK_SALES_PRODUCT_IDS_CACHE instanceof Set&&now-STOK_SALES_CACHE_AT<60000;
+
+ // Kedua sumber data yang independen dimuat bersamaan. Cache singkat inventory
+ // mencegah request getInventory berulang saat pengguna mengetik/mengubah filter.
+ const inventoryPromise=inventoryFresh
+   ?Promise.resolve(STOK_INVENTORY_CACHE)
+   :call('getInventoryPage',TOKEN,1,STOK_PAGE_SIZE,{q:INVENTORY_SEARCH,expiry:INVENTORY_EXPIRY_FILTER,status:INVENTORY_STATUS_FILTER,lowStock:INVENTORY_LOW_STOCK_ONLY}).then(result=>{
+      STOK_PAGE_META=result||null;STOK_INVENTORY_CACHE=Array.isArray(result?.rows)?result.rows:[];
+      STOK_INVENTORY_CACHE_AT=Date.now();return STOK_INVENTORY_CACHE;
+    });
+ const salesPromise=salesFresh
+   ?Promise.resolve(STOK_SALES_PRODUCT_IDS_CACHE)
+   :(async()=>{
+      // Endpoint khusus hanya mengirim ID produk unik dari transaksi POSTED;
+      // frontend tidak lagi mengunduh seluruh riwayat transaksi penjualan.
+      const summary=await call('getSoldProductIds',TOKEN);
+      const ids=new Set((summary&&Array.isArray(summary.productIds)?summary.productIds:[])
+        .filter(id=>id!==''&&id!==null&&id!==undefined).map(String));
+      STOK_SALES_PRODUCT_IDS_CACHE=ids;
+      STOK_SALES_CACHE_AT=Date.now();
+      return ids;
+    })();
+
+ let a,soldProductIdsAll;
+ const settled=await Promise.allSettled([inventoryPromise,salesPromise]);
+ if(settled[0].status==='fulfilled')a=settled[0].value;
+ else if(Array.isArray(STOK_INVENTORY_CACHE))a=STOK_INVENTORY_CACHE;
+ else throw settled[0].reason;
+ // Ringkasan produk terjual bersifat tambahan; kegagalannya tidak menghalangi
+ // tampilan persediaan, tetapi tidak menyimpan cache kosong seolah-olah valid.
+ if(settled[1].status==='fulfilled')soldProductIdsAll=settled[1].value;
+ else soldProductIdsAll=STOK_SALES_PRODUCT_IDS_CACHE instanceof Set?STOK_SALES_PRODUCT_IDS_CACHE:new Set();
+ // Abaikan hasil render yang sudah tertinggal akibat pengguna berpindah halaman
+ // atau memicu render baru sebelum request sebelumnya selesai.
+ if(renderId!==STOK_RENDER_SEQUENCE||!$('view'))return;
+
+ const activeMasterProducts=(DATA?.master?.produk||[]).filter(p=>String(p.Status||'AKTIF').trim().toUpperCase()==='AKTIF');
+ const activeProductIds=new Set(activeMasterProducts.map(p=>String(p.ID)));
+ const soldProductIds=new Set();
+ soldProductIdsAll.forEach(id=>{if(activeProductIds.has(String(id)))soldProductIds.add(String(id));});
+ const unsoldProductCount=Math.max(0,activeProductIds.size-soldProductIds.size);
+ const potentialLossIds=new Set(activeMasterProducts.filter(p=>Number(p.HargaJual||0)>0&&Number(p.HargaJual||0)<Number(p.HargaBeli||0)).map(p=>String(p.ID)));
+ const negativeProductCount=Number(STOK_PAGE_META?.summary?.negativeProducts||0);
+ const stockConditionSummary=`<div class="stock-condition-summary-bar" role="group" aria-label="Ringkasan kondisi produk"><h4 class="stock-condition-title">Kondisi Produk</h4><div class="stock-condition-item"><span>Produk Dijual</span><strong>${soldProductIds.size.toLocaleString('id-ID')} produk</strong></div><div class="stock-condition-item"><span>Produk Tidak Dijual</span><strong>${unsoldProductCount.toLocaleString('id-ID')} produk</strong></div><div class="stock-condition-item"><span>Produk Berpotensi Rugi <span class="metric-info" title="Harga jual master lebih rendah daripada harga beli master">i</span></span><strong>${potentialLossIds.size.toLocaleString('id-ID')} produk</strong></div><div class="stock-condition-item"><span>Produk Stok Negatif <span class="metric-info" title="Memiliki setidaknya satu batch dengan status stok negatif">i</span></span><strong>${negativeProductCount.toLocaleString('id-ID')} produk</strong></div></div>`;
+ const filtered=a||[];
+ $('view').innerHTML=`<div class="toolbar" style="align-items:end;gap:10px;flex-wrap:wrap">
+   <div style="flex:1;min-width:280px"><label>🔎 Pencarian</label><input id="inventorySearch" type="search" value="${esc(INVENTORY_SEARCH)}" placeholder="Cari nama, kode, barcode, kategori, atau rak..." autocomplete="off" oninput="INVENTORY_SEARCH=this.value;debounceTask('inventory-filter',applyInventoryFilters,300)" style="width:100%;box-sizing:border-box"></div>
+   <div style="min-width:220px"><label>Filter Kadaluarsa</label><select id="inventoryExpiryFilter" onchange="INVENTORY_EXPIRY_FILTER=this.value;applyInventoryFilters()" style="width:100%;box-sizing:border-box">
+     <option value="expired" ${INVENTORY_EXPIRY_FILTER==='expired'?'selected':''}>Sudah Kadaluarsa</option>
+     <option value="90d" ${INVENTORY_EXPIRY_FILTER==='90d'?'selected':''}>Expired dalam 90 Hari</option>
+     <option value="3m" ${INVENTORY_EXPIRY_FILTER==='3m'?'selected':''}>Expired dalam 3 Bulan</option>
+     <option value="6m" ${INVENTORY_EXPIRY_FILTER==='6m'?'selected':''}>Expired dalam 6 Bulan</option>
+     <option value="1y" ${INVENTORY_EXPIRY_FILTER==='1y'?'selected':''}>Expired dalam 1 Tahun</option>
+     <option value="all" ${INVENTORY_EXPIRY_FILTER==='all'?'selected':''}>Semua Stok</option>
+   </select></div>
+   <div style="min-width:180px"><label>Filter Status Stok</label><select id="inventoryStatusFilter" onchange="INVENTORY_STATUS_FILTER=this.value;applyInventoryFilters()" style="width:100%;box-sizing:border-box">
+     <option value="all" ${INVENTORY_STATUS_FILTER==='all'?'selected':''}>Semua Status</option>
+     <option value="POSITIF" ${INVENTORY_STATUS_FILTER==='POSITIF'?'selected':''}>Positif</option>
+     <option value="NEGATIF" ${INVENTORY_STATUS_FILTER==='NEGATIF'?'selected':''}>Negatif</option>
+     <option value="KOSONG" ${INVENTORY_STATUS_FILTER==='KOSONG'?'selected':''}>Kosong</option>
+     <option value="NORMAL" ${INVENTORY_STATUS_FILTER==='NORMAL'?'selected':''}>Normal</option>
+   </select></div>
+   <button class="btn sm" onclick="INVENTORY_SEARCH='';INVENTORY_EXPIRY_FILTER='all';INVENTORY_STATUS_FILTER='all';INVENTORY_LOW_STOCK_ONLY=false;if($('inventorySearch'))$('inventorySearch').value='';applyInventoryFilters(1)" title="Reset" aria-label="Reset" type="button">↺</button>
+ </div>
+ <div id="inventoryCount" class="muted" style="margin:8px 0 12px">Memuat persediaan...</div>
+ <div class="section" id="view_stok"></div><div id="inventoryPager"></div>${stockConditionSummary}`;
+ renderInventoryTable(filtered);renderInventoryPager();
+ const initialTotal=Number(STOK_PAGE_META?.totalRecords||0),initialPage=Number(STOK_PAGE_META?.page||1),initialSize=Number(STOK_PAGE_META?.pageSize||STOK_PAGE_SIZE);
+ if($('inventoryCount'))$('inventoryCount').textContent=`Menampilkan ${initialTotal?((initialPage-1)*initialSize+1):0}–${Math.min(initialPage*initialSize,initialTotal)} dari ${initialTotal} baris batch persediaan.`;
+ const input=$('inventorySearch'); if(input&&document.activeElement?.id==='inventorySearch'){input.focus();input.setSelectionRange(input.value.length,input.value.length);}
+}
+
+async function editBatchLocation(batchId,currentEncoded=''){
+ if(!['ADMIN','GUDANG'].includes(String(USER?.role||'').toUpperCase()))return customAlert('Hanya Admin atau Gudang yang dapat mengubah lokasi batch.');
+ const current=decodeURIComponent(String(currentEncoded||''));
+ openModal('Atur Lokasi Penyimpanan Batch',`<div class="form-grid"><div class="full"><label>Detail Lokasi (contoh: Baris 2, Kotak B)</label><input id="batchLocationInput" maxlength="120" value="${esc(current)}" placeholder="Masukkan detail lokasi"></div><div class="full muted">Nama rak utama tetap mengikuti Master Rak. Isian ini melengkapi lokasi spesifik batch.</div><div class="full" style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn" onclick="closeModal()">Batal</button><button type="button" class="btn primary" id="batchLocationSave" onclick="saveBatchLocation('${String(batchId).replace(/'/g,"\\'")}')">Simpan Lokasi</button></div></div>`);
+}
+async function saveBatchLocation(batchId){
+ const btn=$('batchLocationSave'),value=$('batchLocationInput')?.value?.trim()||'';if(!value)return customAlert('Detail lokasi wajib diisi.');if(btn){btn.disabled=true;btn.textContent='MENYIMPAN...';}
+ try{await call('updateBatchLocation',TOKEN,batchId,value);closeModal();await renderStok();showToast('Lokasi batch berhasil diperbarui.');}catch(e){customAlert('Gagal memperbarui lokasi batch: '+(e.message||e));}finally{if(btn&&document.body.contains(btn)){btn.disabled=false;btn.textContent='Simpan Lokasi';}}
+}
+function openPurchasePlanFromStock(productId,currentStock=0,buyPrice=0){
+ const p=(DATA.master.produk||[]).find(x=>String(x.ID)===String(productId));
+ if(!p){customAlert('Produk dari baris stok tidak ditemukan pada Master Produk.');return;}
+ const suppliers=(DATA.master.supplier||[]).filter(x=>String(x.Status||'AKTIF').toUpperCase()==='AKTIF');
+ if(!suppliers.length){customAlert('Belum ada supplier aktif. Tambahkan supplier terlebih dahulu pada Master Supplier.');return;}
+ openModal('Rencana Pembelian — '+(p.NamaProduk||p.KodeProduk||''),`<div class="form-grid">
+  <div><label>Tanggal Rencana</label><input id="stockPlanTanggal" type="date" value="${dateInput()}"></div>
+  <div><label>Produk</label><input id="stockPlanProductName" value="${esc((p.KodeProduk||'')+' — '+(p.NamaProduk||''))}" readonly><input id="stockPlanProductId" type="hidden" value="${esc(p.ID)}"></div>
+  <div><label>Supplier</label>${commonSupplierSelect('stockPlanSupplier')}</div>
+  <div><label>Kuantitas Rencana</label><input id="stockPlanQty" type="number" min="1" step="any" value="1" required></div>
+  <div><label>Sisa Stok Saat Ini</label><input id="stockPlanStock" type="number" value="${Number(currentStock)||0}" readonly></div>
+  <div><label>Harga Beli per Satuan</label><input id="stockPlanPrice" type="number" min="0" step="any" value="${Number(buyPrice)||Number(p.HargaBeli)||0}" required></div>
+  <div class="full muted">Produk diisi otomatis dari baris stok yang dipilih. Rencana akan disimpan ke tabel Rencana Pembelian.</div>
+  <div class="full" style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" type="button" onclick="closeModal()">Batal</button><button class="btn primary" id="stockPlanSaveBtn" type="button" onclick="saveStockPurchasePlan()">Simpan Rencana Pembelian</button></div>
+ </div>`);
+}
+async function saveStockPurchasePlan(){
+ const btn=$('stockPlanSaveBtn');if(btn){btn.disabled=true;btn.textContent='MENYIMPAN...';}
+ try{
+  const productId=$('stockPlanProductId')?.value||'',supplierId=$('stockPlanSupplier')?.value||'',qty=Number($('stockPlanQty')?.value),price=Number($('stockPlanPrice')?.value);
+  if(!productId)throw new Error('Produk wajib dipilih.');
+  if(!supplierId)throw new Error('Supplier wajib dipilih.');
+  if(!Number.isFinite(qty)||qty<=0)throw new Error('Kuantitas rencana harus lebih dari nol.');
+  if(!Number.isFinite(price)||price<0)throw new Error('Harga beli tidak valid.');
+  const result=await call('savePurchasePlan',TOKEN,{Tanggal:$('stockPlanTanggal')?.value||dateInput(),ProdukID:productId,SupplierID:supplierId,Qty:qty,HargaBeli:price});
+  delete TX_CACHE.plan;
+  closeModal();
+  await refreshAfterMutation_(['plan']);
+  await renderStok();
+  showToast('Rencana pembelian berhasil disimpan. Sisa stok: '+(result.sisaStok??$('stockPlanStock')?.value??0));
+ }catch(e){customAlert('Gagal menyimpan Rencana Pembelian: '+(e.message||e));}
+ finally{if(btn&&document.body.contains(btn)){btn.disabled=false;btn.textContent='Simpan Rencana Pembelian';}}
+}
+
+async function renderOpname(){
+ const products=Array.isArray(DATA?.produk)?DATA.produk:[];
+ $('view').innerHTML=`<div class="card" style="border:1px solid var(--border,#e5e7eb);margin-bottom:16px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 style="margin:0">Penginputan Data Awal Stok</h3><div class="muted" style="margin-top:5px">Untuk penggunaan pertama aplikasi. Unduh template, isi jumlah stok awal dan batch, lalu impor untuk membentuk saldo persediaan awal.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary opname-template-btn" type="button" onclick="downloadInitialStockTemplate()"><i data-lucide="file-down"></i><span>Template Stok Awal</span></button><button class="btn opname-template-btn" type="button" onclick="$('initialStockExcelFile').click()"><i data-lucide="file-up"></i><span>Impor Stok Awal</span></button><input id="initialStockExcelFile" type="file" accept=".xlsx,.xls" style="display:none" onchange="uploadInitialStockTemplate(this.files[0])"></div></div><div class="muted" style="margin-top:10px;font-size:12px">Impor stok awal hanya dapat dilakukan saat belum terdapat saldo stok positif. Satu baris mewakili satu batch. Untuk produk dengan beberapa batch, tambahkan baris dengan kode produk yang sama dan nomor batch berbeda.</div></div><div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h3 style="margin:0">Stok Opname</h3></div><div class="form-grid" style="margin-top:14px">
+ <div><label for="oTanggal">Tanggal</label><input id="oTanggal" type="date" value="${dateInput()}"></div>
+ <div><label for="oProduk">Pilih Produk</label>${commonProductSelect('oProduk')}</div>
+ <div><label for="oBatch">No. Batch</label><input id="oBatch" type="text" placeholder="Masukkan nomor batch" autocomplete="off"></div>
+ <div><label for="oQty">Kuantitas Fisik</label><input id="oQty" type="number" min="0" step="any" placeholder="Masukkan stok fisik"></div>
+ <div><label for="oExpired">Expired</label><input id="oExpired" type="date"></div>
+ <div><label for="oCatatan">Catatan</label><textarea id="oCatatan" rows="2" style="min-height:58px;height:58px;resize:vertical;width:100%;box-sizing:border-box" placeholder="Catatan (opsional)"></textarea></div>
+ <div class="full">${formButton('Opname Sekarang','saveOpname()')}</div></div></div>
+ <div class="card" style="margin-top:16px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 style="margin:0">Riwayat Stok Opname</h3><div class="muted" id="opnameHistoryCount">Memuat riwayat...</div></div><button class="btn sm" onclick="loadOpnameHistory()" title="Refresh Riwayat" aria-label="Refresh Riwayat" type="button">↻ Refresh</button></div><div class="toolbar" style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;align-items:end"><div style="flex:1;min-width:220px"><label for="opnameHistorySearch">Cari riwayat</label><input id="opnameHistorySearch" type="search" placeholder="Cari produk, kode, catatan, user..." oninput="renderOpnameHistoryRows()"></div><div><label for="opnameHistoryFrom">Dari tanggal</label><input id="opnameHistoryFrom" type="date" onchange="renderOpnameHistoryRows()"></div><div><label for="opnameHistoryTo">Sampai tanggal</label><input id="opnameHistoryTo" type="date" onchange="renderOpnameHistoryRows()"></div><div><button class="btn sm" type="button" onclick="resetOpnameHistoryFilters()">Reset Filter</button></div></div><div id="view_opname_history" style="margin-top:12px"><div class="muted">Memuat riwayat...</div></div></div>`;
+ if(window.OPNAME_PRESELECT_ID){const sel=$('oProduk');if(sel){sel.value=window.OPNAME_PRESELECT_ID;sel.dispatchEvent(new Event('change',{bubbles:true}));}window.OPNAME_PRESELECT_ID='';}
+ await loadOpnameHistory();
+}
+function startOpnameForProduct(id,batchEncoded='',expiredEncoded=''){
+ const selectedBatch=decodeURIComponent(String(batchEncoded||''));
+ const selectedExpired=decodeURIComponent(String(expiredEncoded||''));
+ const p=(DATA.master.produk||[]).find(x=>String(x.ID)===String(id));
+ if(!p)return customAlert('Produk tidak ditemukan. Muat ulang data lalu coba kembali.');
+ openModal('Stok Opname — '+(p.NamaProduk||p.KodeProduk||''),`<div class="form-grid"><div><label>Tanggal</label><input id="opmTanggal" type="date" value="${dateInput()}"></div><div><label>Produk</label><input value="${esc((p.KodeProduk||'')+' — '+(p.NamaProduk||''))}" readonly></div><div><label>No. Batch</label><input id="opmBatch" type="text" value="${esc(selectedBatch)}" placeholder="Nomor batch dari tabel stok" autocomplete="off"></div><div><label>Kuantitas Fisik</label><input id="opmQty" type="number" min="0" step="any" placeholder="Masukkan stok fisik"></div><div><label>Expired</label><input id="opmExpired" type="date" value="${esc(selectedExpired)}"></div><div class="full"><label>Catatan</label><textarea id="opmCatatan" rows="2" placeholder="Catatan (opsional)"></textarea></div><div class="full" style="display:flex;justify-content:flex-end;gap:8px"><button class="btn" type="button" onclick="closeModal()">Batal</button><button class="btn primary" type="button" onclick="saveProductOpname('${String(id).replace(/'/g, "\\'")}')">Simpan Stok Opname</button></div></div>`);
+}
+async function saveProductOpname(id){
+ try{const qty=$('opmQty')?.value;if(!$('opmBatch')?.value?.trim())return customAlert('No. Batch wajib diisi.');if(qty===''||qty===undefined||!Number.isFinite(Number(qty))||Number(qty)<0)return customAlert('Kuantitas fisik harus berupa angka 0 atau lebih.');
+ const payload={ProdukID:id,NoBatch:$('opmBatch')?.value?.trim()||'',QtyFisik:qty,Tanggal:$('opmTanggal')?.value||dateInput(),Expired:$('opmExpired')?.value||'',Catatan:$('opmCatatan')?.value||''};
+ const r=await call('saveStockOpname',TOKEN,payload);
+ applyOptimisticStockMutation_('opname',r,payload);closeModal();
+ void reconcileMutationInBackground_(['opname','stock']);
+ showToast('Stok opname tersimpan. Penyesuaian: '+(r.penyesuaian??0));
+ }catch(e){customAlert(e.message||String(e))}
+}
+async function downloadInitialStockTemplate(){
+ if(!window.XLSX)return customAlert('Komponen Excel belum termuat. Periksa koneksi internet lalu muat ulang halaman.');
+ try{
+  const products=(DATA?.master?.produk||[]).filter(p=>String(p.Status||'AKTIF').toUpperCase()==='AKTIF');
+  if(!products.length)throw new Error('Master Produk masih kosong. Tambahkan produk terlebih dahulu.');
+  const rows=products.map(p=>({'Kode Produk':p.KodeProduk||'','Nama Produk':p.NamaProduk||'','No. Batch':'','Qty Awal':'','Expired (YYYY-MM-DD)':'','Catatan':''}));
+  const ws=XLSX.utils.json_to_sheet(rows);ws['!cols']=[{wch:20},{wch:34},{wch:24},{wch:14},{wch:22},{wch:38}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Data Awal Stok');
+  XLSX.writeFile(wb,'Template_Data_Awal_Stok_Apotek.xlsx');
+ }catch(e){customAlert('Gagal membuat template stok awal: '+(e.message||e));}
+}
+async function uploadInitialStockTemplate(file){
+ if(!file)return;
+ if(!window.XLSX){customAlert('Komponen pembaca Excel belum termuat. Periksa koneksi internet lalu muat ulang halaman.');return;}
+ try{
+  const inventory=await call('getInventory',TOKEN);
+  const existing=(Array.isArray(inventory)?inventory:[]).filter(b=>Number(b.Qty||0)>0);
+  if(existing.length){customAlert('Penginputan stok awal dibatalkan karena aplikasi sudah memiliki '+existing.length+' batch dengan saldo positif. Gunakan fitur Stok Opname reguler untuk memperbarui stok yang sudah berjalan.');return;}
+  const buf=await file.arrayBuffer(),wb=XLSX.read(buf,{type:'array',cellDates:true}),ws=wb.Sheets[wb.SheetNames[0]];
+  const rows=XLSX.utils.sheet_to_json(ws,{defval:'',raw:true}).filter(r=>Object.values(r).some(v=>String(v).trim()!==''));
+  if(!rows.length)throw new Error('Template Excel tidak berisi data.');
+  const products=DATA?.master?.produk||[];
+  const normalized=rows.map((r,i)=>{
+   const code=String(opnameReadCell(r,['Kode Produk','KodeProduk','Kode','Kode Barang'])||'').trim();
+   const name=String(opnameReadCell(r,['Nama Produk','NamaProduk','Produk','Nama Barang'])||'').trim();
+   const prod=products.find(p=>code&&String(p.KodeProduk||'').trim().toLowerCase()===code.toLowerCase())||products.find(p=>name&&String(p.NamaProduk||'').trim().toLowerCase()===name.toLowerCase());
+   const raw=opnameReadCell(r,['Qty Awal','QtyAwal','Stok Awal','Jumlah Awal','Qty Fisik','Qty']);
+   return {row:i+2,prod,code,name,batch:String(opnameReadCell(r,['No. Batch','No Batch','NoBatch','Batch','Nomor Batch'])||'').trim(),qty:(raw===undefined||raw===null||String(raw).trim()===''?0:opnameParseQty(raw)),raw,expired:opnameParseDate(opnameReadCell(r,['Expired (YYYY-MM-DD)','Expired','Tanggal Expired','Masa Kedaluwarsa'])),note:String(opnameReadCell(r,['Catatan','Keterangan'])||'').trim()};
+  });
+  const bad=normalized.filter(x=>!x.prod||!Number.isFinite(x.qty)||x.qty<0||(x.qty>0&&!x.batch));
+  if(bad.length){customAlert('Validasi stok awal gagal. Baris: '+bad.slice(0,12).map(x=>x.row+(!x.prod?' (produk tidak ditemukan)':!Number.isFinite(x.qty)||x.qty<0?' (Qty Awal harus angka 0 atau lebih)':' (No. Batch wajib untuk stok positif)')).join(', ')+(bad.length>12?' dan lainnya.':''));return;}
+  const active=normalized.filter(x=>x.qty>0);
+  if(!active.length){customAlert('Tidak ada stok awal positif untuk diimpor. Isi Qty Awal dan No. Batch pada minimal satu baris.');return;}
+  const seen=new Set(),duplicates=[];
+  active.forEach(x=>{const k=String(x.prod.ID)+'|'+x.batch.toLowerCase();if(seen.has(k))duplicates.push(x.row);seen.add(k);});
+  if(duplicates.length){customAlert('Nomor batch duplikat untuk produk yang sama pada baris: '+duplicates.slice(0,12).join(', ')+'.');return;}
+  if(!await customConfirm('Anda akan membuat saldo stok awal untuk '+active.length+' batch dari '+normalized.length+' baris. Data akan masuk ke STOK_BATCH, KARTU_STOK, STOK_OPNAME, dan jurnal transaksi. Pastikan jumlah dan nomor batch sudah benar. Proses ini hanya untuk inisialisasi pertama.'))return;
+  if(active.length>200){customAlert('Maksimal 200 batch per proses. Pisahkan template menjadi beberapa kelompok.');return;}
+  const tanggal=dateInput();
+  const items=active.map(x=>({ProdukID:x.prod.ID,NoBatch:x.batch,QtyFisik:x.qty,Tanggal:tanggal,Expired:x.expired,Catatan:x.note||'SALDO AWAL PERSEDIAAN — IMPOR TEMPLATE'}));
+  const idempotencyKey='OPENING_STOCK_BATCH:'+tanggal+':'+items.map(x=>String(x.ProdukID)+'|'+x.NoBatch+'|'+x.QtyFisik).sort().join(';');
+  const payload={tanggal,items,idempotencyKey};const result=await call('saveStockOpnameBatch',TOKEN,payload);
+  applyOptimisticStockMutation_('opname',result,payload);void reconcileMutationInBackground_(['opname','stock']);await renderOpname();
+  customAlert('Inisialisasi stok awal selesai. '+Number(result.processed||0)+' batch berhasil diproses dalam satu permintaan. Penyesuaian stok: '+Number(result.adjusted||0)+'.');
+ }catch(e){customAlert('Gagal mengimpor stok awal: '+(e.message||e));}
+ finally{const input=$('initialStockExcelFile');if(input)input.value='';}
+}
+
+async function downloadOpnameTemplate(){
+ if(!window.XLSX)return customAlert('Komponen Excel belum termuat. Periksa koneksi internet lalu muat ulang halaman.');
+ try{
+  const inventory=await call('getInventory',TOKEN),products=DATA?.master?.produk||[];
+  let rows=(Array.isArray(inventory)?inventory:[]).map(b=>{
+   const p=products.find(x=>String(x.ID)===String(b.ProdukID))||{};
+   return {'Kode Produk':p.KodeProduk||b.KodeProduk||'','Nama Produk':p.NamaProduk||b.NamaProduk||'','No. Batch':b.NoBatch||'','Qty Sistem':Number(b.Qty)||0,'Qty Fisik':'','Expired (YYYY-MM-DD)':String(b.Expired||'').slice(0,10),'Catatan':''};
+  });
+  // Pada penggunaan pertama, belum ada batch. Buat satu baris awal untuk setiap produk aktif.
+  if(!rows.length){
+   rows=products.filter(p=>String(p.Status||'AKTIF').toUpperCase()==='AKTIF').map(p=>({'Kode Produk':p.KodeProduk||'','Nama Produk':p.NamaProduk||'','No. Batch':'','Qty Sistem':0,'Qty Fisik':'','Expired (YYYY-MM-DD)':'','Catatan':'Isi No. Batch, Qty Fisik, dan Expired bila tersedia.'}));
+  }
+  if(!rows.length)throw new Error('Master Produk masih kosong. Tambahkan produk terlebih dahulu sebelum membuat template stok awal.');
+  const ws=XLSX.utils.json_to_sheet(rows);
+  ws['!cols']=[{wch:18},{wch:32},{wch:22},{wch:14},{wch:14},{wch:22},{wch:42}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Stok Opname');
+  XLSX.writeFile(wb,'Template_Stok_Opname_Awal.xlsx');
+ }catch(e){customAlert('Gagal membuat template: '+(e.message||e));}
+}
+function opnameHeaderKey(value){return String(value??'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');}
+function opnameReadCell(row,aliases){
+ const wanted=new Set(aliases.map(opnameHeaderKey));
+ for(const [key,value] of Object.entries(row||{}))if(wanted.has(opnameHeaderKey(key))&&value!==undefined&&value!==null&&String(value).trim()!=='')return value;
+ return '';
+}
+function opnameParseQty(value){
+ if(typeof value==='number')return Number.isFinite(value)?value:NaN;
+ let s=String(value??'').trim().replace(/\s/g,'');if(!s)return NaN;
+ s=s.replace(/[^0-9,.-]/g,'');
+ const comma=s.lastIndexOf(','),dot=s.lastIndexOf('.');
+ if(comma>=0&&dot>=0){if(comma>dot)s=s.replace(/\./g,'').replace(',','.');else s=s.replace(/,/g,'');}
+ else if(comma>=0){const tail=s.length-comma-1;s=tail===3?s.replace(/,/g,''):s.replace(',','.');}
+ else if(dot>=0&&((s.match(/\./g)||[]).length>1||s.length-dot-1===3)){s=s.replace(/\./g,'');}
+ const n=Number(s);return Number.isFinite(n)?n:NaN;
+}
+function opnameParseDate(value){
+ if(value===undefined||value===null||String(value).trim()==='')return '';
+ if(value instanceof Date&&!isNaN(value.getTime()))return value.getFullYear()+'-'+String(value.getMonth()+1).padStart(2,'0')+'-'+String(value.getDate()).padStart(2,'0');
+ if(typeof value==='number'&&window.XLSX?.SSF?.parse_date_code){const d=XLSX.SSF.parse_date_code(value);if(d)return String(d.y).padStart(4,'0')+'-'+String(d.m).padStart(2,'0')+'-'+String(d.d).padStart(2,'0');}
+ const s=String(value).trim();
+ let m=s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);if(m)return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+ m=s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);if(m)return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+ return s.slice(0,10);
+}
+async function uploadOpnameTemplate(file){
+ if(!file)return;
+ if(!window.XLSX){customAlert('Komponen pembaca Excel belum termuat. Periksa koneksi internet lalu muat ulang halaman.');return;}
+ try{
+  const buf=await file.arrayBuffer(),wb=XLSX.read(buf,{type:'array',cellDates:true}),ws=wb.Sheets[wb.SheetNames[0]];
+  const rows=XLSX.utils.sheet_to_json(ws,{defval:'',raw:true}).filter(r=>Object.values(r).some(v=>String(v).trim()!==''));
+  if(!rows.length)throw new Error('Template Excel tidak berisi data.');
+  const products=DATA?.master?.produk||[];
+  const normalized=rows.map((r,i)=>{
+   const code=String(opnameReadCell(r,['Kode Produk','KodeProduk','Kode','Kode Barang'])||'').trim();
+   const name=String(opnameReadCell(r,['Nama Produk','NamaProduk','Produk','Nama Barang'])||'').trim();
+   const prod=products.find(p=>code&&String(p.KodeProduk||'').trim().toLowerCase()===code.toLowerCase())||products.find(p=>name&&String(p.NamaProduk||'').trim().toLowerCase()===name.toLowerCase());
+   const qtyRaw=opnameReadCell(r,['Qty Fisik','QtyFisik','Kuantitas Fisik','Jumlah Fisik','Qty Aktual','Qty']);
+   return {row:i+2,prod,code,name,batch:String(opnameReadCell(r,['No. Batch','No Batch','NoBatch','Batch','Nomor Batch'])||'').trim(),qty:opnameParseQty(qtyRaw),qtyRaw,expired:opnameParseDate(opnameReadCell(r,['Expired (YYYY-MM-DD)','Expired','Tanggal Expired','Masa Kedaluwarsa'])),catatan:String(opnameReadCell(r,['Catatan','Keterangan'])||'').trim()};
+  });
+  const bad=normalized.filter(x=>!x.prod||!x.batch||!Number.isFinite(x.qty)||x.qty<0);
+  if(bad.length){
+   customAlert('Periksa template. Baris tidak valid: '+bad.slice(0,12).map(x=>x.row+(!x.prod?' (produk tidak ditemukan)':!x.batch?' (No. Batch wajib diisi)':` (Qty Fisik tidak valid; nilai terbaca: ${String(x.qtyRaw??'kosong')})`)).join(', ')+(bad.length>12?' dan lainnya.':'.')+' Pastikan Kode Produk/Nama Produk sesuai Master Produk dan isi Qty Fisik dengan angka 0 atau lebih.');return;
+  }
+  const seen=new Set(),duplicates=[];
+  normalized.forEach(x=>{const key=String(x.prod.ID)+'|'+x.batch.toLowerCase();if(seen.has(key))duplicates.push(x.row);seen.add(key);});
+  if(duplicates.length){customAlert('Ditemukan No. Batch ganda untuk produk yang sama pada baris: '+duplicates.slice(0,12).join(', ')+'. Gabungkan kuantitasnya menjadi satu baris agar stok tidak tercatat ganda.');return;}
+  const date=$('oTanggal')?.value||dateInput();
+  if(!await customConfirm('Proses '+normalized.length+' baris stok berdasarkan produk dan batch? Kuantitas fisik akan menjadi saldo akhir batch. Batch baru akan dibuat bila belum ada; batch yang sudah ada akan disesuaikan. Tanggal: '+date+'.'))return;
+  if(normalized.length>200){customAlert('Maksimal 200 baris per proses. Pisahkan template menjadi beberapa kelompok.');return;}
+  const items=normalized.map(x=>({ProdukID:x.prod.ID,NoBatch:x.batch,QtyFisik:x.qty,Tanggal:date,Expired:x.expired,Catatan:x.catatan||'Impor stok awal/hasil opname dari Excel'}));
+  const idempotencyKey='OPNAME_IMPORT_BATCH:'+date+':'+items.map(x=>String(x.ProdukID)+'|'+x.NoBatch+'|'+x.QtyFisik).sort().join(';');
+  const payload={tanggal:date,items,idempotencyKey};const result=await call('saveStockOpnameBatch',TOKEN,payload);
+  applyOptimisticStockMutation_('opname',result,payload);void reconcileMutationInBackground_(['opname','stock']);await renderOpname();
+  customAlert('Impor stok selesai. '+Number(result.processed||0)+' baris berhasil diproses dalam satu permintaan. Batch disesuaikan: '+Number(result.adjusted||0)+'.');
+ }catch(e){customAlert('Gagal membaca template Excel: '+(e.message||e));}
+ finally{const input=$('opnameExcelFile');if(input)input.value='';}
+}
+async function saveOpname(){
+ try{
+  if(!$('oBatch')?.value?.trim())return customAlert('No. Batch wajib diisi.');
+  const payload={ProdukID:$('oProduk').value,NoBatch:$('oBatch')?.value?.trim()||'',QtyFisik:$('oQty').value,Tanggal:$('oTanggal').value,Expired:$('oExpired').value,Catatan:$('oCatatan').value};
+  let r=await call('saveStockOpname',TOKEN,payload);
+  applyOptimisticStockMutation_('opname',r,payload);
+  void reconcileMutationInBackground_(['opname','stock']);
+  customAlert('Opname tersimpan. Penyesuaian: '+r.penyesuaian+postIntegrityToastText_(r));
+  await renderOpname();
+ }catch(e){customAlert(e.message)}
+}
+let OPNAME_HISTORY_DATA=[];
+function renderOpnameHistoryRows(){
+ const host=$('view_opname_history');if(!host)return;
+ const q=String($('opnameHistorySearch')?.value||'').trim().toLowerCase(),from=$('opnameHistoryFrom')?.value||'',to=$('opnameHistoryTo')?.value||'';
+ const data=OPNAME_HISTORY_DATA.filter(x=>{const dt=String(x.Tanggal||'').slice(0,10);if(from&&dt<from)return false;if(to&&dt>to)return false;if(q&&!([x.NamaProduk,x.ProdukID,x.KodeProduk,x.Catatan,x.DibuatOleh,x.Expired].some(v=>String(v||'').toLowerCase().includes(q))))return false;return true});
+ const count=$('opnameHistoryCount');if(count)count.textContent=`${data.length} riwayat ditampilkan dari ${OPNAME_HISTORY_DATA.length}`;
+ host.innerHTML=table(['Tanggal','Produk','Kode','No. Batch','Qty Sistem','Qty Fisik','Penyesuaian','Expired','Harga Penyesuaian','Catatan','User'],data.map(x=>`<tr><td>${esc(formatTableDate(x.Tanggal))}</td><td>${esc(x.NamaProduk||x.ProdukID||'')}</td><td>${esc(x.KodeProduk||'')}</td><td>${esc(x.NoBatch||'-')}</td><td>${Number(x.QtySistem)||0}</td><td>${Number(x.QtyFisik)||0}</td><td>${Number(x.Penyesuaian)||0}</td><td>${esc(formatTableDate(x.Expired)||'-')}</td><td>${money(x.HargaPenyesuaian)}</td><td>${esc(x.Catatan||'')}</td><td>${esc(x.DibuatOleh||'')}</td></tr>`));
+ enhanceDataTable('view_opname_history','opnameHistoryInline');
+}
+function resetOpnameHistoryFilters(){if($('opnameHistorySearch'))$('opnameHistorySearch').value='';if($('opnameHistoryFrom'))$('opnameHistoryFrom').value='';if($('opnameHistoryTo'))$('opnameHistoryTo').value='';renderOpnameHistoryRows()}
+async function loadOpnameHistory(){
+ const host=$('view_opname_history');if(!host)return;
+ host.innerHTML='<div class="muted">Memuat riwayat...</div>';
+ try{
+  const a=await call('getStockHistory',TOKEN);OPNAME_HISTORY_DATA=Array.isArray(a)?a:[];renderOpnameHistoryRows();
+ }catch(e){host.innerHTML='<div class="error">Gagal memuat Riwayat Stok Opname: '+esc(e.message||e)+'</div><br><button class="btn primary" onclick="loadOpnameHistory()">Coba Lagi</button>';}
+}
+
+let STOCK_MUTATION_ROWS=[], STOCK_MUTATION_REQUEST=0;
+let REPORT_PREVIEW_PAGE=1, REPORT_PREVIEW_PAGE_SIZE=100, REPORT_PREVIEW_REQUEST=0;
+async function renderKartuStokMutasi(){
+ $('view').innerHTML=`
+ <div class="card stock-mutation-filter">
+  <div class="filter-field sm-product-picker"><label for="smProductSearch">Filter Obat Spesifik</label><input id="smProductSearch" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="smProductOptions" placeholder="Cari nama obat..." autocomplete="off"><input id="smProduct" type="hidden" value=""><div id="smProductOptions" class="sm-product-options hidden" role="listbox"></div></div>
+  <div class="filter-field"><label for="smFrom">Dari Tanggal</label><input id="smFrom" type="date"></div>
+  <div class="filter-field"><label for="smTo">Sampai Tanggal</label><input id="smTo" type="date"></div>
+  <div class="filter-actions"><button class="btn" onclick="resetStockMutationFilters()">Reset</button><button class="btn success" onclick="exportStockMutationCsv()">${apotekSvg('file-spreadsheet')} Ekspor Excel</button></div>
+ </div>
+ <section class="card stock-mutation-card" style="margin-top:16px">
+  <div class="card-head"><h3 style="margin:0 0 3px">Buku Kartu Stok Mutasi Obat</h3><div class="muted">Audit jejak perpindahan stok masuk, keluar, dan saldo persediaan apotek</div></div>
+  <div id="stockMutationTable"><div class="muted" style="padding:20px">Memuat data mutasi stok…</div></div>
+ </section>`;
+ initStockMutationProductPicker();await renderStockMutationTable();
+}
+function initStockMutationProductPicker(){
+ const input=$('smProductSearch'),menu=$('smProductOptions'),hidden=$('smProduct');
+ if(!input||!menu||!hidden)return;
+ // Hindari pemasangan listener berulang bila halaman dirender kembali.
+ if(input.dataset.pickerReady==='1')return;
+ input.dataset.pickerReady='1';
+ const products=[...(DATA?.master?.produk||[])].sort((a,b)=>String(a.NamaProduk||'').localeCompare(String(b.NamaProduk||''),'id',{sensitivity:'base'}));
+ const draw=(query='')=>{
+  const q=normalizeSearch(query);
+  const matches=products.filter(p=>!q||normalizeSearch((p.NamaProduk||'')+' '+(p.KodeProduk||'')+' '+(p.Barcode||'')).includes(q)).slice(0,100);
+  menu.innerHTML=`<button type="button" class="sm-product-option" role="option" data-id="" data-name="">Semua Obat</button>`+
+   (matches.map(p=>`<button type="button" class="sm-product-option" role="option" data-id="${esc(p.ID)}" data-name="${esc(p.NamaProduk||'')}"><span>${esc(p.NamaProduk||'Tanpa Nama')}</span><small>${esc(p.KodeProduk||p.Barcode||'')}</small></button>`).join('')||'<div class="sm-product-empty">Obat tidak ditemukan</div>');
+  menu.classList.remove('hidden');input.setAttribute('aria-expanded','true');
+ };
+ input.addEventListener('focus',()=>draw(input.value));
+ input.addEventListener('input',()=>draw(input.value));
+ menu.addEventListener('click',e=>{
+  const b=e.target.closest('[data-id]');if(!b)return;
+  hidden.value=b.dataset.id||'';input.value=b.dataset.name||'';
+  menu.classList.add('hidden');input.setAttribute('aria-expanded','false');
+  applyStockMutationFilters();
+ });
+ document.addEventListener('click',e=>{
+  if(!e.target.closest('.sm-product-picker')){menu.classList.add('hidden');input.setAttribute('aria-expanded','false');}
+ });
+ input.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){menu.classList.add('hidden');input.setAttribute('aria-expanded','false');}
+  if(e.key==='Enter'){e.preventDefault();const first=menu.querySelector('[data-id]');if(first)first.click();}
+ });
+}
+
+async function applyStockMutationFilters(){const st=TABLE_VIEW_STATE.kartuStok||(TABLE_VIEW_STATE.kartuStok={size:10,page:0,sort:-1,dir:1});st.page=0;await renderStockMutationTable();}
+async function resetStockMutationFilters(){['smProduct','smProductSearch','smFrom','smTo'].forEach(id=>{const el=$(id);if(el)el.value=''});const optsEl=$('smProductOptions');if(optsEl)optsEl.classList.add('hidden');$('smProductSearch')?.setAttribute('aria-expanded','false');const st=TABLE_VIEW_STATE.kartuStok||(TABLE_VIEW_STATE.kartuStok={size:10,page:0,sort:-1,dir:1});st.page=0;await renderStockMutationTable();}
+async function renderStockMutationTable(){
+ const host=$('stockMutationTable');if(!host)return;const request=++STOCK_MUTATION_REQUEST;
+ const pid=$('smProduct')?.value||'',from=$('smFrom')?.value||'',to=$('smTo')?.value||'';
+ host.innerHTML='<div class="muted" style="padding:18px;text-align:center">Memuat data kartu stok…</div>';
+ try{
+  // Ambil seluruh hasil filter melalui endpoint kompatibilitas; kontrol pagination server dihapus dari halaman.
+  const result=await call('getStockCard',TOKEN,pid,from,to);if(request!==STOCK_MUTATION_REQUEST)return;
+  STOCK_MUTATION_ROWS=Array.isArray(result)?result:[];
+  const rows=STOCK_MUTATION_ROWS;
+  const fmtDate=x=>{const s=String(x||'');if(/^\d{4}-\d{2}-\d{2}/.test(s)){const [y,m,d]=s.slice(0,10).split('-');return `${d} ${['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'][Number(m)-1]||m} ${y}`}return s||'—'};
+  const typeStyle=t=>/PENJUALAN/i.test(t)?'background:#dbeafe;color:#1d4ed8':/PEMBELIAN/i.test(t)?'background:#d1fae5;color:#047857':'background:#f1f5f9;color:#475569';
+  const tbody=rows.map(r=>`<tr><td>${esc(fmtDate(r.Tanggal))}${r.Waktu?`<div class="muted" style="font-size:11px">${esc(r.Waktu)}</div>`:''}</td><td><strong>${esc(r.NamaProduk||r.ProdukID||'—')}</strong></td><td>${esc(r.NoBatch||'—')}</td><td><span style="display:inline-block;border-radius:20px;padding:4px 9px;font-size:10px;font-weight:700;white-space:normal;${typeStyle(r.Jenis||'')}">${esc(r.Jenis||'—')}</span></td><td>${esc(r.Ref||'—')}</td><td style="text-align:center;color:#059669;font-weight:700">${Number(r.QtyMasuk||0)?'+'+esc(r.QtyMasuk):'–'}</td><td style="text-align:center;color:#e11d48;font-weight:700">${Number(r.QtyKeluar||0)?'−'+esc(r.QtyKeluar):'–'}</td><td style="text-align:right;font-weight:700">${esc(r.Saldo??0)}</td><td>${esc(r.Keterangan||'—')}</td><td>${esc(r.User?'@'+String(r.User).replace(/^@/,''):'—')}</td></tr>`).join('');
+  host.innerHTML=`<div class="table-wrap"><table class="table stock-mutation-table"><thead><tr><th>Waktu</th><th>Nama Obat</th><th>No. Batch</th><th>Jenis Mutasi</th><th>No. Referensi</th><th>Masuk</th><th>Keluar</th><th>Saldo Akhir</th><th>Keterangan</th><th>Petugas</th></tr></thead><tbody>${tbody||`<tr><td colspan="10" class="muted" style="text-align:center;padding:28px">Belum ada data mutasi untuk filter ini.</td></tr>`}</tbody></table></div>`;
+  enhanceDataTable('stockMutationTable','kartuStok');
+ }catch(e){if(request===STOCK_MUTATION_REQUEST){host.innerHTML=`<div class="error" style="padding:18px">${esc(e.message||'Gagal memuat kartu stok')}</div>`;}}
+}
+async function exportStockMutationCsv(){
+ const pid=$('smProduct')?.value||'',from=$('smFrom')?.value||'',to=$('smTo')?.value||'';const chunks=[];
+ const headers=['Waktu','Nama Obat','No. Batch','Jenis Mutasi','No. Referensi','Masuk','Keluar','Saldo Akhir','Keterangan','Petugas'];
+ const csvRow=row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',');chunks.push('\ufeff'+csvRow(headers)+'\r\n');
+ try{const allRows=await call('getStockCard',TOKEN,pid,from,to);for(const x of (Array.isArray(allRows)?allRows:[])){chunks.push(csvRow([x.Tanggal+' '+(x.Waktu||''),x.NamaProduk,x.NoBatch,x.Jenis,x.Ref,x.QtyMasuk,x.QtyKeluar,x.Saldo,x.Keterangan,x.User])+'\r\n');}
+  const blob=new Blob(chunks,{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Kartu_Stok_Mutasi_'+new Date().toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);showToast('Ekspor kartu stok selesai');
+ }catch(e){customAlert('Gagal mengekspor kartu stok: '+(e.message||e));}
+}
+
+
+
+
+
+
+</script>

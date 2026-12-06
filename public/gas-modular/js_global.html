@@ -1,0 +1,1487 @@
+<script>
+// === MODUL GLOBAL: State, API Bridge/GAS Transport, Session, Offline Cache, Router, Dialog, Tabel & Utilitas UI ===
+const APOTEK_PWA_MODE=window.APOTEK_PWA_MODE===true;
+let TOKEN='', USER=null, DATA=null, CART=[], APOTEK_PROFILE=null;
+function hasPwaSession_(){return !!(APOTEK_PWA_MODE&&window.ApotekApiBridge&&window.ApotekApiBridge.isAuthenticated());}
+function setPwaSessionSentinel_(){TOKEN=hasPwaSession_()?'PWA_SESSION':'';}
+let ACTIVE_TENANT_CODE=String(localStorage.getItem('apotek_tenant_code')||'DEFAULT').trim().toUpperCase();
+let APOTEK_PROFILE_COMPLETE=true, APOTEK_PROFILE_MISSING=[];
+const KASIR_DRAFT_KEY='apotek_kasir_draft_v1';
+const OFFLINE_MASTER_KEY='apotek_offline_master_v1';
+const OFFLINE_SALES_KEY='apotek_offline_sales_queue_v1';
+function tenantStorageKey_(key){const tenant=String(USER?.tenantCode||ACTIVE_TENANT_CODE||'DEFAULT').trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'_');const identity=String(USER?.id||USER?.userId||USER?.email||USER?.username||'anonymous').trim().toLowerCase().replace(/[^a-z0-9_-]/g,'_').slice(0,80);return String(key)+'_'+tenant+'_'+identity;}
+function productCacheScopeKey_(){return tenantStorageKey_('products_d4');}
+function openProductCacheDb_(){
+ if(!('indexedDB' in window))return Promise.resolve(null);
+ if(PRODUCT_CACHE_DB_PROMISE)return PRODUCT_CACHE_DB_PROMISE;
+ PRODUCT_CACHE_DB_PROMISE=new Promise(resolve=>{
+  try{const req=indexedDB.open(PRODUCT_CACHE_DB_NAME,PRODUCT_CACHE_DB_VERSION);
+   req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains('snapshots'))db.createObjectStore('snapshots',{keyPath:'scope'});};
+   req.onsuccess=()=>resolve(req.result);req.onerror=()=>resolve(null);req.onblocked=()=>resolve(null);
+  }catch(e){resolve(null);}
+ });return PRODUCT_CACHE_DB_PROMISE;
+}
+async function persistProductCacheIndexedDb_(snapshot){
+ const db=await openProductCacheDb_();if(!db)return false;
+ return new Promise(resolve=>{try{const tx=db.transaction('snapshots','readwrite');tx.objectStore('snapshots').put({scope:productCacheScopeKey_(),savedAt:snapshot.savedAt||new Date().toISOString(),snapshot});tx.oncomplete=()=>resolve(true);tx.onerror=()=>resolve(false);tx.onabort=()=>resolve(false);}catch(e){resolve(false);}});
+}
+async function readProductCacheIndexedDb_(){
+ const db=await openProductCacheDb_();if(!db)return null;
+ return new Promise(resolve=>{try{const req=db.transaction('snapshots','readonly').objectStore('snapshots').get(productCacheScopeKey_());req.onsuccess=()=>resolve(req.result?.snapshot||null);req.onerror=()=>resolve(null);}catch(e){resolve(null);}});
+}
+async function restoreOfflineMasterAsync_(){
+ if(restoreOfflineMaster())return true;
+ const snapshot=await readProductCacheIndexedDb_();
+ if(!snapshot||![1,2].includes(snapshot.version)||!snapshot.master||!Array.isArray(snapshot.master.produk)||!TOKEN)return false;
+ try{USER=snapshot.user||USER||{nama:'Pengguna',role:'KASIR'};DATA={user:USER,master:{produk:snapshot.master.produk||[],kategori:snapshot.master.kategori||[],satuan:snapshot.master.satuan||[],rak:[],supplier:[]},settings:snapshot.settings||{},dashboard:{cards:{}}};PRODUCT_CACHE_REFRESHED_AT=Number(snapshot.cacheRefreshedAt)||Date.parse(snapshot.savedAt)||0;PRODUCT_CACHE_ITEM_REFRESHED_AT.clear();(snapshot.master.produk||[]).forEach(p=>{if(p&&p.ID!=null)PRODUCT_CACHE_ITEM_REFRESHED_AT.set(String(p.ID),Number(snapshot.productRefreshedAt?.[String(p.ID)])||PRODUCT_CACHE_REFRESHED_AT)});APOTEK_PROFILE=snapshot.apotek||APOTEK_PROFILE;rebuildProductLookupIndexes_();return true;}catch(e){return false;}
+}
+let OFFLINE_MODE=false, OFFLINE_SYNC_BUSY=false, KASIR_DRAFT_RESTORED=false, KASIR_DRAFT_TIMER=null;
+// Stage D4: indexed offline-first product cache.
+let PRODUCT_CACHE_REFRESHED_AT=0;
+const PRODUCT_CACHE_ITEM_REFRESHED_AT=new Map();
+const PRODUCT_CACHE_FRESH_TTL_MS=45000;
+const PRODUCT_LOOKUP_INDEX={byId:new Map(),byBarcode:new Map(),byCode:new Map()};
+const PRODUCT_BACKGROUND_REFRESHES=new Map();
+const PRODUCT_CACHE_DB_NAME='apotek_product_cache_d4';
+const PRODUCT_CACHE_DB_VERSION=1;
+let PRODUCT_CACHE_DB_PROMISE=null;
+let PRODUCT_CACHE_PERSIST_PROMISE=Promise.resolve();
+let LAST_ACTIVITY=Date.now();
+const CLIENT_IDLE_LIMIT=15*60*1000;
+const $=id=>document.getElementById(id);
+['click','keydown','mousemove','touchstart','scroll'].forEach(ev=>document.addEventListener(ev,()=>{LAST_ACTIVITY=Date.now()},{passive:true}));
+// Deduplicasi hanya untuk request baca yang identik dan sedang berjalan bersamaan.
+// Mutasi tidak pernah digabung agar setiap aksi pengguna tetap dieksekusi satu kali.
+const READ_API_CALLS=new Set(['bootstrap','bootstrapShell','getDataRevision','getBootstrapMaster','getBootstrapProducts','getBootstrapProductsPage','getDashboard','getMaster','getUsersPage','getDashboardChart','getNotifications','getPurchaseOrderOptions','getMyFeatureAccess','getApotekBranding','getApotekProfile','getApotekProfileStatus','getConfig','getSalesNotificationFeed','getStockCard','getStockCardPage','getReportPreview','getInventory','getInventoryPage','getTransactions','getTransactionsPage','getBarcodeProductFast','getSaleReturnEligibility','getSoldProductIds','getAuditLogs','getBackupStatus','getSpreadsheetHealth','getBatchStockIntegrity','runTahap4DReadOnlyStressTest','validateBackupFile','validateBackupDryRun','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','restoreAuditLogBackup','listLicenses','listTenants','getSystemHealthHistory','runDataIntegrityCenter','getPostTransactionIntegrityReport']);
+const API_INFLIGHT_READS=new Map(),API_INFLIGHT_MUTATIONS=new Map();
+function call(fn,...args){
+ if(!navigator.onLine)return Promise.reject(new Error('Koneksi internet tidak tersedia.'));
+ const canDeduplicate=READ_API_CALLS.has(fn);
+ const key=fn+'|'+JSON.stringify(args);
+ const pool=canDeduplicate?API_INFLIGHT_READS:API_INFLIGHT_MUTATIONS;
+ if(pool.has(key))return pool.get(key);
+ let request;
+ if(APOTEK_PWA_MODE&&window.ApotekApiBridge&&typeof window.ApotekApiBridge.call==='function'){
+  request=window.ApotekApiBridge.call(fn,args).then(r=>{LAST_ACTIVITY=Date.now();return r;});
+ }else if(window.google&&google.script&&google.script.run){
+  request=new Promise((resolve,reject)=>{
+   let runner=google.script.run.withSuccessHandler(r=>{LAST_ACTIVITY=Date.now();resolve(r)}).withFailureHandler(e=>reject(new Error(e.message||e)));
+   if(typeof runner[fn]!=='function'){
+    const detail=fn==='requestPasswordReset'?'Backend reset password belum tersedia pada deployment ini. Perbarui Code.gs dan deploy New version.':'Fungsi '+fn+' tidak tersedia pada deployment ini. Periksa Code.gs dan deploy New version.';
+    reject(new Error(detail));return;
+   }
+   runner[fn](...args);
+  });
+ }else request=Promise.reject(new Error('Transport backend tidak tersedia.'));
+ pool.set(key,request);request.finally(()=>{if(pool.get(key)===request)pool.delete(key);}).catch(()=>{});
+ return request;
+}
+
+// Jalur khusus mutasi dari Barcode Scanner: dispatch dilakukan secara sinkron
+// dan callback dipanggil hanya setelah proxy google.script.run menerima pemanggilan.
+// Tidak mengubah perilaku call() untuk API aplikasi lainnya.
+function callWithDispatch_(fn,args,onDispatch){
+ if(APOTEK_PWA_MODE){
+  if(!navigator.onLine)return Promise.reject(new Error('Koneksi internet tidak tersedia.'));
+  let promise;
+  try{promise=window.ApotekApiBridge.call(fn,args||[]);if(typeof onDispatch==='function')onDispatch();}
+  catch(error){return Promise.reject(error instanceof Error?error:new Error(String(error)));}
+  return Promise.resolve(promise).then(result=>{LAST_ACTIVITY=Date.now();return result;});
+ }
+ return new Promise((resolve,reject)=>{
+  if(!navigator.onLine){reject(new Error('Koneksi internet tidak tersedia.'));return;}
+  let runner;
+  try{
+   runner=google.script.run.withSuccessHandler(result=>{LAST_ACTIVITY=Date.now();resolve(result);}).withFailureHandler(error=>reject(new Error(error&&error.message||error||'Pemanggilan backend gagal.')));
+   const serverMethod=runner&&runner[fn];
+   if(typeof serverMethod!=='function'){reject(new Error('Fungsi '+fn+' tidak tersedia pada koneksi Apps Script halaman ini.'));return;}
+   serverMethod.apply(runner,args||[]);if(typeof onDispatch==='function')onDispatch();
+  }catch(error){reject(error instanceof Error?error:new Error(String(error||'Gagal memulai pemanggilan backend.')));}
+ });
+}
+
+const BARCODE_SAVE_PENDING_KEY='apotek_barcode_save_pending_v1';
+function persistBarcodeSaveState_(state){
+ try{if(state)sessionStorage.setItem(BARCODE_SAVE_PENDING_KEY,JSON.stringify(state));else sessionStorage.removeItem(BARCODE_SAVE_PENDING_KEY);}catch(error){console.warn('[Barcode Reliability] Tidak dapat menyimpan status sementara:',error);}
+}
+function readBarcodeSaveState_(){
+ try{const raw=sessionStorage.getItem(BARCODE_SAVE_PENDING_KEY);return raw?JSON.parse(raw):null;}catch(error){return null;}
+}
+function recoverBarcodeSaveState_(){
+ const pending=readBarcodeSaveState_();if(!pending||!pending.requestId)return;
+ const age=Date.now()-Number(pending.updatedAt||pending.startedAt||0);
+ if(age>24*60*60*1000){persistBarcodeSaveState_(null);return;}
+ // Jangan retry otomatis: setelah page reload, hasil commit server bisa ambigu.
+ // Pengguna harus memeriksa Master Produk terlebih dahulu untuk mencegah duplikasi.
+ console.warn('[Barcode Reliability] Ditemukan proses simpan scanner yang terputus.',{requestId:pending.requestId,stage:pending.stage,age});
+ const message='Ada proses tambah produk dari Barcode Scanner yang terputus saat aplikasi dimuat ulang ('+(pending.productName||'produk')+'). Periksa Master Produk menggunakan barcode '+(pending.barcode||'terkait')+' sebelum mencoba menyimpan kembali.';
+ if(typeof showToast==='function')showToast(message);
+ const pill=$('barcodePill');if(pill){pill.textContent='Pemulihan proses scanner diperlukan';pill.title=message;}
+}
+
+const BARCODE_SCANNER_SESSION_KEY='apotek_barcode_scanner_session_v1';
+function persistBarcodeScannerSession_(){
+ try{sessionStorage.setItem(BARCODE_SCANNER_SESSION_KEY,JSON.stringify({nonce:BARCODE_SCANNER_NONCE,origin:BARCODE_SCANNER_ORIGIN,mode:BARCODE_SCAN_MODE,updatedAt:Date.now()}));}catch(error){console.warn('[Barcode Reliability] Tidak dapat menyimpan sesi scanner:',error);}
+}
+function clearBarcodeScannerSession_(){try{sessionStorage.removeItem(BARCODE_SCANNER_SESSION_KEY);}catch(error){}}
+function restoreBarcodeScannerSession_(){
+ try{
+  const saved=JSON.parse(sessionStorage.getItem(BARCODE_SCANNER_SESSION_KEY)||'null');
+  if(!saved||!saved.nonce||!saved.origin||Date.now()-Number(saved.updatedAt||0)>12*60*60*1000)return false;
+  BARCODE_SCANNER_NONCE=String(saved.nonce);BARCODE_SCANNER_ORIGIN=String(saved.origin);
+  BARCODE_SCAN_MODE=saved.mode==='product'?'product':'kasir';
+  if(!BARCODE_SCANNER_SESSION_ACTIVE)beginBarcodeScannerSession_();
+  return true;
+ }catch(error){return false;}
+}
+const DEBOUNCE_TASKS=new Map();
+function debounceTask(key,fn,delay=300){
+ const old=DEBOUNCE_TASKS.get(key);if(old)clearTimeout(old);
+ const timer=setTimeout(()=>{DEBOUNCE_TASKS.delete(key);try{fn();}catch(e){console.warn('Debounced task failed:',e);}},Math.max(0,Number(delay)||0));
+ DEBOUNCE_TASKS.set(key,timer);
+}
+let _dialogResolve=null,_dialogPrevFocus=null;
+// D4.3.1 — unified cashier dialog bridge. The cashier page remains the sole
+// authority for dialog actions and Promise resolution.
+let _activeCashierDialogBridge_=null;
+function cashierDialogId_(){return 'dlg_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10)}
+function syncCashierDialogToScanner_(){
+ if(!BARCODE_SCANNER_WINDOW||!BARCODE_SCANNER_ORIGIN||BARCODE_SCAN_MODE!=='kasir')return false;
+ const d=_activeCashierDialogBridge_;
+ try{BARCODE_SCANNER_WINDOW.postMessage({type:'APOTEK_CASHIER_DIALOG_SYNC',nonce:BARCODE_SCANNER_NONCE,dialog:d?{id:d.id,title:d.title,message:d.message,kind:d.kind,mode:d.mode,confirmText:d.confirmText,cancelText:d.cancelText,confirmClass:d.confirmClass}:null},BARCODE_SCANNER_ORIGIN);return true}catch(e){console.warn('[Scanner Dialog Bridge] Gagal menyinkronkan dialog:',e);return false}
+}
+function closeCashierDialogBridge_(id){
+ const active=_activeCashierDialogBridge_;
+ if(!active||active.id!==id)return;
+ _activeCashierDialogBridge_=null;
+ syncCashierDialogToScanner_();
+ try{if(BARCODE_SCANNER_WINDOW&&BARCODE_SCANNER_ORIGIN)BARCODE_SCANNER_WINDOW.postMessage({type:'APOTEK_CASHIER_DIALOG_CLOSED',nonce:BARCODE_SCANNER_NONCE,dialogId:id},BARCODE_SCANNER_ORIGIN)}catch(e){}
+}
+function handleScannerDialogAction_(event,data){
+ const active=_activeCashierDialogBridge_;
+ if(!active||!data||String(data.dialogId||'')!==active.id)return;
+ const action=data.action==='cancel'?'cancel':data.action==='confirm'?'confirm':'';
+ if(!action)return;
+ const target=action==='cancel'?active.cancelButton:active.confirmButton;
+ if(!target||!target.isConnected){try{event.source?.postMessage({type:'APOTEK_CASHIER_DIALOG_ACTION_ACK',nonce:BARCODE_SCANNER_NONCE,dialogId:active.id,action,ok:false,message:'Dialog Menu Kasir sudah tidak aktif.'},BARCODE_SCANNER_ORIGIN)}catch(_){}return;}
+ try{target.click();event.source?.postMessage({type:'APOTEK_CASHIER_DIALOG_ACTION_ACK',nonce:BARCODE_SCANNER_NONCE,dialogId:active.id,action,ok:true},BARCODE_SCANNER_ORIGIN)}
+ catch(error){console.warn('[Scanner Dialog Bridge] Action gagal:',error);try{event.source?.postMessage({type:'APOTEK_CASHIER_DIALOG_ACTION_ACK',nonce:BARCODE_SCANNER_NONCE,dialogId:active.id,action,ok:false,message:'Tindakan dialog tidak dapat diteruskan ke Menu Kasir.'},BARCODE_SCANNER_ORIGIN)}catch(_){}}
+}
+function openCustomDialog({title='Pemberitahuan',message='',kind='info',mode='alert',placeholder='',defaultValue='',confirmText='Mengerti',cancelText='Batal',inputType='text'}={}){
+ const root=$('customDialog'),icon=$('customDialogIcon'),input=$('customDialogInput'),actions=$('customDialogActions');
+ if(_dialogResolve){_dialogResolve(mode==='confirm'?false:null);_dialogResolve=null;}
+ if(_activeCashierDialogBridge_)closeCashierDialogBridge_(_activeCashierDialogBridge_.id);
+ const dialogId=cashierDialogId_();
+ _dialogPrevFocus=document.activeElement;$('customDialogTitle').textContent=title;$('customDialogMessage').textContent=String(message??'');
+ icon.className='dialog-icon '+kind;icon.textContent=kind==='success'?'✓':kind==='warning'?'!':kind==='error'?'×':'i';
+ input.classList.toggle('hidden',mode!=='prompt');input.type=inputType;input.placeholder=placeholder;input.value=defaultValue;
+ actions.innerHTML='';
+ const finish=value=>{root.classList.add('hidden');document.removeEventListener('keydown',_dialogKeyHandler);closeCashierDialogBridge_(dialogId);const resolve=_dialogResolve;_dialogResolve=null;if(resolve)resolve(value);if(_dialogPrevFocus&&typeof _dialogPrevFocus.focus==='function')_dialogPrevFocus.focus();};
+ const cancel=()=>finish(mode==='confirm'?false:null);
+ const btn=(label,cls,fn)=>{const b=document.createElement('button');b.type='button';b.className='dialog-btn '+cls;b.textContent=label;b.onclick=fn;actions.appendChild(b);return b};
+ let cancelButton=null;
+ if(mode!=='alert')cancelButton=btn(cancelText,'secondary',cancel);
+ const confirmClass=kind==='error'?'danger':kind==='success'?'success':'primary';
+ const ok=btn(confirmText,confirmClass,()=>finish(mode==='prompt'?input.value:true));
+ root.onclick=e=>{if(e.target===root&&mode==='alert')finish(true)};
+ document.addEventListener('keydown',_dialogKeyHandler);root.classList.remove('hidden');requestAnimationFrame(()=>{if(mode==='prompt')input.focus();else ok.focus()});
+ if(mode==='alert'||mode==='confirm'){_activeCashierDialogBridge_={id:dialogId,title:String(title||'Pemberitahuan'),message:String(message??''),kind,mode,confirmText,cancelText,confirmClass,confirmButton:ok,cancelButton};syncCashierDialogToScanner_();}
+ return new Promise(resolve=>{_dialogResolve=resolve});
+}
+function _dialogKeyHandler(e){if($('customDialog').classList.contains('hidden'))return;if(e.key==='Escape'){e.preventDefault();if(_dialogResolve){const r=_dialogResolve;_dialogResolve=null;$('customDialog').classList.add('hidden');document.removeEventListener('keydown',_dialogKeyHandler);if(_activeCashierDialogBridge_)closeCashierDialogBridge_(_activeCashierDialogBridge_.id);r(false);if(_dialogPrevFocus&&_dialogPrevFocus.focus)_dialogPrevFocus.focus();}}else if(e.key==='Enter'&&e.target===$('customDialogInput')){e.preventDefault();const b=$('customDialogActions').lastElementChild;if(b)b.click()}}
+// Centralized Notification & Message System (CNMS)
+// Seluruh pemanggilan lama customAlert/customConfirm/showToast tetap kompatibel.
+const APP_MESSAGE_SYSTEM={
+ version:'1.0.0',maxToasts:5,
+ durations:{success:3600,info:4500,warning:6200,error:7600},
+ titles:{success:'Berhasil',info:'Informasi',warning:'Perhatian',error:'Terjadi Kesalahan'},
+ rules:[
+  {kind:'error',re:/\b(gagal|error|exception|tidak dapat|tidak bisa|invalid|ditolak|kedaluwarsa|tidak ditemukan|tidak tersedia|tidak mencukupi|belum tersedia|belum terdaftar|belum diisi|wajib diisi|akses ditolak)\b/i},
+  {kind:'warning',re:/\b(perhatian|peringatan|konfirmasi|dibatalkan|perlu pemeriksaan|menunggu|offline|tidak cocok|akan dihapus|tidak dapat dikembalikan)\b/i},
+  {kind:'success',re:/\b(berhasil|tersimpan|disimpan|diperbarui|diaktifkan|dibuat|diposting|selesai|terhapus|dihapus|dipulihkan|disinkronkan)\b/i}
+ ]
+};
+function messageText_(value){
+ if(value instanceof Error)return String(value.message||'Terjadi kesalahan yang tidak diketahui.');
+ if(value&&typeof value==='object')return String(value.message||value.error||value.detail||'Terjadi kesalahan yang tidak diketahui.');
+ return String(value??'');
+}
+function classifyMessage_(message,forcedKind){
+ if(['success','info','warning','error'].includes(forcedKind))return forcedKind;
+ const value=String(message||'');
+ for(const rule of APP_MESSAGE_SYSTEM.rules)if(rule.re.test(value))return rule.kind;
+ return 'info';
+}
+function messageTitle_(kind,title){return String(title||APP_MESSAGE_SYSTEM.titles[kind]||APP_MESSAGE_SYSTEM.titles.info)}
+function customAlert(message,title){
+ const text=messageText_(message),kind=classifyMessage_(text,/error|gagal/i.test(String(title||''))?'error':null);
+ return openCustomDialog({title:messageTitle_(kind,title),message:text,kind,mode:'alert',confirmText:'Mengerti'});
+}
+function customConfirm(message,title='Konfirmasi'){
+ return openCustomDialog({title,message:messageText_(message),kind:'warning',mode:'confirm',confirmText:'Ya, lanjutkan',cancelText:'Batal'});
+}
+function customPrompt(message,defaultValue='',title='Masukkan data'){
+ return openCustomDialog({title,message:messageText_(message),kind:'info',mode:'prompt',defaultValue,placeholder:'Masukkan nilai...',confirmText:'Simpan',cancelText:'Batal'});
+}
+// Compatibility wrappers ensure any remaining legacy calls use the same message layer.
+window.alert=message=>{void customAlert(message)};
+window.confirm=message=>customConfirm(message);
+window.prompt=(message,value)=>customPrompt(message,value);
+function showToast(message,options={}){
+ const host=$('toast');if(!host)return;
+ const text=messageText_(message);if(!text)return;
+ const kind=classifyMessage_(text,options.kind),duration=Math.max(1200,Number(options.duration)||APP_MESSAGE_SYSTEM.durations[kind]);
+ const icons={success:'✓',info:'i',warning:'!',error:'×'};
+ host.classList.remove('hidden');host.setAttribute('aria-live',kind==='error'?'assertive':'polite');host.setAttribute('aria-relevant','additions text');
+ const item=document.createElement('div');item.className='app-toast app-toast-'+kind;item.setAttribute('role',kind==='error'?'alert':'status');
+ const icon=document.createElement('span');icon.className='app-toast-icon';icon.setAttribute('aria-hidden','true');icon.textContent=icons[kind];
+ const body=document.createElement('div');body.className='app-toast-content';
+ const heading=document.createElement('strong');heading.className='app-toast-title';heading.textContent=messageTitle_(kind,options.title);
+ const detail=document.createElement('div');detail.className='app-toast-message';detail.textContent=text;
+ body.append(heading,detail);
+ const close=document.createElement('button');close.type='button';close.className='app-toast-close';close.setAttribute('aria-label','Tutup pemberitahuan');close.textContent='×';
+ item.append(icon,body,close);host.appendChild(item);
+ const remove=()=>{if(!item.isConnected)return;item.classList.add('is-leaving');setTimeout(()=>{item.remove();if(!host.children.length)host.classList.add('hidden')},180)};
+ close.addEventListener('click',remove);const timer=setTimeout(remove,duration);
+ item.addEventListener('mouseenter',()=>clearTimeout(timer),{once:true});
+ while(host.children.length>APP_MESSAGE_SYSTEM.maxToasts)host.firstElementChild.remove();
+}
+function esc(x){return String(x??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]))}
+function formatTableDate(v){if(v===null||v===undefined||v==='')return '';const s=String(v).trim();const m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?$/);if(m)return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');const d=new Date(s);if(!Number.isNaN(d.getTime())&&/[T ]/.test(s))return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');return s}
+function formatSummaryPeriodDate(v){if(v===null||v===undefined||v==='')return '';const s=String(v).trim();let y,m,d;const hit=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);if(hit){y=Number(hit[1]);m=Number(hit[2]);d=Number(hit[3]);}else{const dt=new Date(s);if(Number.isNaN(dt.getTime()))return s;y=dt.getFullYear();m=dt.getMonth()+1;d=dt.getDate();}const months=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];if(m<1||m>12||d<1||d>31)return s;return String(d).padStart(2,'0')+' '+months[m-1]+' '+y;}
+function formatSummaryPeriod(from,to){if(from&&to)return `${formatSummaryPeriodDate(from)} s.d ${formatSummaryPeriodDate(to)}`;if(from)return `Mulai ${formatSummaryPeriodDate(from)}`;if(to)return `Sampai ${formatSummaryPeriodDate(to)}`;return 'Seluruh Periode';}
+function money(x){return new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(Number(x)||0)}
+function dateInput(){return new Date().toISOString().slice(0,10)}
+
+function showLoginScreen(message=''){
+  $('sessionBootstrap')?.classList.add('hidden');
+  TOKEN='';
+  USER=null;
+  DATA=null;
+  CART=[];
+  RETURN_PURCHASE_CART=[];
+  RETURN_SALE_CART=[];
+  PURCHASE_PLAN_OPTIONS=[];
+  PURCHASE_INVOICE_OPTIONS=[];
+  window._rbProduct=null;
+  window._rjProduct=null;
+  window._kasirProduct=null;
+  if(!APOTEK_PWA_MODE){localStorage.removeItem('apotek_token');sessionStorage.removeItem('apotek_token');}
+  const rememberBox=$('loginRemember');if(rememberBox)rememberBox.checked=false;
+  $('app').classList.add('hidden');
+  $('login').classList.remove('hidden');
+  $('userInfo').textContent='';
+  $('view').innerHTML='';
+  $('loginPass').value='';
+  $('loginPass').type='password';
+  const passwordToggle=$('toggleLoginPassword');if(passwordToggle){passwordToggle.classList.remove('is-visible');passwordToggle.setAttribute('aria-pressed','false');passwordToggle.setAttribute('aria-label','Tampilkan password');passwordToggle.setAttribute('title','Tampilkan password');}
+  $('loginMsg').textContent=message||'';
+  $('loginUser').focus();
+}
+
+
+// Badge sidebar: stok menipis berasal dari notifikasi backend, sedangkan pesanan
+// dihitung per nomor pesanan unik dengan status DIPESAN (belum diproses).
+function setSidebarCountBadge(id,value){
+ const el=$(id);if(!el)return;
+ const count=Math.max(0,Number(value)||0);
+ el.textContent=count>99?'99+':String(count);
+ el.hidden=count===0;
+ el.title=count.toLocaleString('id-ID')+' '+(id==='sidebarStokCount'?'produk dengan stok menipis':'pesanan belum diproses');
+}
+let SIDEBAR_BADGE_REFRESH=null;
+async function refreshSidebarBadges(){
+ if(!TOKEN||!USER)return;
+ if(SIDEBAR_BADGE_REFRESH)return SIDEBAR_BADGE_REFRESH;
+ SIDEBAR_BADGE_REFRESH=(async()=>{
+  const role=String(USER?.role||'').toUpperCase();
+  const tasks=[(async()=>{
+   const n=await call('getNotifications',TOKEN);
+   setSidebarCountBadge('sidebarStokCount',Number(n?.lowStockCount??(n?.lowStock||[]).length));
+  })()];
+  if(role==='ADMIN'||(FEATURE_ACCESS[role]||[]).includes('pesanan')||
+     (FEATURE_ACCESS[role]||[]).includes('pembelian')){
+   tasks.push((async()=>{
+    const rows=await call('getPurchaseOrderOptions',TOKEN);
+    const pending=new Set((Array.isArray(rows)?rows:[])
+      .filter(x=>String(x.Status||'DIPESAN').trim().toUpperCase()==='DIPESAN')
+      .map(x=>String(x.NoPesanan||'').trim()).filter(Boolean));
+    setSidebarCountBadge('sidebarPesananCount',pending.size);
+   })());
+  }
+  await Promise.allSettled(tasks);
+ })().finally(()=>{SIDEBAR_BADGE_REFRESH=null;});
+ return SIDEBAR_BADGE_REFRESH;
+}
+
+let APP_INIT_PROMISE=null;
+function showSessionBootstrap(message='Memeriksa sesi aplikasi...',recovery=false){
+ const el=$('sessionBootstrap');if(!el)return;
+ el.classList.remove('hidden');
+ el.innerHTML=`<div class="session-bootstrap-card">
+  <span class="session-bootstrap-spinner" ${recovery?'style="display:none"':''}></span>
+  <strong>${esc(recovery?'Sesi belum dapat diverifikasi':message)}</strong>
+  <span>${esc(recovery?'Koneksi ke server sedang bermasalah. Sesi Anda tetap disimpan dan tidak dikeluarkan.':'Mohon tunggu sebentar.')}</span>
+  ${recovery?'<div class="session-recovery-actions"><button class="btn primary" type="button" onclick="retrySessionValidation()">Coba Lagi</button></div>':''}
+ </div>`;
+}
+async function retrySessionValidation(){
+ if(APP_INIT_PROMISE)return APP_INIT_PROMISE;
+ APP_INIT_PROMISE=init(true).finally(()=>{APP_INIT_PROMISE=null;});
+ return APP_INIT_PROMISE;
+}
+async function init(isRetry=false){
+ restoreBarcodeScannerSession_();
+ showSessionBootstrap(isRetry?'Menghubungkan kembali ke server...':'Memeriksa sesi aplikasi...');
+ if(APOTEK_PWA_MODE){
+  const bridgeStatus=window.ApotekApiBridgeStatus||null;
+  if(!window.ApotekApiBridge||typeof window.ApotekApiBridge.restoreSession!=="function"||!bridgeStatus||bridgeStatus.state!=="READY"){
+   const detail=bridgeStatus&&bridgeStatus.error?String(bridgeStatus.error.message||"Inisialisasi gagal"):(window.ApotekPwaAssetStatus?.bridge||"Bridge tidak tersedia");
+   console.error("[PWA] API Bridge belum siap; session bootstrap dihentikan.",{bridgeStatus,assetStatus:window.ApotekPwaAssetStatus||null});
+   const el=$('sessionBootstrap');if(el){el.classList.remove('hidden');el.innerHTML=`<div class="session-bootstrap-card"><strong>Koneksi aplikasi belum siap</strong><span>${esc('API Bridge gagal diinisialisasi: '+detail)}</span><div class="session-recovery-actions"><button class="btn primary" type="button" onclick="location.reload()">Muat Ulang Aplikasi</button></div></div>`;}
+   return false;
+  }
+  const rememberBox=$('loginRemember');if(rememberBox)rememberBox.checked=false;
+  // Restore the persisted rotating refresh credential before deciding that the
+  // user is unauthenticated. A page reload creates a new JS context, so the
+  // in-memory access token is expected to be empty at this point.
+  let restored=null;
+  try{
+   restored=await window.ApotekApiBridge.restoreSession();
+  }catch(e){
+   console.warn('[PWA] Pemulihan sesi tertunda:',e&&e.message||e);
+   showSessionBootstrap('',true);
+   return false;
+  }
+  if(!restored||restored.ok!==true){
+   TOKEN='';
+   showLoginScreen(restored?.message||'Silakan masuk untuk melanjutkan.');
+   return false;
+  }
+  setPwaSessionSentinel_();
+  if(!TOKEN){
+   showSessionBootstrap('',true);
+   return false;
+  }
+  USER=restored.user||window.ApotekApiBridge.getUser()||null;
+  ACTIVE_TENANT_CODE=String(restored.tenant?.code||USER?.tenantCode||localStorage.getItem('apotek_tenant_code')||'DEFAULT').trim().toUpperCase();
+  localStorage.setItem('apotek_tenant_code',ACTIVE_TENANT_CODE);
+  OFFLINE_MODE=false;
+  $('sessionBootstrap')?.classList.add('hidden');
+  // pwaRefreshV12 validates the underlying server session and tenant context;
+  // avoid an additional validateSession round trip after successful restoration.
+  await startApp();
+  recoverBarcodeSaveState_();
+  consumeScannerReturnPage_();
+  return true;
+ }
+ const savedToken=localStorage.getItem('apotek_token')||sessionStorage.getItem('apotek_token')||'';
+ const rememberBox=$('loginRemember');if(rememberBox)rememberBox.checked=!!localStorage.getItem('apotek_token');
+ TOKEN=savedToken;
+ if(TOKEN){try{const r=await call('validateSession',TOKEN);if(r&&r.ok){USER=r.user;OFFLINE_MODE=false;$('sessionBootstrap')?.classList.add('hidden');await startApp();recoverBarcodeSaveState_();consumeScannerReturnPage_();return true;}localStorage.removeItem('apotek_token');sessionStorage.removeItem('apotek_token');TOKEN='';showLoginScreen(r?.message||'Sesi telah berakhir. Silakan masuk kembali.');return false;}catch(e){OFFLINE_MODE=false;USER=null;showSessionBootstrap('',true);return false;}}
+ showLoginScreen();return false;
+}
+
+function toggleLoginPassword(){
+  const input=$('loginPass'),button=$('toggleLoginPassword');
+  if(!input||!button)return;
+  const reveal=input.type==='password';
+  input.type=reveal?'text':'password';
+  button.classList.toggle('is-visible',reveal);
+  button.setAttribute('aria-pressed',String(reveal));
+  button.setAttribute('aria-label',reveal?'Sembunyikan password':'Tampilkan password');
+  button.setAttribute('title',reveal?'Sembunyikan password':'Tampilkan password');
+  input.focus();
+}
+
+function openForgotPassword(){
+ const modal=$('forgotPasswordModal');if(!modal)return;
+ $('forgotEmail').value=$('loginUser')?.value.trim()||'';
+ $('forgotPasswordError').textContent='';
+ $('forgotPasswordResult').classList.add('hidden');
+ $('forgotContinueBtn').classList.remove('hidden');
+ modal.classList.remove('hidden');
+ setTimeout(()=>$('forgotEmail')?.focus(),30);
+}
+function closeForgotPassword(){$('forgotPasswordModal')?.classList.add('hidden');}
+async function submitPasswordResetRequest(){
+ const email=String($('forgotEmail')?.value||'').trim().toLowerCase();
+ const error=$('forgotPasswordError'),btn=$('forgotContinueBtn');
+ error.textContent='';
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){error.textContent='Masukkan alamat email yang valid.';$('forgotEmail')?.focus();return;}
+ btn.disabled=true;btn.textContent='Mengirim...';
+ try{
+  const result=await call('requestPasswordReset',email);
+  $('forgotPasswordResultText').textContent=result?.message||'Jika email terdaftar, tautan reset password akan dikirim. Periksa Inbox dan folder Spam.';
+  $('forgotPasswordResult').classList.remove('hidden');
+  btn.classList.add('hidden');
+ }catch(e){error.textContent=e.message||'Permintaan reset password gagal. Silakan coba kembali.';}
+ finally{btn.disabled=false;btn.textContent='Kirim Tautan Reset';}
+}
+function closeResetPassword(){$('resetPasswordModal')?.classList.add('hidden');}
+let ACTIVE_RESET_TOKEN='';
+try{ACTIVE_RESET_TOKEN=new URLSearchParams(location.search).get('resetToken')||'';}catch(e){}
+async function initializePasswordResetFromUrl(){
+ const params=new URLSearchParams(window.location.search||'');
+ const token=document.body?.dataset?.resetToken||params.get('resetToken');
+ if(!token)return;
+ ACTIVE_RESET_TOKEN=token;
+ $('login')?.classList.add('hidden');
+ $('app')?.classList.add('hidden');
+ const modal=$('resetPasswordModal');modal?.classList.remove('hidden');
+ $('resetPasswordError').textContent='';
+ $('resetPasswordSubmitBtn').disabled=true;
+ try{
+  const result=await call('validatePasswordResetToken',token);
+  if(!result?.ok){
+   $('resetPasswordIntro').textContent=result?.message||'Tautan reset tidak valid atau sudah kedaluwarsa.';
+   $('resetPasswordError').textContent=result?.message||'Tautan reset tidak valid.';
+   $('resetPasswordSubmitBtn').classList.add('hidden');
+   return;
+  }
+  $('resetPasswordIntro').textContent='Token valid dan berlaku satu kali. Buat password baru minimal 8 karakter.';
+  $('resetPasswordSubmitBtn').classList.remove('hidden');
+  $('resetPasswordSubmitBtn').disabled=false;
+  $('resetNewPassword').focus();
+ }catch(e){
+  $('resetPasswordIntro').textContent='Tidak dapat memverifikasi tautan reset.';
+  $('resetPasswordError').textContent=e.message||'Gagal memverifikasi token.';
+  $('resetPasswordSubmitBtn').classList.add('hidden');
+ }
+}
+async function submitNewPassword(){
+ const p=String($('resetNewPassword')?.value||''),c=String($('resetConfirmPassword')?.value||''),error=$('resetPasswordError'),btn=$('resetPasswordSubmitBtn');
+ error.textContent='';
+ if(p.length<8){error.textContent='Password baru minimal 8 karakter.';$('resetNewPassword').focus();return;}
+ if(p.length>128){error.textContent='Password baru maksimal 128 karakter.';return;}
+ if(p!==c){error.textContent='Konfirmasi password tidak sama.';$('resetConfirmPassword').focus();return;}
+ btn.disabled=true;btn.textContent='Menyimpan...';
+ try{
+  const result=await call('completePasswordReset',ACTIVE_RESET_TOKEN,p);
+  $('resetPasswordIntro').textContent=result?.message||'Password berhasil diperbarui. Silakan login kembali.';
+  $('resetNewPassword').value='';$('resetConfirmPassword').value='';
+  btn.classList.add('hidden');
+  const url=new URL(window.location.href);url.searchParams.delete('resetToken');
+  window.history.replaceState({},document.title,url.pathname+url.search+url.hash);
+  ACTIVE_RESET_TOKEN='';
+  setTimeout(()=>{closeResetPassword();$('login')?.classList.remove('hidden');$('loginUser')?.focus();},1800);
+ }catch(e){error.textContent=e.message||'Password gagal diperbarui.';}
+ finally{btn.disabled=false;btn.textContent='Simpan Password Baru';}
+}
+async function doLogin(){
+ $('loginMsg').textContent='';
+ const email=$('loginUser').value.trim().toLowerCase(),password=$('loginPass').value;
+ if(!email||!password){$('loginMsg').textContent='Email dan password wajib diisi.';return;}
+ try{
+  const r=await call('login',email,password);
+  if(!r||!r.ok){$('loginMsg').textContent=r?.message||'Login gagal.';return;}
+  if(APOTEK_PWA_MODE){setPwaSessionSentinel_();if(!TOKEN)throw new Error('Sesi PWA tidak terbentuk. Silakan ulangi login.');}
+  else{TOKEN=r.token;localStorage.removeItem('apotek_token');sessionStorage.removeItem('apotek_token');if($('loginRemember')?.checked)localStorage.setItem('apotek_token',TOKEN);else sessionStorage.setItem('apotek_token',TOKEN);}
+  ACTIVE_TENANT_CODE=String(r.tenant?.code||r.user?.tenantCode||'DEFAULT').trim().toUpperCase();localStorage.setItem('apotek_tenant_code',ACTIVE_TENANT_CODE);
+  USER=r.user;await startApp();
+ }catch(e){$('loginMsg').textContent=e.message||'Login gagal.';}
+}
+
+// Daftarkan handler login sebagai properti window agar dapat dipanggil oleh
+// atribut onclick pada HTML di lingkungan Google Apps Script HtmlService.
+window.doLogin = doLogin;
+window.retrySessionValidation = retrySessionValidation;
+window.toggleLoginPassword = toggleLoginPassword;
+
+async function startApp(){
+  $('sessionBootstrap')?.classList.add('hidden');
+  LAST_ACTIVITY=Date.now();
+  $('login').classList.add('hidden');$('app').classList.remove('hidden');
+  const accountName=String(USER?.nama||USER?.Nama||USER?.username||'Pengguna');
+  const accountUsername=String(USER?.username||USER?.Username||'user');
+  const accountRole=String(USER?.role||USER?.Role||'KASIR').toUpperCase();
+  $('userInfo').textContent=accountName+(USER?.tenantCode?' · '+USER.tenantCode:'');
+  const dropdownName=document.getElementById('userDropdownName');
+  const dropdownUsername=document.getElementById('userDropdownUsername');
+  const dropdownRole=document.getElementById('userDropdownRole');
+  if(dropdownName)dropdownName.textContent=accountName;
+  if(dropdownUsername)dropdownUsername.textContent='@'+accountUsername.replace(/^@/,'');
+  if(dropdownRole)dropdownRole.textContent='Peran: '+accountRole;
+  const ownerAdminExempt=accountRole==='ADMIN' && !!USER?.isLicenseOwner;
+  if(ownerAdminExempt){
+    // Admin Pemilik Skrip boleh menggunakan aplikasi tanpa setup Profil Apotek.
+    APOTEK_PROFILE_COMPLETE=true;APOTEK_PROFILE_MISSING=[];
+  }else if(!OFFLINE_MODE){
+    try{
+      const profileStatus=await call('getApotekProfileStatus',TOKEN);
+      APOTEK_PROFILE_COMPLETE=!!profileStatus.complete;APOTEK_PROFILE_MISSING=profileStatus.missing||[];
+    }catch(e){throw new Error('Status Profil Apotek tidak dapat diverifikasi: '+(e.message||e));}
+    if(!APOTEK_PROFILE_COMPLETE){
+      applyAdminMenuVisibility();
+      if(accountRole==='ADMIN'){
+        $('title').textContent='Profil Apotek';$('view').innerHTML='<div class="card"><h3>Lengkapi Profil Apotek</h3><p class="muted">Profil apotek wajib dilengkapi sebelum aplikasi operasional dapat digunakan.</p></div>';
+        await renderProfilApotek();
+      }else{
+        $('title').textContent='Profil Apotek Belum Lengkap';
+        $('view').innerHTML='<div class="card" style="max-width:760px;margin:24px auto"><div style="display:flex;gap:14px;align-items:flex-start"><div style="font-size:28px">ⓘ</div><div><h3 style="margin:0 0 8px">Aplikasi Belum Dapat Digunakan</h3><p>Profil apotek belum lengkap. Silakan hubungi Admin agar melengkapi data pada menu Profil Apotek. Menu operasional akan tersedia setelah proses tersebut selesai.</p><p class="muted">Data yang masih perlu dilengkapi: '+esc(APOTEK_PROFILE_MISSING.join(', '))+'</p></div></div><div class="toolbar" style="justify-content:flex-end;margin-top:16px"><button class="btn" type="button" onclick="doLogout()">Keluar</button></div></div>';
+      }
+      return;
+    }
+  }else{APOTEK_PROFILE_COMPLETE=true;}
+  if(!OFFLINE_MODE){
+    try{const access=await call('getMyFeatureAccess',TOKEN);FEATURE_ACCESS={[access.role]:access.features};FEATURE_ACCESS_READY=true;}catch(e){FEATURE_ACCESS_READY=false;}
+  }else{FEATURE_ACCESS_READY=false;}
+  applyAdminMenuVisibility();
+  startSalesNotificationListener();
+  $('title').textContent=OFFLINE_MODE?'Kasir (Offline)':'Dashboard';
+  $('view').innerHTML='<div class="card"><h3>Memuat aplikasi...</h3><div class="muted">Menyiapkan data master.</div></div>';
+  try{
+    if(!OFFLINE_MODE){
+      const brandingTask=call('getApotekBranding',TOKEN).then(profile=>{APOTEK_PROFILE=profile;updateApotekBranding();}).catch(e=>console.warn('Identitas apotek tidak dapat dimuat',e));
+      await refreshData();void loadNotifications();void refreshSidebarBadges();page('dashboard');void brandingTask;
+      void syncOfflineSales(false);
+    }else{
+      if(!DATA)await restoreOfflineMasterAsync_();
+      updateOfflineStatus();page('kasir');
+    }
+  }catch(e){
+    await restoreOfflineMasterAsync_();OFFLINE_MODE=false;
+    $('view').innerHTML='<div class="card"><div class="error">Aplikasi tidak dapat memverifikasi lisensi atau memuat data dari server: '+esc(e.message||e)+'. Draft lokal tetap disimpan. Hubungkan internet lalu login kembali.</div><br><button class="btn primary" onclick="logout()">Kembali ke Login</button></div>';
+  }
+}
+
+function updateApotekBranding(){
+ const name=String(APOTEK_PROFILE?.namaApotek||'').trim()||'Apotek';
+ const el=$('sidebarBrand');
+ if(el){
+  const label=el.querySelector('.sidebar-brand-name');
+  if(label)label.textContent=name;
+  else el.textContent=name;
+ }
+}
+function saveOfflineMaster(data){
+ const source=data||DATA;if(!source?.master)return false;
+ const productFields=['ID','NamaProduk','KodeProduk','Barcode','Status','Stok','StokAwal','StokAkhir','HargaJual','HargaBeli','SatuanID','KategoriID','JenisObat','SifatHarga'];
+ const products=(source.master.produk||[]).map(p=>Object.fromEntries(productFields.filter(k=>p&&p[k]!==undefined).map(k=>[k,p[k]])));
+ const masterRows=rows=>(rows||[]).map(x=>({ID:x.ID, Nama:x.Nama, Status:x.Status}));
+ const snapshot={version:2,savedAt:new Date().toISOString(),cacheRefreshedAt:PRODUCT_CACHE_REFRESHED_AT||0,productRefreshedAt:Object.fromEntries(PRODUCT_CACHE_ITEM_REFRESHED_AT),user:source.user||USER||{},master:{produk:products,kategori:masterRows(source.master.kategori),satuan:masterRows(source.master.satuan)},settings:source.settings||{},apotek:APOTEK_PROFILE||null};
+ rebuildProductLookupIndexes_(source.master.produk||[]);
+ let localSaved=false;try{localStorage.setItem(tenantStorageKey_(OFFLINE_MASTER_KEY),JSON.stringify(snapshot));localSaved=true;}catch(e){console.warn('Cache master offline localStorage gagal disimpan; IndexedDB tetap dicoba.',e);}
+ PRODUCT_CACHE_PERSIST_PROMISE=PRODUCT_CACHE_PERSIST_PROMISE.then(()=>persistProductCacheIndexedDb_(snapshot)).catch(()=>false);
+ return localSaved;
+}
+function restoreOfflineMaster(){
+ try{
+  const snapshot=JSON.parse(localStorage.getItem(tenantStorageKey_(OFFLINE_MASTER_KEY))||'null');
+  if(!snapshot||![1,2].includes(snapshot.version)||!snapshot.master||!Array.isArray(snapshot.master.produk))return false;
+  if(!TOKEN)return false;
+  USER=snapshot.user||USER||{nama:'Pengguna',role:'KASIR'};
+  DATA={user:USER,master:{produk:snapshot.master.produk||[],kategori:snapshot.master.kategori||[],satuan:snapshot.master.satuan||[],rak:[],supplier:[]},settings:snapshot.settings||{},dashboard:{cards:{}}};
+  PRODUCT_CACHE_REFRESHED_AT=Number(snapshot.cacheRefreshedAt)||Date.parse(snapshot.savedAt)||0;
+  PRODUCT_CACHE_ITEM_REFRESHED_AT.clear();(snapshot.master.produk||[]).forEach(p=>{if(p&&p.ID!=null){const savedAt=Number(snapshot.productRefreshedAt?.[String(p.ID)])||PRODUCT_CACHE_REFRESHED_AT;PRODUCT_CACHE_ITEM_REFRESHED_AT.set(String(p.ID),savedAt);}});
+  rebuildProductLookupIndexes_(snapshot.master.produk||[]);
+  APOTEK_PROFILE=snapshot.apotek||APOTEK_PROFILE;
+  return true;
+ }catch(e){return false;}
+}
+// Satu refresh bootstrap aktif untuk seluruh pemanggil yang berjalan bersamaan.
+// Cache halaman stok dibersihkan setelah bootstrap berhasil agar data master/stok
+// berikutnya tidak menggunakan snapshot sebelum perubahan.
+let REFRESH_DATA_PROMISE=null;
+// Epoch lokal: setiap mutasi/refresh domain lebih baru invalida hasil request lama.
+let MUTATION_EPOCH=0;
+let GLOBAL_REVISION_POLL_BUSY=false;
+let STOK_INVENTORY_CACHE=null;
+let STOK_INVENTORY_CACHE_AT=0;
+let STOK_SALES_PRODUCT_IDS_CACHE=null;
+let STOK_SALES_CACHE_AT=0;
+let STOK_RENDER_SEQUENCE=0;
+
+function invalidateStokViewCache(){
+ STOK_INVENTORY_CACHE=null;
+ STOK_INVENTORY_CACHE_AT=0;
+ STOK_SALES_PRODUCT_IDS_CACHE=null;
+ STOK_SALES_CACHE_AT=0;
+}
+
+async function refreshData(){
+ if(!TOKEN)throw new Error('Sesi login tidak tersedia.');
+ if(REFRESH_DATA_PROMISE)return REFRESH_DATA_PROMISE;
+ const refreshToken=TOKEN,requestEpoch=MUTATION_EPOCH;
+ REFRESH_DATA_PROMISE=(async()=>{
+  const nextData=await call('bootstrap',refreshToken);
+  if(TOKEN!==refreshToken)throw new Error('Sesi berubah selama pembaruan data. Silakan muat ulang aplikasi.');
+  // Bootstrap yang dimulai sebelum transaksi selesai tidak boleh mengganti DATA terbaru.
+  if(requestEpoch!==MUTATION_EPOCH)return DATA||nextData;
+  DATA=nextData;
+  PRODUCT_CACHE_REFRESHED_AT=Date.now();
+  PRODUCT_CACHE_ITEM_REFRESHED_AT.clear();(nextData?.master?.produk||[]).forEach(p=>{if(p&&p.ID!=null)PRODUCT_CACHE_ITEM_REFRESHED_AT.set(String(p.ID),PRODUCT_CACHE_REFRESHED_AT)});
+  rebuildProductLookupIndexes_(nextData?.master?.produk||[]);
+  if(nextData&&nextData.dataRevision){DATA_REVISION_KEY=revisionKey_(nextData.dataRevision);PAGE_REVISION_CHECK_AT=Date.now();}
+  OFFLINE_MODE=false;
+  invalidateStokViewCache();
+  saveOfflineMaster(DATA);
+  updateOfflineStatus();
+  return DATA;
+ })();
+ try{return await REFRESH_DATA_PROMISE;}
+ finally{REFRESH_DATA_PROMISE=null;}
+}
+
+// Selective Refresh After Mutation: hanya memuat ulang domain yang terdampak.
+let DATA_REVISION_KEY='';
+let PAGE_DATA_INFLIGHT=new Map();
+let PAGE_DATA_LOADED=new Set();
+let PAGE_REVISION_CHECK_AT=0;
+let PAGE_REVISION_CHECK_PROMISE=null;
+let PAGE_REVISION_CHECK_EPOCH=-1;
+function revisionKey_(r){return !r?'':[r.global,r.master,r.product,r.masterProduct,r.kategori,r.satuan,r.rak,r.supplier,r.stock,r.sales,r.purchase,r.salesReturn,r.purchaseReturn,r.plan,r.stockCard,r.dashboard,r.priceHistory,r.archive].join('|');}
+async function checkDataRevision_(){
+ if(!TOKEN)return '';
+ if(PAGE_REVISION_CHECK_PROMISE){if(PAGE_REVISION_CHECK_EPOCH===MUTATION_EPOCH)return PAGE_REVISION_CHECK_PROMISE;try{await PAGE_REVISION_CHECK_PROMISE}catch(e){}return checkDataRevision_();}
+ if(DATA_REVISION_KEY&&Date.now()-PAGE_REVISION_CHECK_AT<15000)return DATA_REVISION_KEY;
+ const requestEpoch=MUTATION_EPOCH,requestToken=TOKEN;PAGE_REVISION_CHECK_EPOCH=requestEpoch;
+ PAGE_REVISION_CHECK_PROMISE=(async()=>{const r=await call('getDataRevision',requestToken),next=revisionKey_(r);if(requestToken!==TOKEN||requestEpoch!==MUTATION_EPOCH)return DATA_REVISION_KEY;DATA_REVISION_KEY=next;PAGE_REVISION_CHECK_AT=Date.now();if(DATA)DATA.dataRevision=r;return next;})();
+ try{return await PAGE_REVISION_CHECK_PROMISE;}finally{PAGE_REVISION_CHECK_PROMISE=null;}
+}
+async function pollGlobalDataRevision_(){
+ if(!TOKEN||OFFLINE_MODE||!navigator.onLine||GLOBAL_REVISION_POLL_BUSY||Date.now()-LAST_ACTIVITY>CLIENT_IDLE_LIMIT)return;
+ if(!DATA_REVISION_KEY)return;
+ GLOBAL_REVISION_POLL_BUSY=true;const pollToken=TOKEN,pollEpoch=MUTATION_EPOCH;
+ try{
+  const revision=await call('getDataRevision',pollToken);
+  if(pollToken!==TOKEN||pollEpoch!==MUTATION_EPOCH)return;
+  const next=revisionKey_(revision);
+  if(next&&next!==DATA_REVISION_KEY){
+   const previous=DATA&&DATA.dataRevision||{},changed=[];
+   if(revision.product!==previous.product||revision.masterProduct!==previous.masterProduct)changed.push('product');
+   if(revision.kategori!==previous.kategori)changed.push('kategori');
+   if(revision.satuan!==previous.satuan)changed.push('satuan');
+   if(revision.rak!==previous.rak)changed.push('rak');
+   if(revision.supplier!==previous.supplier)changed.push('supplier');
+   if(revision.stock!==previous.stock)changed.push('stock');
+   if(revision.sales!==previous.sales)changed.push('sales');
+   if(revision.purchase!==previous.purchase)changed.push('purchase');
+   if(revision.salesReturn!==previous.salesReturn)changed.push('salesReturn');
+   if(revision.purchaseReturn!==previous.purchaseReturn)changed.push('purchaseReturn');
+   if(revision.plan!==previous.plan)changed.push('plan');
+   if(revision.stockCard!==previous.stockCard)changed.push('stockCard');
+   if(revision.dashboard!==previous.dashboard)changed.push('dashboard');
+   if(revision.archive!==previous.archive)changed.push('archive');
+   if(revision.priceHistory!==previous.priceHistory)changed.push('priceHistory');
+   PAGE_REVISION_CHECK_AT=0;
+   if(changed.length)await refreshAfterMutation_(changed);
+   else{DATA_REVISION_KEY=next;DATA.dataRevision=revision;PAGE_REVISION_CHECK_AT=Date.now();}
+  }
+ }catch(e){console.warn('Pemeriksaan revisi lintas pengguna tertunda:',e);}
+ finally{GLOBAL_REVISION_POLL_BUSY=false;}
+}
+setInterval(()=>{void pollGlobalDataRevision_()},20000);
+
+async function domainRevisionForLoad_(key){
+ const r=DATA&&DATA.dataRevision||{};
+ const map={
+  produk:[r.product,r.stock],
+  kategori:[r.kategori||r.master],satuan:[r.satuan||r.master],rak:[r.rak||r.master],supplier:[r.supplier||r.master],
+  dashboard:[r.dashboard,r.masterProduct,r.sales,r.purchase,r.salesReturn,r.purchaseReturn,r.stock,r.archive]
+ };
+ return (map[key]||[r.global]).join('|');
+}
+function loadMutationDomain_(key,rev,epoch,token){
+ const cacheKey=key+'|'+domainRevisionForLoad_(key);
+ if(PAGE_DATA_LOADED.has(cacheKey))return;
+ for(const loaded of Array.from(PAGE_DATA_LOADED)){if(loaded.startsWith(key+'|')&&loaded!==cacheKey)PAGE_DATA_LOADED.delete(loaded);}
+ if(PAGE_DATA_INFLIGHT.has(cacheKey))return PAGE_DATA_INFLIGHT.get(cacheKey);
+ const task=(async()=>{let value;if(key==='produk')value=await call('getBootstrapProducts',token||TOKEN);else if(key==='dashboard')value=await call('getDashboard',token||TOKEN);else value=await call('getBootstrapMaster',token||TOKEN,key);
+  if(DATA_REVISION_KEY!==rev||epoch!==MUTATION_EPOCH||(token&&token!==TOKEN))return value;
+  if(key==='dashboard')DATA.dashboard=value||{cards:{},topProducts:[],topCustomers:[]};else{if(!DATA.master)DATA.master={};DATA.master[key]=Array.isArray(value)?value:[];}
+  PAGE_DATA_LOADED.add(cacheKey);return value;
+ })().finally(()=>PAGE_DATA_INFLIGHT.delete(cacheKey));PAGE_DATA_INFLIGHT.set(cacheKey,task);return task;
+}
+async function refreshAfterMutation_(domains,options={}){
+ if(!TOKEN)throw new Error('Sesi login tidak tersedia.');
+ const refreshEpoch=++MUTATION_EPOCH,refreshToken=TOKEN;
+ const list=(Array.isArray(domains)?domains:[domains]).map(x=>String(x||'').toLowerCase()),keys=new Set();
+ list.forEach(d=>{
+  if(['product','products','produk'].includes(d))['produk','dashboard'].forEach(x=>keys.add(x));
+  else if(['kategori','satuan','rak','supplier'].includes(d))keys.add(d);
+  else if(d==='master')['produk','kategori','satuan','rak','supplier'].forEach(x=>keys.add(x));
+  else if(['stock','stok','opname','sales','sale','salesreturn','sales-return','purchase','purchases','purchasereturn','purchase-return','stockcard','archive'].includes(d))['produk','dashboard'].forEach(x=>keys.add(x));
+  else if(d==='dashboard')keys.add('dashboard');
+ });
+ if(list.some(d=>['stock','stok','opname','sales','sale','salesreturn','sales-return','purchase','purchases','purchasereturn','purchase-return'].includes(d)))invalidateStokViewCache();
+ if(list.some(d=>['sales','sale','salesreturn','sales-return'].includes(d))){delete TX_CACHE.sales;delete TX_CACHE.salesReturn;}
+ if(list.some(d=>['purchase','purchases','purchasereturn','purchase-return'].includes(d))){delete TX_CACHE.purchase;delete TX_CACHE.purchaseReturn;}
+ if(list.includes('plan'))delete TX_CACHE.plan;
+ if(list.includes('stockcard')||list.includes('stock-card'))invalidateStokViewCache();
+ // Ambil revisi terbaru sebelum mengisi ulang cache domain.
+ PAGE_REVISION_CHECK_AT=0;let rev=await checkDataRevision_();
+ if(refreshEpoch!==MUTATION_EPOCH||refreshToken!==TOKEN)return DATA;
+ // Setiap mutasi harus memaksa reload domain terdampak meski cache revision lama masih ada.
+ for(const key of keys){for(const loaded of Array.from(PAGE_DATA_LOADED)){if(loaded.startsWith(key+'|'))PAGE_DATA_LOADED.delete(loaded);}}
+ await Promise.all(Array.from(keys).map(k=>loadMutationDomain_(k,rev,refreshEpoch,refreshToken)));
+ if(refreshEpoch!==MUTATION_EPOCH||refreshToken!==TOKEN)return DATA;
+ // Validasi ulang snapshot: mutasi pengguna lain yang commit saat pembacaan berlangsung
+ // akan mengubah global revision dan memaksa pembacaan ulang domain terdampak.
+ let verifiedRevision=null;
+ for(let attempt=0;attempt<2;attempt++){
+  const serverRevision=await call('getDataRevision',refreshToken);
+  if(refreshEpoch!==MUTATION_EPOCH||refreshToken!==TOKEN)return DATA;
+  const serverKey=revisionKey_(serverRevision);
+  if(serverKey===rev){verifiedRevision=serverRevision;break;}
+  DATA_REVISION_KEY=serverKey;PAGE_REVISION_CHECK_AT=Date.now();if(DATA)DATA.dataRevision=serverRevision;
+  for(const key of keys){for(const loaded of Array.from(PAGE_DATA_LOADED)){if(loaded.startsWith(key+'|'))PAGE_DATA_LOADED.delete(loaded);}}
+  rev=serverKey;
+  await Promise.all(Array.from(keys).map(k=>loadMutationDomain_(k,rev,refreshEpoch,refreshToken)));
+  if(refreshEpoch!==MUTATION_EPOCH||refreshToken!==TOKEN)return DATA;
+ }
+ if(verifiedRevision&&DATA){DATA.dataRevision=verifiedRevision;DATA_REVISION_KEY=revisionKey_(verifiedRevision);PAGE_REVISION_CHECK_AT=Date.now();}
+ if(DATA)saveOfflineMaster(DATA);updateOfflineStatus();
+ if(options.reloadCurrent!==false&&CURRENT_PAGE){
+  const renderers={dashboard:renderDashboard,produk:renderProduk,kategori:()=>renderSimpleMaster('kategori'),satuan:()=>renderSimpleMaster('satuan'),rak:()=>renderSimpleMaster('rak'),supplier:renderSupplier,kasir:renderKasir,stok:renderStok,opname:renderOpname,kartuStok:renderKartuStokMutasi,penjualan:renderPenjualan,returJual:renderReturJual,pembelian:renderPembelian,returBeli:renderReturBeli};
+  const shouldReloadCurrent=Array.from(keys).some(k=>k==='produk'||k===CURRENT_PAGE||k==='dashboard')||
+   (list.includes('plan')&&CURRENT_PAGE==='pembelian');
+  if(renderers[CURRENT_PAGE]&&shouldReloadCurrent)await renderers[CURRENT_PAGE]();
+ }
+ return DATA;
+}
+
+/* Mutation-Aware Cache & Optimistic UI
+ * Terapkan delta stok dari respons mutasi terlebih dahulu; revision server
+ * kemudian mengoreksi snapshot lokal secara asinkron.
+ */
+function buildStockChanges_(kind,result,payload){
+ const out=[];
+ const push=(pid,qty,batch)=>{const n=Number(qty);if(pid&&Number.isFinite(n)&&n!==0)out.push({ProdukID:String(pid),delta:n,NoBatch:String(batch||'')});};
+ const items=Array.isArray(payload?.items)?payload.items:[];
+ switch(String(kind||'').toLowerCase()){
+  case 'sale':
+   if(Array.isArray(result?.items)&&result.items.length)result.items.forEach(x=>push(x.ProdukID,-Math.abs(Number(x.qty??x.Qty)||0),x.batch||x.NoBatch));
+   else items.forEach(x=>push(x.ProdukID,-Math.abs(Number(x.Qty)||0),x.NoBatch));
+   break;
+  case 'purchase':items.forEach(x=>push(x.ProdukID,Math.abs(Number(x.Qty)||0),x.NoBatch));break;
+  case 'purchasereturn':items.forEach(x=>push(x.ProdukID,-Math.abs(Number(x.Qty)||0),x.NoBatch));break;
+  case 'salereturn':items.forEach(x=>push(x.ProdukID,Math.abs(Number(x.Qty)||0),x.NoBatch));break;
+  case 'salecancel':items.forEach(x=>push(x.ProdukID,Math.abs(Number(x.Qty)||0),x.NoBatch));break;
+  case 'opname':
+   if(Array.isArray(result?.stockChanges))result.stockChanges.forEach(x=>push(x.ProdukID,x.delta,x.NoBatch));
+   else if(result?.ProdukID)push(result.ProdukID,result.penyesuaian,result.NoBatch);
+   else if(Array.isArray(result?.items))result.items.forEach(x=>push(x.ProdukID,x.penyesuaian,x.NoBatch));
+   break;
+ }
+ if(Array.isArray(result?.stockChanges)&&result.stockChanges.length){
+  out.length=0;result.stockChanges.forEach(x=>push(x.ProdukID,x.delta,x.NoBatch));
+ }
+ return out;
+}
+function applyOptimisticStockMutation_(kind,result,payload){
+ // Respons duplikat tidak boleh diterapkan sebagai delta kedua kalinya.
+ if(result?.alreadyProcessed)return {applied:false,reason:'duplicate'};
+ const changes=buildStockChanges_(kind,result,payload);
+ if(!changes.length)return {applied:false,reason:'no-stock-delta'};
+ // Epoch berubah sebelum refresh berjalan; seluruh respons baca yang lebih lama menjadi stale.
+ MUTATION_EPOCH++;
+ const totals=new Map();
+ changes.forEach(x=>totals.set(x.ProdukID,(totals.get(x.ProdukID)||0)+x.delta));
+ const products=DATA?.master?.produk||[],productById=new Map(products.map(p=>[String(p.ID),p]));
+ totals.forEach((delta,pid)=>{
+  const product=productById.get(pid);
+  if(product){
+   const current=Number(product.Stok);
+   if(Number.isFinite(current))product.Stok=Math.max(0,current+delta);
+   product._optimisticStockAt=Date.now();
+  }
+ });
+ invalidateStokViewCache();
+ if(DATA)saveOfflineMaster(DATA);
+ return {applied:true,changes,totals};
+}
+function reconcileMutationInBackground_(domains,options={}){
+ const task=refreshAfterMutation_(domains,{reloadCurrent:false}).then(data=>{
+  if(typeof options.onReconciled==='function')options.onReconciled(data);
+  return data;
+ }).catch(error=>{
+  console.warn('Rekonsiliasi stok setelah mutasi tertunda/gagal; revision akan diperiksa pada pemuatan berikutnya.',error);
+  if(typeof options.onError==='function')options.onError(error);
+  return null;
+ });
+ return task;
+}
+function isNetworkFailure(e){const m=String(e?.message||e||'').toLowerCase();return !navigator.onLine||/network|failed to fetch|fetch failed|connection|timed out|timeout|unavailable|server unreachable|internet/i.test(m)}
+function offlineQueueRead(){try{const q=JSON.parse(localStorage.getItem(tenantStorageKey_(OFFLINE_SALES_KEY))||'[]');if(!Array.isArray(q))return[];return q.map(x=>x&&x.status==='SYNCING'?{...x,status:'PENDING'}:x)}catch(e){return[]}}
+function offlineQueueWrite(q){try{localStorage.setItem(tenantStorageKey_(OFFLINE_SALES_KEY),JSON.stringify(q));updateOfflineStatus();return true}catch(e){customAlert('Antrean offline tidak dapat disimpan. Penyimpanan browser penuh; jangan tutup halaman sebelum masalah ini diatasi.');return false}}
+function updateOfflineStatus(){
+ const el=$('offlineStatus');if(!el)return;const q=offlineQueueRead(),pending=q.filter(x=>x.status!=='SYNCED').length;
+ el.textContent=(OFFLINE_MODE||!navigator.onLine?'● Offline — transaksi akan disimpan di perangkat':'● Online — data tersimpan di server')+(pending?' · '+pending+' transaksi menunggu sinkronisasi':'');
+ el.style.color=(OFFLINE_MODE||!navigator.onLine)?'#b45309':'#15803d';
+ const box=$('offlineQueueNotice');if(box){const failed=q.filter(x=>x.status==='FAILED');const errors=failed.slice(0,3).map(x=>`<div style="font-size:12px;margin-top:5px"><strong>${esc(x.id)}</strong>: ${esc(x.error||'Perlu pemeriksaan')}</div>`).join('');box.innerHTML=pending?`<div class="muted">${pending} transaksi offline belum tersinkron.</div>${errors}<button class="btn primary" style="margin-top:8px" type="button" onclick="syncOfflineSales(true)">${failed.length?'Coba Sinkronkan Ulang':'Sinkronkan Sekarang'}</button>`:'';box.classList.toggle('hidden',!pending)}
+}
+function makeOfflineSaleRecord(method){
+ const fields={tanggal:$('kTanggal')?.value||dateInput(),noStruk:String($('kStruk')?.value||'').trim(),customer:$('kCustomer')?.value||'Umum',discountPercent:Number($('kDisc')?.value||0),taxPercent:Number($('kTax')?.value||0),metodePembayaran:method,jenisTransaksi:$('kJenisTransaksi')?.value||'Tanpa Resep',noResep:$('kNoResep')?.value||'',items:CART.map(x=>({ProdukID:x.ProdukID,Qty:Number(x.Qty),HargaJual:Number(x.HargaJual)}))};
+ if(!fields.noStruk)fields.noStruk='OFF-'+Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,7).toUpperCase();
+ const totals=getKasirTotals();
+ return {id:fields.noStruk,status:'PENDING',createdAt:new Date().toISOString(),payload:fields,receipt:{noStruk:fields.noStruk,gross:totals.subtotal,discount:totals.discount,tax:totals.tax,total:totals.total,metodePembayaran:method,jenisTransaksi:fields.jenisTransaksi,noResep:fields.noResep,offlinePending:true,items:CART.map(x=>({nama:x.nama,qty:Number(x.Qty),harga:Number(x.HargaJual),subtotal:Number(x.Qty)*Number(x.HargaJual)}))}};
+}
+function queueOfflineSale(method,received){
+ const record=makeOfflineSaleRecord(method);if(method==='Cash'&&received!=null){record.receipt.uangDiterima=Number(received);record.receipt.kembalian=Math.max(0,Number(received)-record.receipt.total)}
+ const q=offlineQueueRead();if(q.some(x=>x.id===record.id))return customAlert('Nomor struk sudah ada dalam antrean offline.');q.push(record);
+ if(!offlineQueueWrite(q))return;
+ (CART||[]).forEach(item=>{const p=(DATA?.master?.produk||[]).find(z=>String(z.ID)===String(item.ProdukID));if(p)p.Stok=Math.max(0,Number(p.Stok||0)-Number(item.Qty||0));});saveOfflineMaster(DATA);
+ if($('kStruk'))$('kStruk').value=record.payload.noStruk;
+ const receipt={...record.receipt,items:record.receipt.items};
+ closeModal();printReceipt(receipt);CART=[];clearKasirDraft();renderKasir();
+ showToast('Penjualan disimpan lokal sebagai PENDING. Belum tercatat di server; sinkronkan saat online.');updateOfflineStatus();
+}
+async function syncOfflineSales(includeFailed=false){
+ if(OFFLINE_SYNC_BUSY||!navigator.onLine||!TOKEN)return;
+ const queue=offlineQueueRead();if(!queue.some(x=>x.status==='PENDING'||(includeFailed&&x.status==='FAILED')))return;
+ OFFLINE_SYNC_BUSY=true;let changed=false;
+ try{
+  for(const item of queue){
+   if(item.status!=='PENDING'&&!(includeFailed&&item.status==='FAILED'))continue;
+   item.status='SYNCING';item.lastAttemptAt=new Date().toISOString();offlineQueueWrite(queue);
+   try{
+    const result=await call('saveSale',TOKEN,item.payload);
+    item.status='SYNCED';item.syncedAt=new Date().toISOString();item.serverResult={noStruk:result.noStruk,total:result.total};item.error='';changed=true;
+   }catch(e){
+    item.status='FAILED';item.error=String(e?.message||e);item.lastAttemptAt=new Date().toISOString();changed=true;
+    // A failed validation (e.g. stock changed) needs operator review; it is not silently retried.
+   }
+   offlineQueueWrite(queue);
+  }
+  if(changed){
+   const failed=queue.filter(x=>x.status==='FAILED').length,done=queue.filter(x=>x.status==='SYNCED').length;
+   if(!OFFLINE_MODE){try{await refreshData()}catch(e){}}
+   if($('kTanggal'))renderKasir();
+   showToast(done?'Sinkronisasi selesai: '+done+' transaksi tersimpan'+(failed?'; '+failed+' perlu pemeriksaan':'')+'.':failed+' transaksi gagal disinkronkan. Periksa antrean.');
+  }
+ }finally{OFFLINE_SYNC_BUSY=false;updateOfflineStatus();}
+}
+window.addEventListener('online',()=>{OFFLINE_MODE=false;updateOfflineStatus();void syncOfflineSales(false);if(TOKEN)void refreshData().then(()=>{if(CURRENT_PAGE==='kasir')renderKasir()}).catch(()=>{OFFLINE_MODE=true;updateOfflineStatus()})});
+window.addEventListener('offline',()=>{OFFLINE_MODE=true;updateOfflineStatus();if(APOTEK_PWA_MODE)showToast('Mode offline aktif. Transaksi baru tidak dapat diselesaikan sampai koneksi pulih.','warning')});
+if(!APOTEK_PWA_MODE)setInterval(()=>{if(navigator.onLine&&TOKEN)void syncOfflineSales(false)},60000);
+
+async function ensureSession(){
+ if(APOTEK_PWA_MODE)setPwaSessionSentinel_();
+ if(!TOKEN)return false;
+ try{const r=await call('validateSession',TOKEN);if(r&&r.ok===false){await doLogout(true);return false;}if(r&&r.ok===true){USER=r.user;return true;}return true;}
+ catch(e){console.warn('Validasi sesi sementara gagal:',e&&e.message||e);return APOTEK_PWA_MODE?hasPwaSession_():true;}
+}
+
+async function doLogout(silent=false){
+ const oldToken=TOKEN;
+ TOKEN='';USER=null;
+ if(!APOTEK_PWA_MODE){localStorage.removeItem('apotek_token');sessionStorage.removeItem('apotek_token');}
+ try{if(APOTEK_PWA_MODE)await window.ApotekApiBridge.logout();else if(oldToken)await call('logout',oldToken);}catch(e){}
+ showLoginScreen(silent?'Sesi telah berakhir. Silakan login kembali.':'');
+}
+setInterval(()=>{
+ if(!TOKEN||OFFLINE_MODE||!navigator.onLine)return;
+ // Aktivitas pada popup scanner tidak selalu memicu event pada halaman Apps Script.
+ if(BARCODE_SCANNER_WINDOW&&!BARCODE_SCANNER_WINDOW.closed){LAST_ACTIVITY=Date.now();return;}
+ if(Date.now()-LAST_ACTIVITY>CLIENT_IDLE_LIMIT){doLogout(false);return;}
+ ensureSession();
+},5*60*1000);
+setInterval(()=>{$('clock').textContent=new Date().toLocaleString('id-ID')},1000);
+
+function toggleUserDropdown(event){
+ if(event)event.stopPropagation();
+ const menu=document.getElementById('userDropdown');
+ const trigger=document.getElementById('userInfoButton');
+ if(!menu||!trigger)return;
+ const opening=menu.classList.contains('hidden');
+ closeUserDropdown();
+ if(opening){menu.classList.remove('hidden');trigger.setAttribute('aria-expanded','true');if(window.lucide&&window.lucide.createIcons)window.lucide.createIcons();}
+}
+function closeUserDropdown(){
+ const menu=document.getElementById('userDropdown');
+ const trigger=document.getElementById('userInfoButton');
+ if(menu)menu.classList.add('hidden');
+ if(trigger)trigger.setAttribute('aria-expanded','false');
+}
+document.addEventListener('click',function(event){
+ const menu=document.getElementById('userDropdown');
+ const trigger=document.getElementById('userInfoButton');
+ if(menu&&!menu.classList.contains('hidden')&&!menu.contains(event.target)&&!trigger?.contains(event.target))closeUserDropdown();
+});
+document.addEventListener('keydown',function(event){if(event.key==='Escape')closeUserDropdown();});
+function openMobileSidebar(){
+ const overlay=document.getElementById('mobileOverlay');
+ const side=document.querySelector('.side');
+ if(!overlay||!side)return;
+ overlay.classList.remove('hidden');
+ document.body.classList.add('menu-open');
+ side.classList.add('mobile-open');
+ const closeBtn=side.querySelector('[aria-label*="Tutup"],[aria-label*="Close"],.mobile-menu-close');
+ if(closeBtn)closeBtn.focus({preventScroll:true});
+ if(window.lucide&&typeof window.lucide.createIcons==='function')window.lucide.createIcons();
+}
+function closeMobileSidebar(){const side=document.querySelector('.side');const ov=$('mobileOverlay');side?.classList.remove('mobile-open');ov?.classList.add('hidden');document.body.classList.remove('menu-open');}
+function toggleMobileSidebar(){const side=document.querySelector('.side');if(side?.classList.contains('mobile-open'))closeMobileSidebar();else openMobileSidebar();}
+const SIDEBAR_GROUPS={
+  master:['produk','kategori','satuan','rak','supplier','users'],
+  pembelian:['rencana','pesanan','pembelian','returBeli'],
+  penjualan:['kasir','penjualan','returJual'],
+  persediaan:['stok','opname','kartuStok'],
+  laporan:['laporan','profilApotek','pengaturan','backupRestore','printerStruk','auditLog'],
+  systemHealth:['systemHealth','dataIntegrity','dataArchiving']
+};
+function toggleSidebarGroup(group){
+  const menu=$('group-'+group);
+  const btn=document.querySelector('.group-toggle[onclick="toggleSidebarGroup(\''+group+'\')"]');
+  if(!menu||!btn)return;
+  const isOpen=!menu.classList.contains('hidden');
+  menu.classList.toggle('hidden',isOpen);
+  btn.setAttribute('aria-expanded',String(!isOpen));
+  try{localStorage.setItem('apotek_sidebar_'+group,!isOpen?'1':'0')}catch(e){}
+}
+function setSidebarNavVisibility(el,visible){
+  if(!el)return;
+  const hidden=!visible;
+  el.hidden=hidden;
+  el.disabled=hidden;
+  el.setAttribute('aria-hidden',String(hidden));
+  // Be explicit: some theme rules set .nav { display:flex }, which can
+  // override the browser's default [hidden] presentation.
+  if(hidden)el.style.setProperty('display','none','important');
+  else el.style.removeProperty('display');
+}
+function updateSidebarGroupVisibility(){
+  // Sembunyikan seluruh grup (judul, ikon panah, dan submenu) bila
+  // tidak ada satu pun halaman di dalam grup yang boleh diakses role aktif.
+  // Saat hak akses belum berhasil dimuat, jangan menyimpulkan bahwa akses ditolak.
+  const role=String(USER?.role||'').toUpperCase();
+  const isAdmin=role==='ADMIN';
+  Object.keys(SIDEBAR_GROUPS).forEach(group=>{
+    const wrap=document.querySelector('.nav-group-wrap[data-group="'+group+'"]');
+    const menu=$('group-'+group);
+    const btn=wrap?.querySelector('.group-toggle');
+    if(!wrap||!menu||!btn)return;
+
+    const hasVisiblePage=Array.from(menu.querySelectorAll('.nav[data-page]'))
+      .some(el=>!el.hidden && el.getAttribute('aria-hidden')!=='true' && el.style.display!=='none');
+    const shouldShow=group==='systemHealth' ? (isAdmin && USER?.isLicenseOwner===true) : (isAdmin || !FEATURE_ACCESS_READY || hasVisiblePage);
+
+    wrap.hidden=!shouldShow;
+    wrap.setAttribute('aria-hidden',String(!shouldShow));
+    if(!shouldShow){
+      wrap.style.setProperty('display','none','important');
+      menu.classList.add('hidden');
+      btn.setAttribute('aria-expanded','false');
+    }else{
+      wrap.style.removeProperty('display');
+    }
+  });
+}
+function applyAdminMenuVisibility(){
+  const isAdmin=String(USER?.role||'').toUpperCase()==='ADMIN';
+  const isOwner=USER?.isLicenseOwner===true;
+  const healthGroup=document.querySelector('.nav-group-wrap[data-group="systemHealth"]');
+  if(healthGroup){setSidebarNavVisibility(healthGroup,isAdmin&&isOwner);healthGroup.hidden=!(isAdmin&&isOwner);healthGroup.setAttribute('aria-hidden',String(!(isAdmin&&isOwner)));}
+  document.querySelectorAll('[data-admin-only="true"]').forEach(el=>setSidebarNavVisibility(el,isAdmin));
+  document.querySelectorAll('.nav[data-page]').forEach(el=>{
+    const p=el.dataset.page;
+    if(el.dataset.licenseOwnerOnly==='true'){
+      setSidebarNavVisibility(el,isOwner);
+      return;
+    }
+    if(el.dataset.adminOnly==='true'){
+      setSidebarNavVisibility(el,isAdmin);
+      return;
+    }
+    const role=String(USER?.role||'').toUpperCase();
+    const roleFeatures=FEATURE_ACCESS[role]||[];
+    const allowed=isAdmin || !FEATURE_ACCESS_READY || roleFeatures.includes(p) || (p==='kasir' && role==='GUDANG' && roleFeatures.includes('kasirRecent'));
+    setSidebarNavVisibility(el,allowed);
+  });
+  updateSidebarGroupVisibility();
+}
+function initSidebarGroups(){
+  applyAdminMenuVisibility();
+  Object.keys(SIDEBAR_GROUPS).forEach(group=>{
+    const menu=$('group-'+group);
+    const btn=document.querySelector('.group-toggle[onclick="toggleSidebarGroup(\''+group+'\')"]');
+    if(!menu||!btn)return;
+    let saved=null;try{saved=localStorage.getItem('apotek_sidebar_'+group)}catch(e){}
+    if(saved==='1')menu.classList.remove('hidden');
+    if(saved==='0')menu.classList.add('hidden');
+    btn.setAttribute('aria-expanded',String(!menu.classList.contains('hidden')));
+  });
+}
+
+let CURRENT_PAGE='';
+let FEATURE_ACCESS={};
+let FEATURE_LABELS={};
+let FEATURE_ACCESS_READY=false;
+function canShowTransactionAction(feature){const role=String(USER?.role||'').toUpperCase();if(role==='ADMIN'||role==='KASIR')return true;return FEATURE_ACCESS_READY&&(FEATURE_ACCESS[role]||[]).includes(feature);}
+function hasClientFeatureAccess(feature){const role=String(USER?.role||'').toUpperCase();return role==='ADMIN'||(FEATURE_ACCESS_READY&&(FEATURE_ACCESS[role]||[]).includes(feature));}
+function page(p){
+  if(document.getElementById('app')?.classList.contains('product-scanner-locked'))return;
+  if(!TOKEN||!USER){showLoginScreen();return;}
+  const roleNow=String(USER?.role||'').toUpperCase();
+  const ownerAdminExempt=roleNow==='ADMIN' && !!USER?.isLicenseOwner;
+  if(!APOTEK_PROFILE_COMPLETE && !ownerAdminExempt && !(roleNow==='ADMIN' && p==='profilApotek')){
+    if(roleNow==='ADMIN')showToast('Lengkapi Profil Apotek terlebih dahulu.');
+    else showToast('Profil Apotek harus dilengkapi oleh Admin.');
+    return;
+  }
+  const roleFeatures=FEATURE_ACCESS[roleNow]||[];
+  const pageAllowed=(p==='licenses'||p==='tenants'||p==='systemHealthDashboard'||p==='systemHealth'||p==='dataIntegrity'||p==='dataArchiving')?!!USER?.isLicenseOwner:(roleNow==='ADMIN' || !FEATURE_ACCESS_READY || roleFeatures.includes(p) || (p==='kasir' && roleNow==='GUDANG' && roleFeatures.includes('kasirRecent')));
+  if(!pageAllowed){showToast('Akses ke fitur ini tidak diberikan oleh Admin.');return;}
+  closeMobileSidebar();
+  // Avoid repeating the same render/server calls when the active menu is clicked again.
+  if(CURRENT_PAGE===p && $('view').dataset.pageReady==='1')return;
+  const previousPage=CURRENT_PAGE;
+  if(p==='produk'||p==='kasir'){if(previousPage!==p)USB_BT_MONITOR.dismissed=false;}
+  CURRENT_PAGE=p;
+  renderUsbBtScannerMonitor_(USB_BT_MONITOR.state,USB_BT_MONITOR.lastAt?'Aktivitas scanner terakhir tercatat':'Status koneksi fisik tidak tersedia dari browser');
+  $('view').dataset.pageReady='0';
+  document.querySelectorAll('[data-page]').forEach(x=>x.classList.toggle('active',x.dataset.page===p));
+  const titles={dashboard:'Dashboard',produk:'Master Produk',kategori:'Master Kategori',satuan:'Master Satuan',rak:'Master Rak',supplier:'Master Supplier',users:'Manajemen Pengguna',rencana:'Rencana Pembelian',pesanan:'Pesanan Pembelian',pembelian:'Faktur Pembelian',returBeli:'Retur Pembelian',kasir:'Menu Kasir',penjualan:'Daftar Penjualan',returJual:'Retur Penjualan',stok:'Daftar Produk',opname:'Stok Opname',kartuStok:'Kartu Stok Mutasi Obat',laporan:'Laporan & Kartu Stok',profilApotek:'Profil Apotek',pengaturan:'Konfigurasi Pajak & Diskon',backupRestore:'Backup & Restore',printerStruk:'Printer & Struk',auditLog:'Audit Log',licenses:'Lisensi Penggunaan',tenants:'Manajemen Toko Multi-Tenant',systemHealthDashboard:'Dashboard System Health & Integritas',systemHealth:'System Health',dataIntegrity:'Integritas Data',dataArchiving:'Data Archiving Engine'};
+  $('title').textContent=titles[p]||p;
+  const f={dashboard:renderDashboard,produk:renderProduk,kategori:renderSimpleMaster.bind(null,'kategori'),satuan:renderSimpleMaster.bind(null,'satuan'),rak:renderSimpleMaster.bind(null,'rak'),supplier:renderSupplier,users:renderUsers,rencana:renderRencana,pesanan:renderPesananPembelian,pembelian:renderPembelian,returBeli:renderReturBeli,kasir:renderKasir,penjualan:renderPenjualan,returJual:renderReturJual,stok:renderStok,opname:renderOpname,kartuStok:renderKartuStokMutasi,laporan:renderLaporan,profilApotek:renderProfilApotek,pengaturan:renderPengaturan,backupRestore:renderBackupRestore,printerStruk:renderPrinterStruk,auditLog:renderAuditLog,licenses:renderLicenseManagement,tenants:renderTenantManagement,systemHealthDashboard:renderSystemHealthIntegrityDashboard_,systemHealth:renderSystemHealthCenter,dataIntegrity:renderDataIntegrityCenter,dataArchiving:renderDataArchivingCenter};
+  if(f[p]){
+    const result=f[p]();
+    Promise.resolve(result).then(()=>{if(CURRENT_PAGE===p)$('view').dataset.pageReady='1';}).catch(e=>{if(CURRENT_PAGE===p){$('view').innerHTML='<div class="card"><div class="error">'+esc(e?.message||e||'Gagal memuat menu.')+'</div></div>';}});
+  }
+  void refreshSidebarBadges();
+}
+
+
+function openModal(title,body){$('modalTitle').textContent=title;$('modalBody').innerHTML=body;$('modal').classList.remove('hidden')}
+function closeModal(){const modal=$('modal');modal.classList.add('hidden');modal.classList.remove('receipt-preview-modal');modal.removeAttribute('aria-modal');modal.removeAttribute('role');const card=modal.querySelector('.modal-card');if(card)card.classList.remove('cash-payment-modal')}
+function opts(arr,valueKey='ID',labelKey='Nama',selected=''){return arr.map(x=>`<option value="${esc(x[valueKey])}" ${x[valueKey]===selected?'selected':''}>${esc(x[labelKey]||x.NamaProduk||x.Nama)}</option>`).join('')}
+function formButton(label,fn){return `<button class="btn primary" onclick="${fn}">${label}</button>`}
+function table(headers,rows){const rowHtml=Array.isArray(rows)?rows.join(''):((typeof rows==='string')?rows:'');return `<div class="table-wrap"><table class="table"><thead><tr>${(Array.isArray(headers)?headers:[]).map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rowHtml||`<tr><td colspan="${Array.isArray(headers)?headers.length:1}" class="muted">Belum ada data</td></tr>`}</tbody></table></div>`}
+
+/* Virtual Scrolling + DOM Recycling: hanya baris viewport + overscan yang aktif. */
+const VIRTUAL_TABLE_CONFIG={threshold:40,rowHeight:54,viewportHeight:560,overscan:7};
+function renderVirtualTable(host,headers,rowHtmls,options={}){
+ if(!host)return;const rows=Array.isArray(rowHtmls)?rowHtmls:[],cols=Math.max(1,headers.length),cfg=Object.assign({},VIRTUAL_TABLE_CONFIG,options);
+ if(rows.length<cfg.threshold){host.innerHTML=table(headers,rows.length?rows.map(r=>`<tr>${r}</tr>`):[]);return;}
+ const viewport=Math.min(cfg.viewportHeight,Math.max(280,window.innerHeight*.68)),visible=Math.ceil(viewport/cfg.rowHeight),poolSize=Math.min(rows.length,visible+cfg.overscan*2);
+ host.innerHTML=`<div class="table-wrap virtual-table-wrap" style="max-height:${viewport}px;overflow:auto;position:relative" tabindex="0" aria-label="Tabel dengan pengguliran virtual"><table class="table virtual-table" aria-rowcount="${rows.length}"><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody><tr class="virtual-spacer virtual-spacer-top" aria-hidden="true"><td colspan="${cols}" style="height:0;padding:0;border:0"></td></tr>${Array.from({length:poolSize},()=>'<tr class="virtual-row"></tr>').join('')}<tr class="virtual-spacer virtual-spacer-bottom" aria-hidden="true"><td colspan="${cols}" style="height:0;padding:0;border:0"></td></tr></tbody></table></div>`;
+ const wrap=host.querySelector('.virtual-table-wrap'),tbody=wrap?.querySelector('tbody');if(!wrap||!tbody)return;
+ const top=tbody.querySelector('.virtual-spacer-top'),bottom=tbody.querySelector('.virtual-spacer-bottom'),pool=[...tbody.querySelectorAll('tr.virtual-row')];let lastStart=-1,lastEnd=-1,raf=0;
+ const paint=()=>{raf=0;const start=Math.max(0,Math.min(rows.length-pool.length,Math.floor(wrap.scrollTop/cfg.rowHeight)-cfg.overscan)),end=Math.min(rows.length,start+pool.length);if(start===lastStart&&end===lastEnd)return;lastStart=start;lastEnd=end;top.firstElementChild.style.height=(start*cfg.rowHeight)+'px';bottom.firstElementChild.style.height=(Math.max(0,rows.length-end)*cfg.rowHeight)+'px';for(let i=0;i<pool.length;i++){const index=start+i,row=pool[i];if(index<end){row.style.display='';row.innerHTML=rows[index];row.dataset.virtualIndex=String(index);row.setAttribute('aria-rowindex',String(index+2));}else{row.style.display='none';row.innerHTML='';delete row.dataset.virtualIndex;}}};
+ const schedule=()=>{if(!raf)raf=requestAnimationFrame(paint);};wrap.addEventListener('scroll',schedule,{passive:true});const onResize=()=>{const next=Math.min(cfg.viewportHeight,Math.max(280,window.innerHeight*.68));if(Math.abs(next-viewport)>24){wrap.style.maxHeight=next+'px';lastStart=-1;schedule();}};window.addEventListener('resize',onResize,{passive:true});wrap.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){wrap.scrollTop+=cfg.rowHeight;e.preventDefault();}else if(e.key==='ArrowUp'){wrap.scrollTop-=cfg.rowHeight;e.preventDefault();}});paint();
+}
+const TABLE_VIEW_STATE={};
+function enhanceDataTable(containerId,stateKey,pairedDetails=false){
+ const host=$(containerId);if(!host)return;
+ const tbl=host.querySelector('table.table');if(!tbl)return;
+ const tbody=tbl.tBodies[0],thead=tbl.tHead;if(!tbody||!thead||!thead.rows.length)return;
+ if(!tbl.dataset.pagerSource){tbl.dataset.pagerSource='1';tbl._pagerOriginalHead=thead.rows[0].cloneNode(true);tbl._pagerOriginalRows=[...tbody.rows].map(r=>r.cloneNode(true));} else {const oldHead=tbl._pagerOriginalHead;if(oldHead&&thead.rows[0].dataset.enhanced){thead.replaceChild(oldHead.cloneNode(true),thead.rows[0]);}tbody.innerHTML='';(tbl._pagerOriginalRows||[]).forEach(r=>tbody.appendChild(r.cloneNode(true)));}
+ const st=TABLE_VIEW_STATE[stateKey]||(TABLE_VIEW_STATE[stateKey]={size:10,page:0,sort:-1,dir:1});
+ let head=thead.rows[0];
+ if(!head.dataset.enhanced){
+   [...head.cells].forEach((cell,idx)=>{if(idx===0||cell.querySelector('input,button,select')){cell.style.cursor='default';return;}cell.style.cursor='pointer';cell.title='Klik untuk mengurutkan naik/turun';cell.dataset.sortIndex=String(idx);cell.addEventListener('click',()=>{const i=Number(cell.dataset.sortIndex);if(st.sort===i)st.dir*=-1;else{st.sort=i;st.dir=1;}st.page=0;enhanceDataTable(containerId,stateKey,pairedDetails);});});
+   head.dataset.enhanced='1';
+ }
+ // Recover the row groups from the current DOM. PO history detail rows stay attached to their parent.
+ let groups=[];const trs=[...tbody.rows];
+ for(let i=0;i<trs.length;i++){
+   const row=trs[i];
+   if(row.dataset.tablePagerGenerated==='1')continue;
+   if(row.cells.length===1&&/Belum ada data/i.test(row.innerText||''))continue;
+   if(pairedDetails && row.id && row.id.startsWith('poHistDetail_'))continue;
+   const g=[row];
+   if(pairedDetails){const next=trs[i+1];if(next&&next.id&&next.id.startsWith('poHistDetail_')){g.push(next);i++;}}
+   groups.push(g);
+ }
+ // Sort by the selected visible column (no synthetic row-number column).
+ if(st.sort>=0){groups.sort((ga,gb)=>{const ci=Math.max(0,st.sort);const a=ga[0].cells[ci]?.innerText?.trim()||'',b=gb[0].cells[ci]?.innerText?.trim()||'';const na=Number(a.replace(/[^0-9,.-]/g,'').replace(/\./g,'').replace(',','.')),nb=Number(b.replace(/[^0-9,.-]/g,'').replace(/\./g,'').replace(',','.'));let c;if(a&&b&&Number.isFinite(na)&&Number.isFinite(nb))c=na-nb;else c=a.localeCompare(b,'id',{numeric:true,sensitivity:'base'});return c*st.dir;});}
+ const txType=txTypeForTableKey(stateKey),serverMeta=txType&&typeof TX_PAGE_META!=='undefined'?TX_PAGE_META[txType]:null;
+ const isServerPaged=!!(txType&&serverMeta);
+ const total=isServerPaged?Number(serverMeta.totalRecords||0):groups.length;
+ const pages=isServerPaged?Math.max(1,Number(serverMeta.totalPages)||1):Math.max(1,Math.ceil(total/st.size));
+ if(isServerPaged)st.page=Math.max(0,Number(serverMeta.page||1)-1);else st.page=Math.min(Math.max(0,st.page),pages-1);
+ const start=isServerPaged?Math.max(0,(Number(serverMeta.page||1)-1)*st.size):st.page*st.size;
+ const end=isServerPaged?Math.min(total,start+st.size):Math.min(total,start+st.size);
+ // Server-paged tables already contain only the requested page; local tables are sliced in the browser.
+ const visibleGroups=groups.filter((g,idx)=>isServerPaged||(idx>=start&&idx<end));
+ const virtualize=visibleGroups.length>=VIRTUAL_TABLE_CONFIG.threshold&&!pairedDetails;
+ if(virtualize){
+   const headerLabels=[...head.cells].map(c=>c.innerHTML);
+   // Daftar Penjualan memiliki summary bar fixed sebagai elemen anak host.
+   // Lepaskan sementara sebelum virtual renderer mengganti isi host agar toggle
+   // tidak ikut terhapus saat Page Size > ambang virtualisasi (mis. 50/100 data).
+   const persistentSalesSummary=stateKey==='penjualan'?host.querySelector('.sales-summary-bar'):null;
+   if(persistentSalesSummary)persistentSalesSummary.remove();
+   renderVirtualTable(host,headerLabels,visibleGroups.map(g=>g[0].innerHTML),{rowHeight:56,viewportHeight:560,overscan:8});
+   if(persistentSalesSummary)host.appendChild(persistentSalesSummary);
+ }else{
+   tbody.innerHTML='';
+   visibleGroups.forEach(g=>g.forEach((row,j)=>{
+     if(j>0&&pairedDetails){const cells=[...row.cells];if(cells.length===1&&cells[0].hasAttribute('colspan'))cells[0].colSpan=Math.max(1,Number(cells[0].colSpan||1));}
+     tbody.appendChild(row);
+   }));
+ }
+ // One shared Page Size + Prev/Next control. For transaction tables these buttons request pages from the server.
+ let controls=host.querySelector(`[data-table-controls="${stateKey}"]`);
+ if(!controls){controls=document.createElement('div');controls.dataset.tableControls=stateKey;controls.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:8px 0 12px';host.insertBefore(controls,host.firstChild);}
+ controls.innerHTML=`<div style="display:flex;align-items:center;gap:8px"><label for="pageSize_${stateKey}" style="margin:0">Tampilkan</label><select id="pageSize_${stateKey}" style="width:auto;min-width:100px;padding:7px" onchange="setTablePageSize('${stateKey}',this.value)"><option value="10" ${st.size===10?'selected':''}>10 Data</option><option value="25" ${st.size===25?'selected':''}>25 Data</option><option value="50" ${st.size===50?'selected':''}>50 Data</option><option value="100" ${st.size===100?'selected':''}>100 Data</option></select><span class="muted">${total?start+1:0}–${end} dari ${total} data</span></div><div style="display:flex;align-items:center;gap:8px"><button class="btn sm" ${st.page===0?'disabled':''} onclick="moveTablePage('${stateKey}',-1)">‹ Prev</button><span class="muted">Halaman ${st.page+1} / ${pages}</span><button class="btn sm" ${st.page>=pages-1?'disabled':''} onclick="moveTablePage('${stateKey}',1)">Next ›</button></div>`;
+ // Indicate current sort direction on header.
+ [...head.cells].forEach((cell,idx)=>{const original=cell.dataset.baseLabel||(cell.dataset.baseLabel=cell.textContent.replace(/\s+[▲▼]$/,''));cell.textContent=original+(st.sort===idx?(st.dir===1?' ▲':' ▼'):'');});
+}
+function txTypeForTableKey(key){return {rencana:'plan',pembelian:'purchase',returBeli:'purchaseReturn',penjualan:'sales',returJual:'salesReturn'}[key]||'';}
+function setTablePageSize(key,value){const s=TABLE_VIEW_STATE[key]||(TABLE_VIEW_STATE[key]={size:10,page:0,sort:-1,dir:1});s.size=Math.max(10,Math.min(100,Number(value)||10));s.page=0;const type=txTypeForTableKey(key);if(type&&TX_VIEW_CONFIG[type]){loadTxServerPage(type,0,true);return;}const cfg=TABLE_VIEW_TARGETS[key];if(cfg)enhanceDataTable(cfg.id,key,cfg.paired);}
+function moveTablePage(key,delta){const s=TABLE_VIEW_STATE[key];if(!s)return;const type=txTypeForTableKey(key);if(type&&TX_VIEW_CONFIG[type]){loadTxServerPage(type,delta,false);return;}s.page=Math.max(0,s.page+delta);const cfg=TABLE_VIEW_TARGETS[key];if(cfg)enhanceDataTable(cfg.id,key,cfg.paired);}
+const TABLE_VIEW_TARGETS={
+ produk:{id:'view_produk'},stok:{id:'view_stok'},kartuStok:{id:'stockMutationTable'},rencana:{id:'rencanaList'},poCreate:{id:'poPlanList'},poHistory:{id:'poHistory',paired:true},pembelian:{id:'bList'},returBeli:{id:'rbList'},penjualan:{id:'txlist'},returJual:{id:'rjList'},auditLog:{id:'auditTableHost'}
+};
+
+
+let PRODUCT_SEARCH='';
+let INVENTORY_SEARCH='';
+let INVENTORY_EXPIRY_FILTER='all';
+let INVENTORY_STATUS_FILTER='all';
+let INVENTORY_LOW_STOCK_ONLY=false;
+let STOK_PAGE_META=null,STOK_PAGE_SIZE=25,STOK_PAGE_REQUEST=0;
+function normalizeSearch(x){return String(x??'').toLowerCase().trim();}
+function closeProductActions(){
+ const menu=document.getElementById('productActionsMenu'),trigger=document.getElementById('productActionsTrigger');
+ if(menu)menu.classList.add('hidden');if(trigger)trigger.setAttribute('aria-expanded','false');
+}
+document.addEventListener('click',function(event){
+ const menu=document.getElementById('productActionsMenu'),trigger=document.getElementById('productActionsTrigger');
+ if(menu&&!menu.classList.contains('hidden')&&!menu.contains(event.target)&&!trigger?.contains(event.target))closeProductActions();
+});
+document.addEventListener('keydown',function(event){if(event.key==='Escape')closeProductActions();});
+
+function commonProductSelect(id='pProduk',include=''){const rows=[...(DATA.master.produk||[])].filter(x=>x.Status==='AKTIF').sort((a,b)=>String(a.NamaProduk||'').localeCompare(String(b.NamaProduk||''),'id',{sensitivity:'base',numeric:true}));return `<select id="${id}"><option value="">Pilih produk</option>${opts(rows,'ID','NamaProduk')}</select>`}
+function commonSupplierSelect(id='pSupplier'){return `<select id="${id}"><option value="">Pilih supplier</option>${opts(DATA.master.supplier.filter(x=>x.Status==='AKTIF'),'ID','Nama')}</select>`}
+
+let TX_FILTERS={rencana:{from:'',to:'',q:'',status:''},pembelian:{from:'',to:'',q:'',status:''},returBeli:{from:'',to:'',q:'',status:''},penjualan:{from:'',to:'',q:'',status:'',jenisTransaksi:''},returJual:{from:'',to:'',q:'',status:''}};
+function txFilterBar(key){const f=TX_FILTERS[key]||{from:'',to:'',q:'',status:''};const fixedFilterActions=(key==='rencana'||key==='pembelian'||key==='penjualan'||key==='returBeli'||key==='returJual')?' filter-action-fixed':'';const statusOpts=key==='rencana'?'<option value="">Semua Status</option><option value="RENCANA">RENCANA</option><option value="DIPESAN">DIPESAN</option>':'';const statusControl=key==='rencana'?`<div><label>Filter Status</label><select id="txstatus_${key}">${statusOpts.replace('value=\"'+f.status+'\"','value=\"'+f.status+'\" selected')}</select></div>`:'';const jenisControl=key==='penjualan'?`<div><label>Jenis Transaksi</label><select id="txjenis_${key}"><option value="" ${!f.jenisTransaksi?'selected':''}>Semua Jenis</option><option value="Resep" ${f.jenisTransaksi==='Resep'?'selected':''}>Resep</option><option value="Tanpa Resep" ${f.jenisTransaksi==='Tanpa Resep'?'selected':''}>Tanpa Resep</option></select></div>`:'';return `<div class="card" style="margin-bottom:14px"><div class="toolbar" style="align-items:end;gap:10px;flex-wrap:wrap"><div style="min-width:220px;flex:1"><label>🔎 Pencarian</label><input id="txq_${key}" type="search" value="${esc(f.q)}" placeholder="Cari nomor, produk, supplier, customer..." autocomplete="off"></div><div><label>Dari Tanggal</label><input id="txfrom_${key}" type="date" value="${esc(f.from)}"></div><div><label>Sampai Tanggal</label><input id="txto_${key}" type="date" value="${esc(f.to)}"></div>${statusControl}${jenisControl}<button class="btn primary${fixedFilterActions}" onclick="applyTxFilter('${key}')" title="Terapkan Filter" aria-label="Terapkan Filter" type="button">🔍</button><button class="btn filter-reset${fixedFilterActions}" onclick="resetTxFilter('${key}')" title="Reset" aria-label="Reset" type="button">↺</button></div></div>`}
+function applyTxFilter(key){TX_FILTERS[key]={from:$('txfrom_'+key).value,to:$('txto_'+key).value,q:$('txq_'+key).value,status:key==='rencana'?$('txstatus_'+key).value:'',jenisTransaksi:key==='penjualan'?$('txjenis_'+key).value:''};const type={rencana:'plan',pembelian:'purchase',returBeli:'purchaseReturn',penjualan:'sales',returJual:'salesReturn'}[key];if(type){delete TX_CACHE[type];delete TX_PAGE_META[type];}renderTxList(key)}
+function resetTxFilter(key){TX_FILTERS[key]={from:'',to:'',q:'',status:'',jenisTransaksi:''};const type={rencana:'plan',pembelian:'purchase',returBeli:'purchaseReturn',penjualan:'sales',returJual:'salesReturn'}[key];if(type){delete TX_CACHE[type];delete TX_PAGE_META[type];}const box=$(key==='penjualan'?'txFilter':key==='rencana'?'rencanaFilter':key==='pembelian'?'pembelianFilter':key==='returBeli'?'returBeliFilter':'returJualFilter');if(box)box.innerHTML=txFilterBar(key);renderTxList(key)}
+// Satu delegated listener untuk seluruh filter transaksi yang dibuat ulang saat navigasi.
+if(!window.__apotekTxFilterDelegation){
+ window.__apotekTxFilterDelegation=true;
+ document.addEventListener('input',event=>{
+  const el=event.target;if(!el||!/^txq_/.test(el.id||''))return;
+  const key=el.id.slice(4);debounceTask('tx-filter-'+key,()=>applyTxFilter(key),350);
+ });
+ document.addEventListener('change',event=>{
+  const el=event.target;if(!el)return;
+  const match=(el.id||'').match(/^(txfrom_|txto_|txstatus_|txjenis_)(.+)$/);if(!match)return;
+  const key=match[2];debounceTask('tx-filter-'+key,()=>applyTxFilter(key),120);
+ });
+}
+function txRowMatches(x,key){const f=TX_FILTERS[key]||{};const d=String(x.Tanggal||'').slice(0,10);if(f.from&&d<f.from)return false;if(f.to&&d>f.to)return false;if(f.status&&normalizeSearch(x.Status)!==normalizeSearch(f.status))return false;const q=normalizeSearch(f.q);if(!q)return true;const ps=DATA.master.produk||[],ss=DATA.master.supplier||[];const p=ps.find(z=>String(z.ID)===String(x.ProdukID))||{};const sup=ss.find(z=>String(z.ID)===String(x.SupplierID))||{};return [x.NoPesanan,x.NoSuratPesanan,x.NoStruk,x.NoFaktur,x.ProdukID,p.NamaProduk,p.KodeProduk,p.Barcode,x.SupplierID,sup.Nama,sup.IDSupplier,x.SupplierNama,x.Customer,x.Status,x.NoBatch,x.Alasan,x.Qty,x.HargaBeli,x.HargaJual].some(v=>normalizeSearch(v).includes(q))}
+
+const TX_CACHE={};
+const TX_PAGE_META={};
+const TX_VIEW_CONFIG={};
+function txTableKey(type){return {plan:'rencana',purchase:'pembelian',purchaseReturn:'returBeli',sales:'penjualan',salesReturn:'returJual'}[type]||''}
+function txServerPageSize(type){const key=txTableKey(type),state=key&&TABLE_VIEW_STATE[key];return Math.max(10,Math.min(100,Number(state?.size)||10));}
+const TX_PAGE_REQUESTS=Object.create(null);
+async function loadTx(type,el,heads,filterKey){
+ try{
+  TX_VIEW_CONFIG[type]={el,heads,filterKey:filterKey||null};
+  const request=(TX_PAGE_REQUESTS[type]||0)+1;TX_PAGE_REQUESTS[type]=request;
+  let a=TX_CACHE[type];
+  if(!a||!TX_PAGE_META[type]){
+   const page=await call('getTransactionsPage',TOKEN,type,1,txServerPageSize(type),TX_FILTERS[filterKey]||{});
+   if(request!==TX_PAGE_REQUESTS[type])return;
+   a=page?.rows||[];TX_CACHE[type]=a;TX_PAGE_META[type]=page||null;
+  }
+  if(request!==TX_PAGE_REQUESTS[type])return;
+  const state=TABLE_VIEW_STATE[txTableKey(type)];
+  if(state)state.page=Math.max(0,Number(TX_PAGE_META[type]?.page||1)-1);
+  return renderTxRows(type,el,heads,filterKey||null);
+ }catch(e){if($(el))$(el).innerHTML='<div class="error">'+esc(e.message)+'</div>'}
+}
+async function loadTxServerPage(type,delta,resetPage){
+ const cfg=TX_VIEW_CONFIG[type];if(!cfg)return;
+ const meta=TX_PAGE_META[type]||{},pageSize=txServerPageSize(type),current=Math.max(1,Number(meta.page)||1),totalPages=Math.max(1,Number(meta.totalPages)||1),next=resetPage?1:Math.max(1,Math.min(totalPages,current+Number(delta||0)));
+ if(next===current&&!resetPage)return;
+ const request=(TX_PAGE_REQUESTS[type]||0)+1;TX_PAGE_REQUESTS[type]=request;
+ try{
+  const page=await call('getTransactionsPage',TOKEN,type,next,pageSize,TX_FILTERS[cfg.filterKey]||{});
+  if(request!==TX_PAGE_REQUESTS[type]||CURRENT_PAGE!==({plan:'rencana',purchase:'pembelian',purchaseReturn:'returBeli',sales:'penjualan',salesReturn:'returJual'}[type]))return;
+  TX_CACHE[type]=page?.rows||[];TX_PAGE_META[type]=page||null;
+  const tableKey=txTableKey(type);if(tableKey&&TABLE_VIEW_STATE[tableKey])TABLE_VIEW_STATE[tableKey].page=Math.max(0,Number(page?.page||next)-1);
+  renderTxRows(type,cfg.el,cfg.heads,cfg.filterKey);
+ }catch(e){if(request===TX_PAGE_REQUESTS[type])showToast('Gagal memuat halaman riwayat: '+(e.message||e),'error')}
+}
+function normalizePaymentMethod(value){const raw=String(value??'').trim();if(!raw)return 'Cash';const v=raw.toLowerCase();if(v==='transfer')return 'Transfer';if(['qris','qr','qriss','qr code','quick response code'].includes(v))return 'Qris';if(v==='cash'||v==='tunai')return 'Cash';return raw;}
+function renderTxRows(type,el,heads,filterKey){
+ let a=(TX_CACHE[type]||[]).filter(x=>!filterKey||txRowMatches(x,filterKey));
+ const ps=DATA.master.produk,ss=DATA.master.supplier;
+ if(type==='purchaseReturn'&&filterKey==='returBeli'){
+   const groups=new Map();a.forEach(x=>{const no=String(x.NoRetur||('RETUR-LAMA-'+x.ID));if(!groups.has(no))groups.set(no,{NoRetur:no,Tanggal:x.Tanggal,NoFaktur:x.NoFaktur||'',SupplierID:x.SupplierID,items:[]});groups.get(no).items.push(x)});
+   const list=Array.from(groups.values());window._purchaseReturnGroups=list;
+   const rows=list.map((g,i)=>{const supplier=ss.find(s=>String(s.ID)===String(g.SupplierID))||{},qty=g.items.reduce((n,x)=>n+Number(x.Qty||0),0),total=g.items.reduce((n,x)=>n+Number(x.Total||Number(x.Qty||0)*Number(x.HargaBeli||0)),0);return `<tr><td>${esc(g.NoRetur)}</td><td>${esc(formatTableDate(g.Tanggal))}</td><td>${esc(g.NoFaktur||'')}</td><td>${esc(supplier.Nama||g.SupplierID||'')}</td><td>${g.items.length} produk</td><td>${qty}</td><td>${money(total)}</td><td><button class="btn sm" onclick="showPurchaseReturnDetail('${String(g.NoRetur).replace(/'/g,"\\'")}')" title="Detail" aria-label="Detail" type="button">🔎</button> <button class="btn sm primary" onclick="printPurchaseReturn('${String(g.NoRetur).replace(/'/g,"\\'")}')" title="Cetak" aria-label="Cetak" type="button">🖨️</button></td></tr>`});
+   $(el).innerHTML=table(['No. Retur','Tanggal','Nomor Faktur','Supplier','Jumlah Produk','Total Qty','Total Retur','Aksi'],rows);const targetId=el;TABLE_VIEW_TARGETS.returBeli={id:targetId};enhanceDataTable(targetId,'returBeli');return;
+ }
+ if(type==='purchase'&&filterKey==='pembelian'){
+   const groups=new Map();
+   a.forEach(x=>{const key=[String(x.NoPesanan||''),String(x.NoFaktur||'')].join('|');if(!groups.has(key))groups.set(key,{Tanggal:x.Tanggal,NoPesanan:x.NoPesanan||'',NoFaktur:x.NoFaktur||'',SupplierID:x.SupplierID,items:[]});groups.get(key).items.push(x);});
+   const list=Array.from(groups.values());window._purchaseInvoiceGroups=list;
+   const rows=list.map((g,i)=>{const supplier=ss.find(s=>String(s.ID)===String(g.SupplierID))||{},qty=g.items.reduce((n,x)=>n+Number(x.Qty||0),0),total=g.items.reduce((n,x)=>n+Number(x.Total||Number(x.Qty||0)*Number(x.HargaBeli||0)),0);return `<tr><td>${esc(formatTableDate(g.Tanggal))}</td><td>${esc(g.NoPesanan||'—')}</td><td>${esc(g.NoFaktur||'')}</td><td>${esc(supplier.Nama||g.SupplierID||'')}</td><td>${g.items.length} produk</td><td>${qty}</td><td>${money(total)}</td><td><button class="btn sm" onclick="showPurchaseInvoiceDetail(${i})" title="Detail" aria-label="Detail" type="button">🔎</button> <button class="btn sm primary" onclick="openPurchaseReturnFromInvoice(${i})" title="Retur Pembelian" aria-label="Retur Pembelian" type="button">${apotekSvg('rotate-ccw')}</button></td></tr>`;});
+   const purchaseSummary=TX_PAGE_META.purchase?.summary||{};
+   const purchaseSummaryTotal=Number(purchaseSummary.total||0);
+   const purchaseProductCount=Number(purchaseSummary.products||0);
+   const purchaseBatchCount=Number(purchaseSummary.batches||0);
+   const pf=TX_FILTERS.pembelian||{},purchasePeriod=formatSummaryPeriod(pf.from,pf.to);
+   const purchaseSummaryHtml=`<div class="purchase-summary-bar has-batches" role="group" aria-label="Ringkasan faktur pembelian"><div class="purchase-summary-item period"><span>Periode</span><strong>${esc(purchasePeriod)}</strong></div><div class="purchase-summary-item"><span>Total Pembelian</span><strong>${money(purchaseSummaryTotal)}</strong></div><div class="purchase-summary-item"><span>Jumlah Transaksi</span><strong>${Number(purchaseSummary.transactions||0).toLocaleString('id-ID')}</strong></div><div class="purchase-summary-item"><span>Jumlah Produk</span><strong>${purchaseProductCount.toLocaleString('id-ID')}</strong></div><div class="purchase-summary-item"><span>Jumlah Batch</span><strong>${purchaseBatchCount.toLocaleString('id-ID')}</strong></div></div>`;
+   $(el).innerHTML=table(['Tanggal','No. Surat Pesanan','No. Faktur','Supplier','Jumlah Produk','Total Qty','Grand Total','Aksi'],rows)+purchaseSummaryHtml;
+   TABLE_VIEW_TARGETS.pembelian={id:el};enhanceDataTable(el,'pembelian');return;
+ }
+ if(type==='sales'&&filterKey==='penjualan'){
+   const makeSalesGroups=source=>{const groups=new Map();source.forEach(x=>{const date=String(x.Tanggal||'').slice(0,10),no=String(x.NoStruk||''),customer=String(x.Customer||''),metode=normalizePaymentMethod(x.MetodePembayaran);const key=[date,no,customer,metode].join('|');if(!groups.has(key))groups.set(key,{Tanggal:x.Tanggal,NoStruk:x.NoStruk,Customer:x.Customer,MetodePembayaran:metode,JenisTransaksi:x.JenisTransaksi||'Tanpa Resep',NoResep:x.NoResep||'',items:[]});groups.get(key).items.push(x);});return Array.from(groups.values());};
+   const chosenType=(TX_FILTERS.penjualan||{}).jenisTransaksi||'';
+   let list=makeSalesGroups(a);if(chosenType)list=list.filter(g=>String(g.JenisTransaksi||'Tanpa Resep').toLowerCase()===chosenType.toLowerCase());
+   const salesSummary=TX_PAGE_META.sales?.summary||{};
+   const summaryTotal=Number(salesSummary.total||0);
+   const salesTransactionCount=Number(salesSummary.transactions||0);
+   const productCount=Number(salesSummary.products||0);
+   const f=TX_FILTERS.penjualan||{},periodLabel=formatSummaryPeriod(f.from,f.to);
+   const summaryHtml=`<div class="sales-summary-bar" role="group" aria-label="Ringkasan penjualan sesuai filter"><div class="sales-summary-item sales-summary-period"><span class="sales-summary-label">Periode</span><strong>${esc(periodLabel)}</strong></div><div class="sales-summary-item"><span class="sales-summary-label">Total Penjualan</span><strong>${money(summaryTotal)}</strong></div><div class="sales-summary-item"><span class="sales-summary-label">Jumlah Transaksi</span><strong>${salesTransactionCount.toLocaleString('id-ID')}</strong></div><div class="sales-summary-item"><span class="sales-summary-label">Jumlah Produk</span><strong>${productCount.toLocaleString('id-ID')}</strong></div></div>`;
+   const rows=list.map((g,i)=>{const gross=g.items.reduce((n,x)=>n+Number(x.Subtotal||0),0),discount=g.items.reduce((n,x)=>n+Number(x.Discount||0),0),tax=g.items.reduce((n,x)=>n+Number(x.Tax||0),0),grand=g.items.reduce((n,x)=>n+Number(x.GrandTotal??(Number(x.Subtotal||0)-Number(x.Discount||0)+Number(x.Tax||0))),0),qty=g.items.reduce((n,x)=>n+Number(x.Qty||0),0);g.SubTotal=gross;g.DiscountTotal=discount;g.TaxTotal=tax;g.GrandTotal=grand;g.PersenDiskon=gross?discount/gross*100:0;g.PersenPajak=(gross-discount)?tax/(gross-discount)*100:0;const statuses=[...new Set(g.items.map(x=>String(x.Status||'').trim()).filter(Boolean))];const status=statuses.length===1?statuses[0]:statuses.join(', ')||'—';const isPosted=g.items.some(x=>String(x.Status||'').toUpperCase()==='POSTED');const detail=`${canShowTransactionAction('salesDetailAction')?`<button class="btn sm" onclick="showSaleGroupDetail(${i})" title="Detail" aria-label="Detail" type="button">🔎</button>`:''} ${canShowTransactionAction('salesKebabAction')?`<details class="kebab-menu"><summary class="btn sm" aria-label="Aksi transaksi" title="Aksi transaksi">⋮</summary><div class="kebab-menu-pop"><button type="button" onclick="reprintSaleReceipt(${i})">🖨️ Cetak Ulang Struk</button>${isPosted?`<button type="button" onclick="openSaleReturnModal(${i})">${apotekSvg('rotate-ccw')} Retur</button><button type="button" class="danger-text" onclick="cancelSaleFromList(${i})">${apotekSvg('x-circle')} Batalkan</button>`:`<button type="button" disabled>Transaksi dibatalkan</button>`}</div></details>`:''}`;return `<tr><td>${esc(formatTableDate(g.Tanggal))}</td><td>${esc(g.NoStruk||'')}</td><td>${esc(g.Customer||'')}</td><td>${esc(g.JenisTransaksi||'Tanpa Resep')}</td><td>${esc(String(g.JenisTransaksi||'').toLowerCase()==='resep'?(g.NoResep||'—'):'—')}</td><td>${esc(normalizePaymentMethod(g.MetodePembayaran))}</td><td>${g.items.length} produk</td><td>${money(grand)}</td><td>${detail}</td></tr>`;});
+   window._salesGrouped=list;
+   $(el).innerHTML=table(['Tanggal','NoStruk','Customer','Jenis Transaksi','No. Resep','Metode Pembayaran','Jumlah Produk','Total Penjualan','Aksi'],rows)+summaryHtml;
+   enhanceDataTable(el,'penjualan');
+   return;
+ }
+ const renderCell=(x,h)=>{
+   if(type==='plan'&&String(h).toLowerCase()==='status'){
+     let status=String(x[h]??'').trim();
+     const wrapped=status.match(/^<span\b[^>]*>([\s\S]*?)<\/span>$/i);
+     if(wrapped)status=wrapped[1].replace(/<[^>]*>/g,'').trim();
+     status=status.replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&amp;/gi,'&').replace(/<[^>]*>/g,'').trim().toUpperCase()||'RENCANA';
+     const cls=({RENCANA:'red',DIPESAN:'yellow',DIBATALKAN:'red',SELESAI:'green',POSTED:'green'})[status]||'blue';
+     return `<td><span class=\"badge ${cls}\">${esc(status)}</span></td>`;
+   }
+   const value=h==='ProdukID'?(ps.find(p=>p.ID===x[h])||{}).NamaProduk||x[h]:h==='SupplierID'?(ss.find(p=>p.ID===x[h])||{}).Nama||x[h]:['HargaBeli','HargaJual','Subtotal','Total','Laba'].includes(h)?money(x[h]):(['Tanggal','Expired','TanggalFaktur','TanggalRetur'].includes(h)?formatTableDate(x[h]):h==='MetodePembayaran'?normalizePaymentMethod(x[h]):x[h]);
+   return `<td>${esc(value)}</td>`;
+ };
+ $(el).innerHTML=table(heads,a.map(x=>`<tr>${heads.map(h=>renderCell(x,h)).join('')}</tr>`));
+ const targetKey=filterKey||({plan:'rencana',purchase:'pembelian',purchaseReturn:'returBeli',sales:'penjualan',salesReturn:'returJual'}[type]||type);
+ const targetId=el;TABLE_VIEW_TARGETS[targetKey]={id:targetId};enhanceDataTable(targetId,targetKey);
+}
+
+async function renderTxList(key){const map={rencana:['plan','rencanaList',['Tanggal','ProdukID','SupplierID','Qty','SisaStok','HargaBeli','Status']],pembelian:['purchase','bList',['Tanggal','NoFaktur','ProdukID','SupplierID','NoBatch','Qty','Expired','HargaBeli','Total']],returBeli:['purchaseReturn','rbList',['NoRetur','Tanggal','NoFaktur','ProdukID','SupplierID','NoBatch','Qty','Expired','HargaBeli','Total','Alasan']],penjualan:['sales','txlist',['Tanggal','NoStruk','ProdukID','Qty','HargaJual','Subtotal','MetodePembayaran','Customer','Status']],returJual:['salesReturn','rjList',['Tanggal','NoStruk','ProdukID','NoBatch','Qty','Total','Customer','Alasan']]};const v=map[key];if(v)await loadTx(v[0],v[1],v[2],key)}
+async function txPage(type,pg,title,heads,filterKey){$('view').innerHTML=`<div id="txFilter"></div><div id="txlist"></div>`;if(filterKey)$('txFilter').innerHTML=txFilterBar(filterKey);await loadTx(type,'txlist',heads,filterKey)}
+
+
+async function changePassword(){
+ openModal('Ganti Password',`<label for="oldPass">Password Lama</label><div class="password-input-wrap"><input id="oldPass" type="password" autocomplete="current-password"><button id="toggleOldPassBtn" class="password-toggle-btn" type="button" onclick="togglePasswordFieldVisibility('oldPass','toggleOldPassBtn')" aria-label="Tampilkan Password Lama" aria-pressed="false" title="Tampilkan Password Lama">${apotekSvg('eye')}</button></div><label for="newPass">Password Baru</label><div class="password-input-wrap"><input id="newPass" type="password" autocomplete="new-password"><button id="toggleNewPassBtn" class="password-toggle-btn" type="button" onclick="togglePasswordFieldVisibility('newPass','toggleNewPassBtn')" aria-label="Tampilkan Password Baru" aria-pressed="false" title="Tampilkan Password Baru">${apotekSvg('eye')}</button></div><label for="newPass2">Ulangi Password Baru</label><div class="password-input-wrap"><input id="newPass2" type="password" autocomplete="new-password"><button id="toggleNewPass2Btn" class="password-toggle-btn" type="button" onclick="togglePasswordFieldVisibility('newPass2','toggleNewPass2Btn')" aria-label="Tampilkan Ulangi Password Baru" aria-pressed="false" title="Tampilkan Ulangi Password Baru">${apotekSvg('eye')}</button></div><br><br>${formButton('Simpan','savePassword()')}`);
+}
+function togglePasswordFieldVisibility(inputId,buttonId){
+ const input=$(inputId),button=$(buttonId);
+ if(!input||!button)return;
+ const show=input.type==='password';
+ input.type=show?'text':'password';
+ button.innerHTML=apotekSvg(show?'eye-off':'eye');
+ const fieldLabel=inputId==='oldPass'?'Password Lama':inputId==='newPass'?'Password Baru':'Ulangi Password Baru';
+ const action=show?'Sembunyikan ':'Tampilkan ';
+ button.setAttribute('aria-label',action+fieldLabel);
+ button.setAttribute('title',action+fieldLabel);
+ button.setAttribute('aria-pressed',show?'true':'false');
+ input.focus();
+}
+async function savePassword(){if($('newPass').value!==$('newPass2').value)return customAlert('Konfirmasi password tidak sama.');try{await call('changeMyPassword',TOKEN,$('oldPass').value,$('newPass').value);closeModal();showToast('Password berhasil diubah')}catch(e){customAlert(e.message)}}
+
+// Session activity: the server refreshes the cache on validation.
+['click','keydown','mousemove','touchstart'].forEach(ev=>document.addEventListener(ev,()=>{if(TOKEN){}},{passive:true}));
+/* Inline SVG icon system: 24x24 viewBox, currentColor, responsive sizing. */
+const APOTEK_ICON_PATHS={
+ 'pill':'<path d="m10.5 3.5 10 10a4.95 4.95 0 0 1-7 7l-10-10a4.95 4.95 0 0 1 7-7Z"/><path d="m8 16 8-8"/>',
+ 'tags':'<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
+ 'scale':'<path d="M12 3v18M5 7h14M7 7l-4 7h8L7 7Zm10 0-4 7h8l-4-7ZM8 21h8"/>',
+ 'warehouse':'<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V10Z"/><path d="M3 10h18M7 21v-7h10v7M10 14v7M14 14v7"/>',
+ 'truck':'<path d="M3 6h11v12H3zM14 10h4l3 3v5h-7z"/><circle cx="7.5" cy="18.5" r="2"/><circle cx="17.5" cy="18.5" r="2"/>',
+ 'users':'<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+ 'log-out':'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+ 'menu':'<path d="M4 6h16M4 12h16M4 18h16"/>','user-round':'<circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/>',
+ 'chevron-down':'<path d="m6 9 6 6 6-6"/>','key-round':'<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
+ 'shopping-cart':'<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>',
+ 'boxes':'<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="M3 8v9l9 5 9-5V8M12 13v9M7.5 5.5l9 5"/>',
+ 'layout-dashboard':'<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/>',
+ 'receipt-text':'<path d="M4 2v20l2-1.5L8 22l2-1.5 2 1.5 2-1.5 2 1.5 2-1.5 2 1.5V2l-2 1.5L16 2l-2 1.5L12 2l-2 1.5L8 2 6 3.5 4 2Z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+ 'file-spreadsheet':'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h8M12 11v8"/>',
+ 'download':'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+ 'upload':'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+ 'plus':'<path d="M12 5v14M5 12h14"/>','search':'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+ 'calendar':'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/>',
+ 'bell':'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
+ 'package':'<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="M3 8v9l9 5 9-5V8M12 13v9"/>',
+ 'chart':'<path d="M3 3v18h18"/><path d="m7 14 4-4 4 4 6-7"/>','trash':'<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/>',
+ 'power':'<path d="M12 2v10"/><path d="M6.2 5.8a8 8 0 1 0 11.6 0"/>',
+ 'eye':'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+ 'building':'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 21V9h6v12M7 7h.01M12 7h.01M17 7h.01M7 11h.01M17 11h.01"/>',
+ 'file-check':'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 14l2.5 2.5L16 11"/>',
+ 'save':'<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+ 
+ 'eye-off':'<path d="m3 3 18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A11.5 11.5 0 0 1 12 5c6.4 0 10 7 10 7a15.8 15.8 0 0 1-3 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7c1 0 2-.2 2.9-.5"/>', 
+ 'edit':'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
+ 'pencil':'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
+ 'rotate-ccw':'<path d="M3 2v6h6"/><path d="M3.5 8a9 9 0 1 1-.2 7"/><path d="M3 8l4-4"/>',
+ 'x-circle':'<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+ 'printer':'<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6z"/>',
+ 'refresh-cw':'<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17 5l3 2M4 17l3 2a7 7 0 0 0 11.4-4"/>',
+ 'shield-check':'<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/>',
+ 'clock':'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>','alert-triangle':'<path d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.1l-8-14a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
+ 'check':'<path d="m5 12 4 4L19 6"/>','x':'<path d="m18 6-12 12M6 6l12 12"/>','heart-pulse':'<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/><path d="M3 12h5l2-3 3 6 2-3h6"/>',
+ 'barcode-scan':'<path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 7v10M13 8v8M16 7v10M19 9v6"/>'
+};
+const APOTEK_EMOJI_ICON={
+ '✏️':'pencil','↩️':'rotate-ccw','✖':'x-circle','⇩':'file-spreadsheet','🏥':'heart-pulse','🏷':'package','👤':'user-round','💊':'package','💰':'receipt-text','💳':'receipt-text','💾':'download','📄':'file-spreadsheet','📈':'chart','📊':'chart','📋':'file-spreadsheet','📚':'boxes','📝':'edit','📥':'download','📦':'package','📷':'barcode-scan','🔍':'search','🔎':'search','🔐':'shield-check','🖨':'printer','🗂':'boxes','🗄':'boxes','🗑':'trash','🗓':'calendar','🚚':'package','🛒':'shopping-cart','🧪':'package','🧾':'receipt-text'};
+function apotekSvg(name,extra=''){const key=String(name||'').toLowerCase();return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="apotek-svg ${extra}" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${APOTEK_ICON_PATHS[key]||APOTEK_ICON_PATHS.package}</svg>`;}
+function refreshPremiumIcons(root=document){
+ try{
+  (root.matches&&root.matches('i[data-lucide]')?[root]:Array.from(root.querySelectorAll?root.querySelectorAll('i[data-lucide]'):[])).forEach(el=>{const name=el.getAttribute('data-lucide');el.outerHTML=apotekSvg(name,el.className||'');});
+  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);const nodes=[];while(walker.nextNode()){const n=walker.currentNode;if(n.parentElement&&!n.parentElement.closest('script,style,textarea,input,code,pre,svg,.apotek-svg'))nodes.push(n);}
+  for(const n of nodes){let value=n.nodeValue;if(!/[🏥🏷👤💊💰💳💾📄📈📊📋📚📝📥📦📷🔍🔎🔐🖨🗂🗄🗑🗓🚚🛒🧪🧾✏️↩️✖⇩]/u.test(value))continue;const parts=value.split(/([🏥🏷👤💊💰💳💾📄📈📊📋📚📝📥📦📷🔍🔎🔐🖨🗂🗄🗑🗓🚚🛒🧪🧾✏️↩️✖⇩])/u);if(!parts.some(x=>APOTEK_EMOJI_ICON[x]))continue;const frag=document.createDocumentFragment();for(const part of parts){if(APOTEK_EMOJI_ICON[part]){const holder=document.createElement('span');holder.className='apotek-emoji-icon';holder.innerHTML=apotekSvg(APOTEK_EMOJI_ICON[part]);frag.appendChild(holder);}else if(part)frag.appendChild(document.createTextNode(part));}n.parentNode&&n.parentNode.replaceChild(frag,n);}
+ }catch(e){console.warn('Inline SVG icon render:',e);}
+}
+if(!window.__apotekInlineSvgObserver){window.__apotekInlineSvgObserver=new MutationObserver(records=>{for(const r of records){if(r.type==='childList'){r.addedNodes.forEach(n=>{if(n.nodeType===1)refreshPremiumIcons(n);else if(n.nodeType===3&&n.parentElement)refreshPremiumIcons(n.parentElement);});}else if(r.type==='characterData'&&r.target.parentElement)refreshPremiumIcons(r.target.parentElement);}});window.__apotekInlineSvgObserver.observe(document.documentElement,{childList:true,subtree:true,characterData:true});} document.addEventListener('DOMContentLoaded',()=>refreshPremiumIcons(document));
+function paintMedicineBadges(root=document){
+  root.querySelectorAll('.badge').forEach(el=>{
+    const t=(el.textContent||'').trim().toLocaleLowerCase('id-ID');
+    if(t==='keras'||t.includes('obat keras')){el.classList.add('soft-hard');el.classList.remove('soft-free');}
+    else if(t==='bebas'||t.includes('obat bebas')){el.classList.add('soft-free');el.classList.remove('soft-hard');}
+  });
+}
+const premiumObserver=new MutationObserver(records=>{for(const r of records){for(const n of r.addedNodes){if(n.nodeType===1){paintMedicineBadges(n);refreshPremiumIcons(n);}}}});
+try{premiumObserver.observe(document.getElementById('view'),{childList:true,subtree:true});}catch(e){}
+refreshPremiumIcons();paintMedicineBadges();
+
+
+window.addEventListener('load',function(){
+  if(document.readyState==='complete' && TOKEN && USER)startSalesNotificationListener();
+});
+
+
+(function(){
+ const SEARCH_SELECT_IDS=new Set(['rProduk','rSupplier','pProduk','pSupplier','bNoPesanan','bProdukPlan','rbNoFaktur','rbProdukInvoice','kProduk','rjProduk','oProduk','repProduct','shdTenantSelect']);
+ const SORT_SELECT_IDS=new Set(['rProduk','rSupplier','pProduk','pSupplier','bNoPesanan','bProdukPlan','rbNoFaktur','rbProdukInvoice','kProduk','rjProduk','oProduk','repProduct']);
+ function optionRows(sel){return Array.from(sel.options).map((o,i)=>({value:o.value,text:o.textContent.trim(),disabled:o.disabled,index:i,placeholder:i===0&&o.value==='' }));}
+ function sortedRows(sel){const a=optionRows(sel);if(!SORT_SELECT_IDS.has(sel.id))return a;const first=a.filter(x=>x.placeholder);const rest=a.filter(x=>!x.placeholder).sort((x,y)=>x.text.localeCompare(y.text,'id',{sensitivity:'base',numeric:true}));return first.concat(rest);}
+ function refreshWidget(sel,force=false){const w=sel._searchSelectWidget;if(!w)return;w.trigger.querySelector('.ss-label').textContent=sel.selectedOptions[0]?.textContent?.trim()||w.placeholder;w.trigger.disabled=sel.disabled;if(!force&&!w.root.classList.contains('open'))return;const rows=sortedRows(sel);const current=sel.value;w.options.innerHTML='';let shown=0;const q=(w.search.value||'').trim().toLocaleLowerCase('id');const frag=document.createDocumentFragment();rows.forEach(row=>{if(q&&!row.text.toLocaleLowerCase('id').includes(q))return;const b=document.createElement('button');b.type='button';b.className='search-select-option';b.textContent=row.text||'—';b.disabled=row.disabled;b.setAttribute('aria-selected',String(row.value===current));b.addEventListener('click',()=>{if(row.disabled)return;sel.value=row.value;sel.dispatchEvent(new Event('change',{bubbles:true}));w.trigger.querySelector('.ss-label').textContent=sel.selectedOptions[0]?.textContent?.trim()||w.placeholder;closeWidget(w);});frag.appendChild(b);shown++;});if(!shown){const e=document.createElement('div');e.className='search-select-empty';e.textContent='Tidak ada data yang cocok.';frag.appendChild(e)}w.options.appendChild(frag);}
+ function closeWidget(w){w.root.classList.remove('open');w.trigger.setAttribute('aria-expanded','false');}
+ function enhance(sel){if(!sel||sel._searchSelectWidget||!SEARCH_SELECT_IDS.has(sel.id))return;const root=document.createElement('div');root.className='search-select';root.dataset.for=sel.id;const trigger=document.createElement('button');trigger.type='button';trigger.className='search-select-trigger';trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');const label=document.createElement('span');label.className='ss-label';const arrow=document.createElement('span');arrow.textContent='▾';arrow.setAttribute('aria-hidden','true');trigger.append(label,arrow);const panel=document.createElement('div');panel.className='search-select-panel';const search=document.createElement('input');search.type='search';search.className='search-select-search';search.placeholder='Ketik untuk mencari…';search.autocomplete='off';search.setAttribute('aria-label','Cari pilihan');const options=document.createElement('div');options.className='search-select-options';options.setAttribute('role','listbox');panel.append(search,options);root.append(trigger,panel);const placeholder=sel.options[0]?.textContent?.trim()||'Pilih…';sel.classList.add('search-select-native');sel.insertAdjacentElement('afterend',root);const w={root,trigger,label,panel,search,options,placeholder};sel._searchSelectWidget=w;trigger.addEventListener('click',()=>{if(sel.disabled)return;const opening=!root.classList.contains('open');document.querySelectorAll('.search-select.open').forEach(x=>{if(x!==root){x.classList.remove('open');x.querySelector('.search-select-trigger')?.setAttribute('aria-expanded','false')}});root.classList.toggle('open',opening);trigger.setAttribute('aria-expanded',String(opening));if(opening){refreshWidget(sel,true);search.focus();search.select()}});search.addEventListener('input',()=>refreshWidget(sel,true));search.addEventListener('keydown',e=>{if(e.key==='Escape'){closeWidget(w);trigger.focus()}else if(e.key==='ArrowDown'){e.preventDefault();options.querySelector('.search-select-option:not(:disabled)')?.focus()}});options.addEventListener('keydown',e=>{if(e.key==='Escape'){closeWidget(w);trigger.focus()}});sel.addEventListener('change',()=>refreshWidget(sel));let refreshQueued=false;const mo=new MutationObserver(()=>{if(refreshQueued)return;refreshQueued=true;requestAnimationFrame(()=>{refreshQueued=false;refreshWidget(sel);});});mo.observe(sel,{childList:true,subtree:true,attributes:true,characterData:true});w.observer=mo;refreshWidget(sel);}
+ function scan(root=document){root.querySelectorAll?.('select').forEach(enhance);}
+ document.addEventListener('click',e=>{if(!e.target.closest('.search-select'))document.querySelectorAll('.search-select.open').forEach(x=>{x.classList.remove('open');x.querySelector('.search-select-trigger')?.setAttribute('aria-expanded','false')})});
+ const observer=new MutationObserver(records=>{for(const r of records){r.addedNodes.forEach(n=>{if(n.nodeType===1){if(n.matches?.('select'))enhance(n);scan(n)}})}});
+ function start(){scan();const view=document.getElementById('view');if(view)observer.observe(view,{childList:true,subtree:true});}
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
+ window.refreshSearchableSelects=()=>scan();
+})();
+
+
+/* v125: kebab menu dipindahkan ke document.body dan dihitung terhadap viewport.
+   Dengan demikian seluruh opsi tetap terlihat meski tabel hanya memiliki sedikit baris,
+   sedang difilter, atau berada di dalam container dengan overflow. */
+(function(){
+  const CLOSE_AFTER_MS=5000;
+  const timers=new WeakMap();
+  const placeholders=new WeakMap();
+  const popovers=new WeakMap();
+  function restorePop(menu){
+    const pop=menu&&popovers.get(menu);
+    if(!pop)return;
+    const marker=placeholders.get(menu);
+    if(marker&&marker.parentNode){marker.parentNode.insertBefore(pop,marker);marker.remove();}
+    placeholders.delete(menu);
+    pop.style.left='';pop.style.top='';pop.style.right='';pop.style.bottom='';
+    pop.style.position='';pop.style.maxHeight='';pop.style.visibility='';
+    pop._kebabOwner=null;popovers.delete(menu);
+  }
+  function closeMenu(menu){
+    if(!menu)return;
+    const timer=timers.get(menu);if(timer)clearTimeout(timer);timers.delete(menu);
+    menu.open=false;restorePop(menu);
+  }
+  function positionMenu(menu){
+    const pop=menu&&(popovers.get(menu)||menu.querySelector('.kebab-menu-pop'));
+    const anchor=menu&&menu.querySelector('summary');
+    if(!pop||!anchor)return;
+    if(!placeholders.has(menu)){
+      const marker=document.createComment('kebab-popover-placeholder');
+      pop.parentNode.insertBefore(marker,pop);placeholders.set(menu,marker);
+      pop._kebabOwner=menu;popovers.set(menu,pop);document.body.appendChild(pop);
+    }
+    pop.style.position='fixed';pop.style.visibility='hidden';pop.style.display='block';
+    pop.style.left='0px';pop.style.top='0px';pop.style.right='auto';pop.style.bottom='auto';
+    pop.style.maxHeight=Math.max(120,window.innerHeight-24)+'px';
+    const a=anchor.getBoundingClientRect();
+    const r=pop.getBoundingClientRect();
+    const margin=10,gap=6;
+    let left=a.right-r.width;
+    if(left<margin)left=Math.min(Math.max(margin,a.left),window.innerWidth-r.width-margin);
+    left=Math.max(margin,Math.min(left,window.innerWidth-r.width-margin));
+    const roomBelow=window.innerHeight-a.bottom-margin-gap;
+    const roomAbove=a.top-margin-gap;
+    let top;
+    if(r.height<=roomBelow||roomBelow>=roomAbove)top=Math.min(a.bottom+gap,window.innerHeight-r.height-margin);
+    else top=Math.max(margin,a.top-gap-r.height);
+    const available=Math.max(100,window.innerHeight-top-margin);
+    pop.style.maxHeight=Math.min(r.height,available,window.innerHeight-2*margin)+'px';
+    pop.style.left=left+'px';pop.style.top=top+'px';pop.style.visibility='visible';
+  }
+  function closeAll(except){document.querySelectorAll('details.kebab-menu[open]').forEach(m=>{if(m!==except)closeMenu(m)});}
+  document.addEventListener('click',function(event){
+    const pop=event.target.closest('.kebab-menu-pop');
+    const menu=(event.target.closest('details.kebab-menu'))||(pop&&pop._kebabOwner);
+    if(!menu){closeAll(null);return;}
+    if(pop&&event.target.closest('.kebab-menu-pop button')){setTimeout(()=>closeMenu(menu),0);return;}
+    if(event.target.closest('summary')){
+      setTimeout(()=>{
+        if(menu.open){positionMenu(menu);const old=timers.get(menu);if(old)clearTimeout(old);timers.set(menu,setTimeout(()=>closeMenu(menu),CLOSE_AFTER_MS));closeAll(menu);}
+        else closeMenu(menu);
+      },0);
+    }
+  });
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll(null)});
+  document.addEventListener('scroll',e=>{
+    const target=e.target;
+    document.querySelectorAll('details.kebab-menu[open]').forEach(menu=>{
+      if(target===document||target===document.documentElement||target===document.body||(target!==menu&&!menu.contains(target)))closeMenu(menu);
+    });
+  },true);
+  window.addEventListener('resize',()=>document.querySelectorAll('details.kebab-menu[open]').forEach(positionMenu));
+})();
+
+
+/* v124: inject accessible collapse/expand controls into dynamically rendered summary bars */
+(function(){
+ const SELECTOR='.sales-summary-bar,.purchase-summary-bar,.stock-condition-summary-bar';
+ function enhanceSummaryBar(bar){
+   if(!bar||bar.dataset.collapseReady==='1')return;
+   bar.dataset.collapseReady='1';
+   const mobileSummary=window.matchMedia('(max-width: 700px)').matches;
+   if(mobileSummary)bar.classList.add('summary-collapsed');
+   const btn=document.createElement('button');
+   btn.type='button';btn.className='summary-collapse-toggle';
+   btn.setAttribute('aria-expanded',String(!mobileSummary));
+   btn.innerHTML=mobileSummary
+     ? '<span aria-hidden="true">⌃</span><span>Lihat Ringkasan</span>'
+     : '<span aria-hidden="true">⌄</span><span>Sembunyikan</span>';
+   btn.addEventListener('click',function(){
+     const collapsed=bar.classList.toggle('summary-collapsed');
+     btn.setAttribute('aria-expanded',String(!collapsed));
+     btn.innerHTML=collapsed
+       ? '<span aria-hidden="true">⌃</span><span>Lihat Ringkasan</span>'
+       : '<span aria-hidden="true">⌄</span><span>Sembunyikan</span>';
+   });
+   bar.appendChild(btn);
+ }
+ function scan(root){
+   if(root?.nodeType===1&&root.matches?.(SELECTOR))enhanceSummaryBar(root);
+   root?.querySelectorAll?.(SELECTOR).forEach(enhanceSummaryBar);
+ }
+ function start(){
+   scan(document);
+   const observer=new MutationObserver(records=>records.forEach(record=>record.addedNodes.forEach(node=>{
+     if(node.nodeType===1)scan(node);
+   })));
+   observer.observe(document.body,{childList:true,subtree:true});
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+
+
+(function(){
+  const run=()=>{if(typeof initializePasswordResetFromUrl==='function')initializePasswordResetFromUrl();};
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run,{once:true});else run();
+})();
+</script>

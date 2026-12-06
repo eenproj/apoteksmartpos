@@ -1,0 +1,635 @@
+<script>
+// === MODUL LAPORAN & KONFIGURASI: Printer & Struk, Audit Log & Retensi, Laporan PDF/Excel, Profil Apotek, Pajak/Diskon & Backup/Restore ===
+const PRINT_DOC_PREF_KEY='apotek_printer_dokumen_v1';
+const PRINT_RECEIPT_PREF_KEY='apotek_printer_struk_v2';
+function getPrintPrefs(){const d={printerName:'',paper:'A4',orientation:'portrait',margin:'10',fontSize:'11'};try{const old=JSON.parse(localStorage.getItem('apotek_printer_struk_v1')||'{}');return {...d,...old,...JSON.parse(localStorage.getItem(PRINT_DOC_PREF_KEY)||'{}')}}catch(e){return d}}
+function getReceiptPrefs(){
+ const defaults={printerName:'',receiptWidth:'80',fontSize:'11',headerAlign:'center',
+  showAddress:true,showReceiptNo:true,showPayment:true,showTransactionType:true,
+  showSubtotal:true,showDiscount:true,showTax:true,showCashInfo:true,
+  showThankYou:true,footerText:'Terima kasih telah berbelanja.'};
+ try{
+  const old=JSON.parse(localStorage.getItem('apotek_printer_struk_v1')||'{}');
+  const saved=JSON.parse(localStorage.getItem(PRINT_RECEIPT_PREF_KEY)||'{}');
+  return {...defaults,printerName:old.receiptPrinterName||'',receiptWidth:old.receiptWidth||'80',fontSize:old.receiptFontSize||'11',...saved};
+ }catch(e){return defaults}
+}
+function saveDocumentPrintPrefs(){const p={printerName:$('prtDocName').value.trim(),paper:$('prtPaper').value,orientation:$('prtOrientation').value,margin:$('prtMargin').value,fontSize:$('prtDocFont').value};localStorage.setItem(PRINT_DOC_PREF_KEY,JSON.stringify(p));showToast('Pengaturan cetak dokumen tersimpan');}
+function saveReceiptPrintPrefs(){
+ const val=id=>$(id)?.value??'';
+ const chk=id=>!!$(id)?.checked;
+ const p={
+  printerName:val('prtReceiptName').trim(),receiptWidth:val('prtReceipt'),fontSize:val('prtReceiptFont'),
+  headerAlign:val('prtReceiptAlign')||'center',
+  showAddress:chk('prtReceiptShowAddress'),showReceiptNo:chk('prtReceiptShowNo'),
+  showPayment:chk('prtReceiptShowPayment'),showTransactionType:chk('prtReceiptShowType'),
+  showSubtotal:chk('prtReceiptShowSubtotal'),showDiscount:chk('prtReceiptShowDiscount'),
+  showTax:chk('prtReceiptShowTax'),showCashInfo:chk('prtReceiptShowCash'),
+  showThankYou:chk('prtReceiptShowThankYou'),footerText:val('prtReceiptFooter').trim()
+ };
+ localStorage.setItem(PRINT_RECEIPT_PREF_KEY,JSON.stringify(p));
+ showToast('Pengaturan tampilan struk tersimpan');
+}
+function printPageCss(kind='document'){if(kind==='receipt'){const p=getReceiptPrefs(),width=p.receiptWidth||'80';return `@page{size:${width}mm auto;margin:3mm}html,body{width:100%;font-size:${p.fontSize||11}px}body{max-width:${Number(width)-6}mm}`;}const p=getPrintPrefs(),paper=p.paper==='custom'?'A4':p.paper;return `@page{size:${paper} ${p.orientation||'portrait'};margin:${p.margin||10}mm}body{font-size:${p.fontSize||11}pt}`;}
+function getPrinterEnvironment(){
+ const ua=navigator.userAgent||'';
+ const isAndroid=/Android/i.test(ua),isIOS=/iPhone|iPad|iPod/i.test(ua),isWindows=/Windows/i.test(ua),isMac=/Macintosh|Mac OS X/i.test(ua),isLinux=/Linux/i.test(ua)&&!isAndroid;
+ const platform=isAndroid?'Android':isIOS?'iOS/iPadOS':isWindows?'Windows':isMac?'macOS':isLinux?'Linux':'Perangkat tidak dikenali';
+ return {platform,usb:!!navigator.usb,bluetooth:!!navigator.bluetooth,secure:!!window.isSecureContext,print:typeof window.print==='function'};
+}
+function renderPrinterCapabilityStatus(){
+ const el=$('printerDiscoveryStatus');if(!el)return;
+ const c=getPrinterEnvironment();
+ const api=(yes)=>yes?'<span class="printer-cap-ok">Didukung browser</span>':'<span class="printer-cap-na">Tidak tersedia</span>';
+ el.innerHTML=`<div class="printer-discovery-status"><div class="printer-discovery-status-head"><b>Diagnostik Perangkat & Browser</b><span class="printer-platform-pill">${esc(c.platform)}</span></div><div class="printer-cap-grid"><div><span>Dialog cetak sistem</span>${api(c.print)}</div><div><span>WebUSB API</span>${api(c.usb)}</div><div><span>Web Bluetooth API</span>${api(c.bluetooth)}</div><div><span>Konteks HTTPS</span>${api(c.secure)}</div></div><p class="muted" style="margin:9px 0 0">Diagnostik ini memeriksa kemampuan browser, bukan memastikan printer terpasang atau terhubung. Daftar printer yang sebenarnya ditampilkan oleh dialog cetak perangkat.</p></div>`;
+}
+function openPrinterSelection(kind='document'){
+ if(kind==='receipt')previewPrintSettings('receipt');else previewPrintSettings('document');
+}
+function renderPrinterStruk(){
+ const d=getPrintPrefs(),r=getReceiptPrefs();
+ const ck=(key)=>r[key]?'checked':'';
+ $('view').innerHTML=`<div class="card"><div class="toolbar"><div><h3 style="margin:0">🖨️ Printer & Struk</h3><div class="muted">Atur pencetakan dokumen dan tampilan struk transaksi secara terpisah.</div></div></div>
+ 
+ <div class="printer-discovery-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>🔎 Smart Printer Discovery & Selection</b><button class="btn" type="button" onclick="renderPrinterCapabilityStatus()">↻ Periksa kemampuan perangkat</button></div><div id="printerDiscoveryStatus" style="margin-top:10px"></div><div class="muted" style="font-size:12px;margin-top:10px">Untuk memilih printer fisik, gunakan tombol <b>Buka dialog pilih printer</b>. Pilihan printer dilakukan oleh browser/sistem operasi dan tidak dapat dibaca kembali oleh aplikasi web secara universal.</div></div>
+ <div class="printer-settings-grid"><section class="printer-setting-section printer-document-card">
+ <h3>📄 A. Cetak Surat Pesanan, Laporan & Tabel</h3><p class="muted">Pengaturan ini hanya berlaku untuk dokumen ukuran lembar dan tabel yang dicetak dari aplikasi.</p>
+ <div class="form-grid">
+  <div class="full"><label>Nama Printer Dokumen (label / referensi)</label><input id="prtDocName" placeholder="Contoh: HP LaserJet / printer kantor" value="${esc(d.printerName)}"><small class="muted">Nama ini disimpan sebagai pengingat, bukan pemilih perangkat fisik.</small></div>
+  <div><label>Ukuran Kertas</label><select id="prtPaper"><option value="A4" ${d.paper==='A4'?'selected':''}>A4 (210 × 297 mm)</option><option value="A5" ${d.paper==='A5'?'selected':''}>A5 (148 × 210 mm)</option><option value="Letter" ${d.paper==='Letter'?'selected':''}>Letter</option><option value="Legal" ${d.paper==='Legal'?'selected':''}>Legal</option></select></div>
+  <div><label>Orientasi</label><select id="prtOrientation"><option value="portrait" ${d.orientation==='portrait'?'selected':''}>Portrait / Tegak</option><option value="landscape" ${d.orientation==='landscape'?'selected':''}>Landscape / Mendatar</option></select></div>
+  <div><label>Margin (mm)</label><select id="prtMargin"><option value="0" ${d.margin==='0'?'selected':''}>0 mm</option><option value="3" ${d.margin==='3'?'selected':''}>3 mm</option><option value="5" ${d.margin==='5'?'selected':''}>5 mm</option><option value="10" ${d.margin==='10'?'selected':''}>10 mm</option><option value="15" ${d.margin==='15'?'selected':''}>15 mm</option></select></div>
+  <div><label>Ukuran Font Dokumen (pt)</label><select id="prtDocFont"><option value="9" ${d.fontSize==='9'?'selected':''}>9 pt</option><option value="10" ${d.fontSize==='10'?'selected':''}>10 pt</option><option value="11" ${d.fontSize==='11'?'selected':''}>11 pt</option><option value="12" ${d.fontSize==='12'?'selected':''}>12 pt</option><option value="14" ${d.fontSize==='14'?'selected':''}>14 pt</option></select></div>
+  <div class="full"><div class="printer-select-actions"><button class="btn primary" onclick="saveDocumentPrintPrefs()" title="Simpan Pengaturan Dokumen" type="button">💾 Simpan</button><button class="btn" onclick="openPrinterSelection('document')" title="Buka dialog pemilihan printer" type="button">🖨️ Buka dialog pilih printer</button><button class="btn" onclick="previewPrintSettings('document')" title="Tes Cetak Dokumen" type="button">Tes Cetak</button><button class="btn" onclick="printCurrentTables()" title="Cetak Tabel Saat Ini" type="button">Cetak Tabel</button></div></div>
+ </div></section>
+ <section class="printer-setting-section printer-receipt-card">
+ <h3>🧾 B. Pengaturan Tampilan Struk Transaksi</h3>
+ <p class="muted">Atur lebar kertas, ukuran huruf, informasi yang dicetak, perataan nama apotek, dan catatan bagian bawah struk.</p>
+ <div class="form-grid">
+  <div class="full"><label>Nama Printer Struk (label / referensi)</label><input id="prtReceiptName" placeholder="Contoh: EPSON TM-T82 / Thermal 80 mm" value="${esc(r.printerName)}"><small class="muted">Nama ini disimpan sebagai pengingat, bukan pemilih perangkat fisik.</small></div>
+  <div><label>Lebar Kertas Struk</label><select id="prtReceipt"><option value="58" ${String(r.receiptWidth)==='58'?'selected':''}>58 mm</option><option value="80" ${String(r.receiptWidth)==='80'?'selected':''}>80 mm</option></select></div>
+  <div><label>Ukuran Font Struk</label><select id="prtReceiptFont"><option value="9" ${String(r.fontSize)==='9'?'selected':''}>9 px</option><option value="10" ${String(r.fontSize)==='10'?'selected':''}>10 px</option><option value="11" ${String(r.fontSize)==='11'?'selected':''}>11 px</option><option value="12" ${String(r.fontSize)==='12'?'selected':''}>12 px</option><option value="13" ${String(r.fontSize)==='13'?'selected':''}>13 px</option></select></div>
+  <div><label>Perataan Nama Apotek</label><select id="prtReceiptAlign"><option value="center" ${r.headerAlign==='center'?'selected':''}>Tengah</option><option value="left" ${r.headerAlign==='left'?'selected':''}>Kiri</option></select></div>
+  <div class="full"><div class="printer-receipt-options">
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowAddress" ${ck('showAddress')}> Tampilkan alamat apotek</label>
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowNo" ${ck('showReceiptNo')}> Tampilkan nomor struk</label>
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowPayment" ${ck('showPayment')}> Tampilkan metode pembayaran</label>
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowType" ${ck('showTransactionType')}> Tampilkan jenis transaksi dan nomor resep</label>
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowSubtotal" ${ck('showSubtotal')}> Tampilkan subtotal</label>
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowDiscount" ${ck('showDiscount')}> Tampilkan diskon</label>
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowTax" ${ck('showTax')}> Tampilkan pajak</label>
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowCash" ${ck('showCashInfo')}> Tampilkan uang diterima dan kembalian (tunai)</label>
+   <label class="printer-option"><input type="checkbox" id="prtReceiptShowThankYou" ${ck('showThankYou')}> Tampilkan catatan penutup</label>
+  </div></div>
+  <div class="full"><label for="prtReceiptFooter">Catatan penutup struk</label><textarea id="prtReceiptFooter" rows="2" maxlength="180" placeholder="Contoh: Terima kasih telah berbelanja. Semoga lekas sehat.">${esc(r.footerText||'')}</textarea><small class="muted">Maksimal 180 karakter. Kosongkan jika tidak ingin menampilkan catatan.</small></div>
+  <div class="full"><div class="printer-select-actions"><button class="btn primary" onclick="saveReceiptPrintPrefs()" type="button">💾 Simpan</button><button class="btn" onclick="openPrinterSelection('receipt')" type="button">🖨️ Buka dialog pilih printer</button><button class="btn" onclick="previewReceiptLayout()" type="button">👁️ Preview</button><button class="btn" onclick="previewPrintSettings('receipt')" type="button">Tes Cetak</button></div></div>
+ </div></section></div>
+ <p class="muted">Pemilihan printer fisik dilakukan melalui dialog cetak browser/sistem operasi. Browser tidak mengizinkan aplikasi web mengambil daftar printer sistem secara universal atau mengunci printer pilihan untuk cetak berikutnya. Pengaturan nama printer di atas hanya label referensi dan disimpan pada browser/komputer ini.</p></div>`;
+ renderPrinterCapabilityStatus();
+}
+function previewReceiptLayout(){
+ saveReceiptPrintPrefs();
+ const sample={noStruk:'STRUK-CONTOH-001',metodePembayaran:'Cash',jenisTransaksi:'Tanpa Resep',tanggal:new Date().toLocaleString('id-ID'),gross:30000,discount:1000,tax:0,total:29000,uangDiterima:50000,kembalian:21000,items:[{nama:'Contoh Produk Apotek',qty:2,harga:15000,subtotal:30000}]};
+ printReceipt(sample);
+}
+function previewPrintSettings(kind='document'){if(kind==='receipt')saveReceiptPrintPrefs();else saveDocumentPrintPrefs();const d=getPrintPrefs(),r=getReceiptPrefs(),isReceipt=kind==='receipt',w=window.open('','_blank');if(!w)return customAlert('Izinkan pop-up untuk pratinjau cetak.');const css=printPageCss(kind);w.document.write(`<!doctype html><html><head><title>Tes Cetak ${isReceipt?'Struk':'Dokumen'}</title></head><body><h2>${isReceipt?'TES STRUK PENJUALAN':'TES CETAK DOKUMEN'}</h2><p>${isReceipt?`Lebar struk: ${esc(r.receiptWidth)} mm | Font: ${esc(r.fontSize)} px | Printer: ${esc(r.printerName||'Pilih pada dialog cetak')}`:`Ukuran kertas: ${esc(d.paper)} | Orientasi: ${esc(d.orientation)} | Margin: ${esc(d.margin)} mm | Printer: ${esc(d.printerName||'Pilih pada dialog cetak')}`}</p>${isReceipt?'<hr><p>Contoh Produk</p><p>1 x Rp10.000 <b style="float:right">Rp10.000</b></p><hr><p><b>TOTAL: Rp10.000</b></p><p style="text-align:center">Terima kasih</p>':'<table><tr><th>No</th><th>Contoh Data</th><th>Status</th></tr><tr><td>1</td><td>Contoh surat pesanan / laporan / tabel</td><td>Berhasil</td></tr></table>'}<script>window.onload=()=>window.print();<\/script>
+
+</body></html>`);w.document.close()}
+function printCurrentTables(){const p=getPrintPrefs(),w=window.open('','_blank');if(!w)return customAlert('Izinkan pop-up untuk mencetak tabel.');const content=$('view').innerHTML;w.document.write(`<!doctype html><html><head><title>Cetak Tabel Apotek</title><style>${printPageCss('document')}body{font-family:Arial,sans-serif;padding:4px;color:#111}.btn,button,input,select,.toolbar,.filter-bar{display:none!important}.card{border:0!important;box-shadow:none!important}.table-wrap{overflow:visible!important}table{width:100%;border-collapse:collapse;font-size:${Number(p.fontSize)||11}pt}th,td{border:1px solid #555;padding:4px;text-align:left}tr{break-inside:avoid}</style></head><body>${content}<script>window.onload=()=>window.print();<\/script>
+
+</body></html>`);w.document.close()}
+
+
+let AUDIT_LOG_CACHE=[];
+let AUDIT_LOG_ACTIVE_TAB='activity';
+function renderAuditLog(){
+ if(String(USER?.role||'').toUpperCase()!=='ADMIN'){
+   $('view').innerHTML='<div class="card"><h3>Audit Log</h3><div class="error">Halaman ini hanya tersedia untuk Admin.</div></div>';
+   return;
+ }
+ $('view').innerHTML=`<div class="card">
+   <div class="toolbar" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+     <div><h3 style="margin:0">🧾 Audit Log</h3><div class="muted" style="margin-top:5px">Pengelolaan riwayat aktivitas, masa penyimpanan, dan cadangan audit.</div></div>
+   </div>
+   <div class="audit-tabs" role="tablist" aria-label="Menu Audit Log">
+     <button type="button" id="auditTabActivity" class="audit-tab is-active" role="tab" aria-selected="true" aria-controls="auditActivityPanel" onclick="switchAuditLogTab('activity')">
+       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-3m4 3V7m4 8v-5"/></svg>
+       <span>Aktivitas Log</span>
+     </button>
+     <button type="button" id="auditTabRetention" class="audit-tab" role="tab" aria-selected="false" aria-controls="auditRetentionPanel" onclick="switchAuditLogTab('retention')">
+       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3m0 12v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M3 12h3m12 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"/><circle cx="12" cy="12" r="4"/></svg>
+       <span>Retensi &amp; Cadangan</span>
+     </button>
+   </div>
+   <section id="auditActivityPanel" role="tabpanel" style="padding-top:14px">
+     <div class="toolbar" style="display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap">
+       <button class="btn primary" type="button" onclick="loadAuditLog()">↻ Muat Ulang</button>
+     </div>
+     <div class="form-grid" style="margin-top:10px">
+       <div><label>Cari aktivitas</label><input id="auditSearch" type="search" placeholder="Cari pengguna, aksi, modul, detail..." oninput="filterAuditLog()"></div>
+       <div><label>Filter pengguna</label><select id="auditUser" onchange="filterAuditLog()"><option value="">Semua pengguna</option></select></div>
+       <div><label>Filter aksi</label><select id="auditAction" onchange="filterAuditLog()"><option value="">Semua aksi</option></select></div>
+       <div><label>Dari tanggal</label><input id="auditFrom" type="date" onchange="filterAuditLog()"></div>
+       <div><label>Sampai tanggal</label><input id="auditTo" type="date" onchange="filterAuditLog()"></div>
+     </div>
+     <div id="auditSummary" class="muted" style="margin:12px 0">Memuat aktivitas...</div>
+     <div id="auditTableHost" class="table-wrap"><div class="muted" style="padding:20px;text-align:center">Memuat aktivitas log...</div></div>
+   </section>
+   <section id="auditRetentionPanel" role="tabpanel" hidden style="padding-top:14px">
+     <div id="auditRetentionHost" class="muted" style="padding:14px 0">Memuat pengaturan penyimpanan...</div>
+   </section>
+ </div>
+ ${USER?.isLicenseOwner?`<div class="card" style="margin-top:14px">
+   <div class="toolbar" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+     <div><h3 style="margin:0">Integritas Transaksi &amp; Rekonsiliasi</h3><div class="muted" style="margin-top:5px">Memeriksa transaksi yang proses penulisannya terhenti serta kecocokan referensi transaksi dan kartu stok.</div></div>
+     <button class="btn primary" type="button" onclick="runTransactionIntegrityCheck()">Periksa Integritas</button>
+   </div>
+   <div id="txIntegrityHost" class="muted" style="padding:14px 0">Pilih Periksa Integritas untuk menjalankan pemeriksaan.</div>
+ </div>`:''}`;
+ switchAuditLogTab(AUDIT_LOG_ACTIVE_TAB||'activity');
+ loadAuditLog();
+}
+function switchAuditLogTab(tab){
+ AUDIT_LOG_ACTIVE_TAB=tab==='retention'?'retention':'activity';
+ const activity=AUDIT_LOG_ACTIVE_TAB==='activity';
+ const a=$('auditActivityPanel'),r=$('auditRetentionPanel'),ab=$('auditTabActivity'),rb=$('auditTabRetention');
+ if(a)a.hidden=!activity;if(r)r.hidden=activity;
+ if(ab){ab.classList.toggle('is-active',activity);ab.setAttribute('aria-selected',String(activity));}
+ if(rb){rb.classList.toggle('is-active',!activity);rb.setAttribute('aria-selected',String(!activity));}
+ if(!activity)loadAuditLogRetentionSettings();
+}
+async function runTransactionIntegrityCheck(){
+ const host=$('txIntegrityHost');if(!host)return;
+ host.innerHTML='<div class="muted">Memeriksa seluruh transaksi PARTIAL/PREPARED secara bertahap...</div>';
+ try{
+  const all=[],pageSize=100;let offset=0,totalPartial=0,hasMore=true;
+  while(hasMore){
+   const r=await call('reconcileTransactionIntegrity',TOKEN,offset,pageSize);
+   if(!r||!Array.isArray(r.checks))throw new Error('Respons rekonsiliasi backend tidak valid.');
+   totalPartial=Number(r.totalPartial)||0;all.push(...r.checks);
+   offset+=Number(r.checked)||0;hasMore=!!r.hasMore;
+   host.innerHTML='<div class="muted">Sudah diperiksa '+all.length+' dari '+totalPartial+' transaksi bermasalah...</div>';
+   if(hasMore&&(!r.checked||r.checked<=0))throw new Error('Pagination rekonsiliasi tidak mengalami kemajuan.');
+  }
+  const issueCount=all.filter(x=>x.Temuan!=='Jumlah baris tersedia; verifikasi saldo batch tetap diperlukan.'||x.SelisihBatch?.length).length;
+  const display=all.slice(0,500);
+  host.innerHTML=`<div class="muted" style="margin-bottom:10px">${all.length} dari ${totalPartial} transaksi PARTIAL/PREPARED telah diperiksa pada seluruh halaman. ${issueCount} transaksi memerlukan perhatian. Pemeriksaan bersifat diagnostik dan tidak mengubah saldo otomatis.</div>${display.length?`<div class="table-wrap"><table class="table"><thead><tr><th>Jenis</th><th>Referensi</th><th>Status</th><th>Baris Transaksi</th><th>Kartu Stok</th><th>Temuan</th></tr></thead><tbody>${display.map(x=>`<tr><td>${esc(x.Jenis)}</td><td>${esc(x.Referensi)}</td><td><span class="badge danger">${esc(x.Status)}</span></td><td>${Number(x.BarisTransaksi)||0}</td><td>${Number(x.BarisKartuStok)||0}</td><td>${esc(x.Temuan)}${x.SelisihBatch?.length?'<div class="muted">'+esc(JSON.stringify(x.SelisihBatch))+'</div>':''}</td></tr>`).join('')}</tbody></table></div>${all.length>display.length?`<div class="muted" style="margin-top:8px">Menampilkan 500 hasil pertama dari ${all.length}. Seluruh hasil tetap sudah diperiksa.</div>`:''}`:'<div class="success" style="padding:12px;border-radius:8px">Tidak ada transaksi PREPARED/PARTIAL yang tercatat pada jurnal.</div>'}<div class="muted" style="margin-top:10px">Pemeriksaan membandingkan arah mutasi masuk/keluar, bukan hanya nilai absolut. ${esc('Selisih tidak diperbaiki otomatis.')}</div>`;
+ }catch(e){host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}
+}
+async function loadAuditLog(){
+ const host=$('auditTableHost');if(!host)return;
+ host.innerHTML='<div class="muted" style="padding:20px;text-align:center">Memuat aktivitas log...</div>';
+ try{
+   const res=await call('getAuditLogs',TOKEN,5000);
+   AUDIT_LOG_CACHE=Array.isArray(res?.rows)?res.rows:[];
+   const action=$('auditAction'),selectedAction=action?.value||'';
+   const actions=[...new Set(AUDIT_LOG_CACHE.map(x=>String(x.Aksi||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'id'));
+   if(action){action.innerHTML='<option value="">Semua aksi</option>'+actions.map(a=>'<option value="'+esc(a)+'">'+esc(a)+'</option>').join('');action.value=actions.includes(selectedAction)?selectedAction:'';}
+   const user=$('auditUser'),selectedUser=user?.value||'';
+   const users=[...new Set(AUDIT_LOG_CACHE.map(x=>String(x.Username||x.Nama||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'id'));
+   if(user){user.innerHTML='<option value="">Semua pengguna</option>'+users.map(u=>'<option value="'+esc(u)+'">'+esc(u)+'</option>').join('');user.value=users.includes(selectedUser)?selectedUser:'';}
+   filterAuditLog();
+ }catch(e){
+   host.innerHTML='<div class="error" style="padding:16px">'+esc(e?.message||'Gagal memuat Audit Log')+'</div>';
+   const summary=$('auditSummary');if(summary)summary.textContent='Gagal memuat data.';
+ }
+}
+function filterAuditLog(){
+ const host=$('auditTableHost');if(!host)return;
+ const q=String($('auditSearch')?.value||'').toLocaleLowerCase('id-ID').trim();
+ const action=String($('auditAction')?.value||''),user=String($('auditUser')?.value||'');
+ const from=String($('auditFrom')?.value||''),to=String($('auditTo')?.value||'');
+ const filtered=AUDIT_LOG_CACHE.filter(x=>{
+   if(action&&String(x.Aksi||'')!==action)return false;
+   if(user&&String(x.Username||x.Nama||'')!==user)return false;
+   const raw=String(x.Waktu||'');
+   const iso=(raw.match(/\d{4}-\d{2}-\d{2}/)||[])[0]||'';
+   if(from&&iso&&iso<from)return false;if(to&&iso&&iso>to)return false;if((from||to)&&!iso)return false;
+   return !q||[x.Waktu,x.Username,x.Nama,x.Aksi,x.Modul,x.Detail].some(v=>String(v??'').toLocaleLowerCase('id-ID').includes(q));
+ });
+ const summary=$('auditSummary');
+ if(summary)summary.textContent='Menampilkan '+filtered.length+' dari '+AUDIT_LOG_CACHE.length+' aktivitas terbaru sesuai filter.';
+ const pagerState=TABLE_VIEW_STATE.auditLog||(TABLE_VIEW_STATE.auditLog={size:10,page:0,sort:-1,dir:1});pagerState.page=0;
+ const cell=v=>'<td>'+esc(v==null?'':String(v))+'</td>';
+ const body=filtered.length?filtered.map(x=>'<tr>'+cell(x.Waktu)+'<td>'+esc((x.Nama||x.Username||'-')+(x.Nama&&x.Username?' ('+x.Username+')':''))+(x.IsMaster?' <span style="display:inline-block;margin-left:5px;padding:1px 6px;border-radius:10px;background:#dbeafe;color:#1d4ed8;font-size:10px;font-weight:700">Master</span>':'')+'</td>'+cell(x.Aksi)+cell(x.Modul)+cell(x.Detail)+'</tr>').join(''):'<tr><td colspan="5" class="muted" style="padding:22px;text-align:center">Tidak ada aktivitas yang cocok dengan filter.</td></tr>';
+ host.innerHTML='<table class="table"><thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Modul</th><th>Detail</th></tr></thead><tbody>'+body+'</tbody></table>';
+ enhanceDataTable('auditTableHost','auditLog');
+}
+let AUDIT_BACKUP_HISTORY_CACHE=[];
+let AUDIT_RETENTION_WARNING_DISMISSED=false;
+async function loadAuditLogRetentionSettings(){
+ const host=$('auditRetentionHost');if(!host)return;
+ host.innerHTML='<div class="muted">Memuat pengaturan retensi dan cadangan...</div>';
+ try{
+   const r=await call('getAuditLogRetentionSettings',TOKEN);
+   const labels={'3':'3 hari','7':'7 hari','30':'1 bulan','90':'3 bulan','180':'6 bulan','365':'1 tahun','1095':'3 tahun'};
+   const warning=Number(r.warningCount||0);
+   const warningHtml=warning&&!AUDIT_RETENTION_WARNING_DISMISSED?`<div class="audit-retention-warning" role="alert"><span>⚠</span><div><strong>PERINGATAN:</strong> ${warning.toLocaleString('id-ID')} baris Audit Log akan melewati batas penyimpanan dalam 3 hari ke depan dan akan dicadangkan secara otomatis. Silakan tinjau pengaturan retensi Anda.</div><button type="button" onclick="dismissAuditRetentionWarning()">Tutup ✕</button></div>`:'';
+   const options=[['3','3 hari'],['7','7 hari'],['30','1 bulan'],['90','3 bulan'],['180','6 bulan'],['365','1 tahun'],['1095','3 tahun']];
+   host.innerHTML=`
+   ${warningHtml}
+   <div class="audit-retention-layout">
+    <section class="audit-retention-panel">
+     <h3>Kebijakan Retensi Data</h3>
+     <p>Berapa lama data Audit Log disimpan di database utama sebelum diarsipkan:</p>
+     <div class="audit-retention-options">${options.map(([v,label])=>`<label><input type="radio" name="auditRetentionDays" value="${v}" ${Number(r.retentionDays)===Number(v)?'checked':''}> ${label}</label>`).join('')}</div>
+     <button class="btn primary" type="button" onclick="saveAuditRetentionSetting()">Simpan Kebijakan</button>
+     <div class="muted" style="font-size:12px;margin-top:8px">*Data yang melewati periode ini dipindahkan ke penyimpanan cadangan aman setiap hari sekitar pukul 02.00.</div>
+    </section>
+    <section class="audit-retention-panel">
+     <h3>Pengelolaan Cadangan &amp; Pemulihan</h3>
+     <div class="audit-retention-actions">
+      <div class="audit-retention-action">
+       <button class="btn primary" type="button" onclick="downloadAuditLogBackup()">Cadangkan Sekarang</button>
+       <h4>Cadangan Data Manual</h4>
+       <p>Ekspor seluruh Audit Log saat ini ke file JSON secara langsung.</p>
+      </div>
+      <div class="audit-retention-action">
+       <button class="btn primary" type="button" onclick="$('auditRestoreFile').click()">Unggah File JSON</button>
+       <h4>Pulihkan Data dari Cadangan</h4>
+       <p>Unggah file cadangan yang pernah dibuat untuk memulihkan data Audit Log.</p>
+       <input id="auditRestoreFile" type="file" accept=".json,application/json" hidden onchange="restoreAuditLogBackupFile()">
+      </div>
+     </div>
+     <div id="auditRestoreStatus" class="muted" style="font-size:12px;margin-top:8px"></div>
+    </section>
+   </div>
+   <section class="audit-backup-history">
+    <div class="audit-backup-history-head"><h3>Riwayat File Cadangan</h3><input id="auditBackupSearch" class="input audit-backup-search" type="search" placeholder="⌕ Cari nama file..." oninput="renderAuditBackupHistory()"></div>
+    <div id="auditBackupHistoryHost"><div class="muted" style="padding:16px;text-align:center">Memuat riwayat cadangan...</div></div>
+   </section>`;
+   loadAuditBackupHistory();
+ }catch(e){host.innerHTML='<div class="error">'+esc(e?.message||'Gagal memuat pengaturan retensi Audit Log')+'</div>';}
+}
+function dismissAuditRetentionWarning(){AUDIT_RETENTION_WARNING_DISMISSED=true;const el=document.querySelector('.audit-retention-warning');if(el)el.remove();}
+async function saveAuditRetentionSetting(){
+ const days=Number(document.querySelector('input[name="auditRetentionDays"]:checked')?.value||0);if(!days)return;
+ if(!confirm('Simpan masa penyimpanan Audit Log yang baru? Data yang melewati batas akan dicadangkan sebelum dihapus otomatis.'))return;
+ try{const r=await call('saveAuditLogRetentionSettings',TOKEN,days);showToast(r.message||'Pengaturan penyimpanan berhasil disimpan.');loadAuditLogRetentionSettings();}
+ catch(e){customAlert('Gagal menyimpan pengaturan: '+(e.message||e));}
+}
+function downloadJsonFile(data,name){
+ const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+async function downloadAuditLogBackup(){
+ try{const r=await call('createAuditLogBackup',TOKEN);if(r.data)downloadJsonFile(r.data,r.name);showToast('Cadangan Audit Log berhasil dibuat: '+r.name);loadAuditBackupHistory();}
+ catch(e){customAlert('Gagal membuat cadangan Audit Log: '+(e.message||e));}
+}
+async function runAuditRetentionNow(){
+ if(!confirm('Jalankan pemeriksaan batas penyimpanan sekarang? Data yang melewati batas akan dicadangkan ke Google Drive lalu dihapus dari database.'))return;
+ try{const r=await call('saveAuditLogRetentionSettings',TOKEN,Number(document.querySelector('input[name="auditRetentionDays"]:checked')?.value||7));showToast(r.message||'Pengaturan diperbarui.');const x=await call('processAuditLogRetentionNow',TOKEN);showToast('Pembersihan selesai. '+Number(x.archivedRows||0)+' baris dicadangkan dan dihapus.');loadAuditLogRetentionSettings();loadAuditLog();}
+ catch(e){customAlert('Pembersihan gagal: '+(e.message||e));}
+}
+async function loadAuditBackupHistory(){
+ const host=$('auditBackupHistoryHost');if(!host)return;
+ host.innerHTML='<div class="muted" style="padding:16px;text-align:center">Memuat riwayat cadangan...</div>';
+ try{const r=await call('listAuditLogBackups',TOKEN);AUDIT_BACKUP_HISTORY_CACHE=Array.isArray(r.rows)?r.rows:[];renderAuditBackupHistory();}
+ catch(e){host.innerHTML='<div class="error" style="padding:12px">'+esc(e.message||'Gagal memuat riwayat cadangan')+'</div>';}
+}
+function renderAuditBackupHistory(){
+ const host=$('auditBackupHistoryHost');if(!host)return;
+ const q=String($('auditBackupSearch')?.value||'').toLowerCase();
+ const rows=AUDIT_BACKUP_HISTORY_CACHE.filter(x=>String(x.name||'').toLowerCase().includes(q));
+ if(!rows.length){host.innerHTML='<div class="muted" style="padding:18px;text-align:center">Belum ada file cadangan atau tidak ada hasil pencarian.</div>';return;}
+ host.innerHTML='<div style="overflow-x:auto"><table class="audit-backup-table"><thead><tr><th>Nama File Cadangan</th><th>Tanggal Pembuatan</th><th>Ukuran File</th><th>Jenis</th><th>Aksi</th></tr></thead><tbody>'+
+ rows.map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(x.created||'-')+'</td><td>'+esc(x.size||'-')+'</td><td>'+esc(x.type||'Otomatis')+'</td><td><button class="audit-backup-action" onclick="downloadStoredAuditBackup(&quot;'+esc(x.id)+'&quot;)">⇩ Unduh</button><button class="audit-backup-action delete" onclick="deleteStoredAuditBackup(&quot;'+esc(x.id)+'&quot;)">▤ Hapus</button></td></tr>').join('')+
+ '</tbody></table></div>';
+}
+async function downloadStoredAuditBackup(id){
+ try{const r=await call('getAuditLogBackupFile',TOKEN,id);downloadJsonFile(r.data,r.name);showToast('File cadangan berhasil diunduh.');}
+ catch(e){customAlert('Gagal mengunduh cadangan: '+(e.message||e));}
+}
+async function deleteStoredAuditBackup(id){
+ try{
+   // Endpoint pratinjau terpisah dan hanya-baca: tidak pernah memindahkan file ke Sampah.
+   const preview=await call('getAuditLogBackupDeletePreview',TOKEN,id);
+   if(!preview||preview.confirmationRequired!==true)throw new Error('Pratinjau penghapusan tidak valid.');
+   const message='Anda akan menghapus file cadangan: '+preview.name+
+     '?';
+   const approved=await customConfirm(message,'Konfirmasi Penghapusan Cadangan');
+   if(approved!==true)return;
+   // Endpoint mutasi berbeda. Tidak dipanggil ketika dialog dibatalkan/ditutup/Escape.
+   const result=await call('confirmDeleteAuditLogBackup',TOKEN,id,'YA, LANJUTKAN');
+   if(!result||result.deleted!==true)throw new Error('Backend belum mengonfirmasi penghapusan.');
+   showToast('File cadangan berhasil dipindahkan ke Sampah Google Drive.');
+   await loadAuditBackupHistory();
+ }catch(e){customAlert('Penghapusan file cadangan gagal: '+(e.message||e));}
+}
+async function restoreAuditLogBackupFile(){
+ const file=$('auditRestoreFile')?.files?.[0],status=$('auditRestoreStatus');if(!file){if(status)status.textContent='Pilih file cadangan JSON terlebih dahulu.';return;}
+ if(file.size>15*1024*1024){if(status)status.textContent='Ukuran file melebihi batas 15 MB.';return;}
+ try{
+   const data=JSON.parse(await file.text());
+   if(!confirm('Pulihkan data dari '+file.name+'? Baris dengan ID yang sudah ada akan dilewati.'))return;
+   if(status)status.textContent='Memvalidasi dan memulihkan data...';
+   const r=await call('restoreAuditLogBackup',TOKEN,data);
+   if(status)status.textContent='Pemulihan selesai. '+Number(r.restored||0)+' baris ditambahkan; '+Number(r.skipped||0)+' duplikasi dilewati.';
+   showToast('Pemulihan Audit Log selesai.');loadAuditLogRetentionSettings();loadAuditLog();
+ }catch(e){if(status)status.textContent='Gagal memulihkan: '+(e.message||e);}
+}
+
+async function renderLaporan(){
+ $('view').innerHTML=`<div class="card"><div class="toolbar"><h3 style="margin:0">Laporan &amp; Kartu Stok</h3></div><div class="form-grid">
+ <div><label>Jenis Laporan</label><select id="repType" onchange="REPORT_PREVIEW_PAGE=1;loadReportPreview()"><option value="stockcard">Kartu Stok</option><option value="finance">Keuangan (Laba-Rugi)</option><option value="purchase">Pembelian</option><option value="sales">Penjualan</option><option value="stock">Persediaan</option><option value="negative">Stok Negatif</option><option value="expired">Stok Kadaluarsa</option><option value="returns">Retur</option><option value="pricehistory">Riwayat Harga (Price History Report)</option></select></div>
+ <div><label>Periode Dari</label><input id="repFrom" type="date" onchange="REPORT_PREVIEW_PAGE=1;loadReportPreview()"></div><div><label>Periode Sampai</label><input id="repTo" type="date" onchange="REPORT_PREVIEW_PAGE=1;loadReportPreview()"></div>
+ <div><label>Produk</label><select id="repProduct" onchange="REPORT_PREVIEW_PAGE=1;loadReportPreview()"><option value="">Semua</option>${opts(DATA.master.produk,'ID','NamaProduk')}</select></div>
+ <div class="full"><button class="btn primary" onclick="downloadReport('pdf')">Download PDF</button> <button class="btn success" onclick="downloadReport('xlsx')">Download Excel</button></div></div></div>
+ <div class="card" id="reportPreviewCard" style="margin-top:16px"><div class="toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h3 id="reportPreviewTitle" style="margin:0">Laporan Persediaan</h3><span id="reportPreviewCount" class="muted">Memuat data…</span></div><div id="reportPreview" class="muted" style="padding:14px 0">Memuat data laporan…</div></div>`;
+ await loadReportPreview();
+}
+function reportPreviewCurrency(v){return 'Rp '+Number(v||0).toLocaleString('id-ID',{maximumFractionDigits:0})}
+// Untuk laporan transaksi pembelian, penjualan, dan retur, tampilkan tanggal saja tanpa komponen waktu.
+// String tanggal dipertahankan apa adanya agar tidak mengalami pergeseran zona waktu.
+function reportPreviewDateOnly(value){
+ if(value===null||value===undefined||value==='')return value;
+ const raw=String(value).trim();
+ const iso=raw.match(/^(\d{4}-\d{2}-\d{2})/);if(iso)return iso[1];
+ const localized=raw.match(/^(\d{1,2}[\/-]\d{1,2}[\/-]\d{4})/);if(localized)return localized[1];
+ return raw.split(/[T ]/)[0]||raw;
+}
+function renderPriceHistoryTrendCell(row){
+ const latest=Number(row[6]||0),delta=Number(row[7]||0),pct=Number(row[8]||0);
+ const up=delta>0,down=delta<0,flat=!up&&!down;
+ const color=up?'#059669':down?'#dc2626':'#64748b';
+ const arrow=up?'↗':down?'↘':'→';
+ const signedPct=(pct>0?'+':pct<0?'-':'')+Math.abs(pct).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
+ const change=Math.abs(delta).toLocaleString('id-ID',{maximumFractionDigits:0});
+ return '<td style="min-width:180px;white-space:nowrap"><div style="font-size:16px;line-height:1.12;font-weight:750;letter-spacing:-.7px;color:#202938">'+latest.toLocaleString('id-ID',{maximumFractionDigits:0})+'</div><div style="display:flex;align-items:center;gap:5px;margin-top:5px;font-size:11px;line-height:1.25"><span aria-hidden="true" style="font-size:13px;line-height:1;color:'+color+'">'+arrow+'</span><span style="font-weight:600;color:'+color+'">'+change+' ('+signedPct+')</span></div></td>';
+}
+async function loadReportPreview(){
+ const host=$('reportPreview');if(!host)return;const request=++REPORT_PREVIEW_REQUEST;
+ const type=$('repType')?.value||'stockcard';$('reportPreviewTitle').textContent=({stockcard:'Kartu Stok',finance:'Laporan Keuangan (Laba-Rugi)',purchase:'Laporan Pembelian',sales:'Laporan Penjualan',stock:'Laporan Persediaan',negative:'Laporan Stok Negatif',expired:'Laporan Stok Kadaluarsa',returns:'Laporan Retur',pricehistory:'Laporan Riwayat Harga (Price History Report)'})[type]||'Laporan';
+ host.innerHTML='<div class="muted" style="padding:18px;text-align:center">Memuat data laporan…</div>';
+ try{
+  const r=await call('getReportPreview',TOKEN,type,$('repFrom')?.value||'',$('repTo')?.value||'',$('repProduct')?.value||'',REPORT_PREVIEW_PAGE,REPORT_PREVIEW_PAGE_SIZE);if(request!==REPORT_PREVIEW_REQUEST)return;
+  const fmtCount=n=>Number(n||0).toLocaleString('id-ID');
+  $('reportPreviewCount').textContent=type==='stock'
+   ? `${fmtCount(r.totalProducts)} Produk • ${fmtCount(r.totalBatches)} Batch`
+   : ['purchase','sales','negative','expired','pricehistory'].includes(type)
+    ? `${fmtCount(r.totalProducts)} Produk`
+    : type==='returns'
+     ? `Retur Pembelian: ${fmtCount(r.returnPurchaseProducts)} Produk • Retur Penjualan: ${fmtCount(r.returnSalesProducts)} Produk`
+     : Number(r.totalRows??(r.rows||[]).length).toLocaleString('id-ID')+' baris';
+  if(!r.rows||!r.rows.length){host.innerHTML='<div class="muted" style="padding:24px;text-align:center">Tidak ada data untuk jenis laporan dan filter yang dipilih.</div>';return}
+  const escVal=v=>esc(v===null||v===undefined?'—':v);
+  const summaryCfg={
+    stock:{label:'Total Nilai Aset (Rp.):',value:r.totalAssets||0,style:'border:1px solid #bbf7d0;background:#f0fdf4;color:#166534'},
+    sales:{label:'Total Penjualan (Rp.):',value:r.totalSales||0,style:'border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8'},
+    purchase:{label:'Total Pembelian (Rp.):',value:r.totalPurchase||0,style:'border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3'},
+    expired:{label:'Total Kerugian (Rp.):',value:r.totalLoss||0,style:'border:1px solid #fecaca;background:#fff7f7;color:#991b1b'}
+  };
+  const summary=summaryCfg[type];
+  const historyHint=type==='pricehistory'?'<div class="muted" style="margin:0 0 10px">Riwayat harga beli dicatat per pemasok dari transaksi pembelian; riwayat harga jual dicatat ketika harga pada Master Produk berubah.</div>':'';
+  const summaryHtml=summary?'<div style="display:flex;justify-content:flex-end;align-items:center;margin:0 0 10px;padding:10px 12px;border-radius:10px;'+summary.style+'"><span style="font-weight:700">'+summary.label+'&nbsp; '+reportPreviewCurrency(summary.value)+'</span></div>':'';
+  const isPriceHistory=type==='pricehistory';
+  const isStockCard=type==='stockcard';
+  const dateOnlyReport=['purchase','sales','returns'].includes(type);
+  // Kartu Stok dan Riwayat Harga menyembunyikan kolom Tanggal sesuai pengaturan tampilan sebelumnya.
+  const previewHeaders=isPriceHistory
+   ? r.headers.slice(1,5).concat(['Tren Harga'],r.headers.slice(9))
+   : isStockCard ? r.headers.filter((_,i)=>i!==0) : r.headers;
+  const dateColumnIndexes=dateOnlyReport?r.headers.map((h,i)=>/tanggal|date/i.test(String(h||''))?i:-1).filter(i=>i>=0):[];
+  const previewRows=r.rows.slice(0,500).map(row=>{
+   if(isPriceHistory){
+    const cells=row.slice(1,5).map((v,i)=>'<td>'+(((r.currencyIndexes||[]).includes(i+1))?reportPreviewCurrency(v):escVal(v))+'</td>');
+    cells.push(renderPriceHistoryTrendCell(row));
+    row.slice(9).forEach(v=>cells.push('<td>'+escVal(v)+'</td>'));
+    return '<tr>'+cells.join('')+'</tr>';
+   }
+   const displayRow=isStockCard?row.filter((_,i)=>i!==0):row;
+   return '<tr>'+displayRow.map((v,i)=>{
+    const sourceIndex=isStockCard?i+1:i;
+    const displayValue=dateColumnIndexes.includes(sourceIndex)?reportPreviewDateOnly(v):v;
+    return '<td>'+(((r.currencyIndexes||[]).includes(sourceIndex))?reportPreviewCurrency(displayValue):escVal(displayValue))+'</td>';
+   }).join('')+'</tr>';
+  }).join('');
+  const totalRows=Number(r.totalRows??r.rows.length)||0,totalPages=Math.max(1,Number(r.totalPages)||1),currentPage=Number(r.page)||1;
+  host.innerHTML=historyHint+summaryHtml+'<div class="table-wrap"><table class="table"><thead><tr>'+previewHeaders.map(h=>'<th>'+escVal(h)+'</th>').join('')+'</tr></thead><tbody>'+previewRows+'</tbody></table></div>'+(totalRows>r.rows.length?'<div class="stock-mutation-pagination"><span class="muted">Menampilkan '+((currentPage-1)*r.pageSize+1)+'–'+Math.min(currentPage*r.pageSize,totalRows)+' dari '+fmtCount(totalRows)+' baris</span><div class="pager-actions"><button class="btn sm" onclick="REPORT_PREVIEW_PAGE=Math.max(1,REPORT_PREVIEW_PAGE-1);loadReportPreview()" '+(currentPage<=1?'disabled':'')+'>‹ Prev</button><span class="muted">Halaman '+currentPage+' / '+totalPages+'</span><button class="btn sm" onclick="REPORT_PREVIEW_PAGE=Math.min('+totalPages+',REPORT_PREVIEW_PAGE+1);loadReportPreview()" '+(currentPage>=totalPages?'disabled':'')+'>Next ›</button></div></div>':'');
+ }catch(e){$('reportPreviewCount').textContent='Gagal memuat';host.innerHTML='<div class="error" style="padding:18px">'+esc(e.message||'Gagal memuat pratinjau laporan')+'</div>'}
+}
+async function downloadReport(fmt){try{const r=await call('generateReport',TOKEN,$('repType').value,$('repFrom').value,$('repTo').value,$('repProduct').value,fmt),x=r[fmt],bytes=Uint8Array.from(atob(x.base64),c=>c.charCodeAt(0)),blob=new Blob([bytes],{type:x.mime}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=x.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1500);showToast('Laporan berhasil dibuat')}catch(e){customAlert(e.message)}}
+
+async function renderProfilApotek(){
+ try{
+  const p=await call('getApotekProfile',TOKEN);
+  $('view').innerHTML=`
+  <div class="card">
+   <div class="toolbar"><div><h3 style="margin:0">Profil Apotek</h3><div class="muted">Kelola informasi, perizinan, dan data Apoteker Penanggung Jawab. Data profil digunakan pada laporan dan terintegrasi ke Surat Pesanan. (*) Wajib diisi.</div></div></div>
+   <div class="profile-toolbar" role="tablist" aria-label="Bagian Profil Apotek">
+    <button type="button" class="profile-tab active" id="profileTabBasic" role="tab" aria-selected="true" aria-controls="profilePanelBasic" onclick="switchProfilApotekTab('basic')">${apotekSvg('building')}<span>Informasi Dasar</span></button>
+    <button type="button" class="profile-tab" id="profileTabLicense" role="tab" aria-selected="false" aria-controls="profilePanelLicense" onclick="switchProfilApotekTab('license')">${apotekSvg('file-check')}<span>Perizinan Apotek</span></button>
+    <button type="button" class="profile-tab" id="profileTabPharmacist" role="tab" aria-selected="false" aria-controls="profilePanelPharmacist" onclick="switchProfilApotekTab('pharmacist')">${apotekSvg('user-round')}<span>Apoteker Penanggung Jawab</span></button>
+   </div>
+   <section class="profile-panel active" id="profilePanelBasic" role="tabpanel" aria-labelledby="profileTabBasic">
+    <h4 class="profile-panel-title">Informasi Dasar Apotek</h4>
+    <div class="form-grid">
+     <div><label>Nama Apotek <span class="required-star">*</span></label><input id="paNama" value="${esc(p.namaApotek||'')}"></div>
+     <div><label>Provinsi <span class="required-star">*</span></label><input id="paProv" value="${esc(p.provinsi||'')}"></div>
+     <div><label>Kabupaten <span class="required-star">*</span></label><input id="paKab" value="${esc(p.kabupaten||'')}"></div>
+     <div><label>Kecamatan <span class="required-star">*</span></label><input id="paKec" value="${esc(p.kecamatan||'')}"></div>
+     <div><label>Kelurahan <span class="required-star">*</span></label><input id="paKel" value="${esc(p.kelurahan||'')}"></div>
+     <div class="full"><label>Alamat <span class="required-star">*</span></label><textarea id="paAlamat">${esc(p.alamat||'')}</textarea></div>
+     <div><label>Logo Apotek</label><input id="paLogo" type="file" accept="image/png,image/jpeg,image/webp"></div>
+     <div>${p.logoData?`<label>Logo Saat Ini</label><img id="paLogoPreview" src="${p.logoData}" style="max-height:100px;max-width:220px;border:1px solid #ddd;border-radius:8px;padding:6px;background:#fff">`:'<div class="muted" style="margin-top:30px">Belum ada logo.</div>'}</div>
+    </div>
+   </section>
+   <section class="profile-panel" id="profilePanelLicense" role="tabpanel" aria-labelledby="profileTabLicense" hidden>
+    <h4 class="profile-panel-title">Perizinan Apotek</h4>
+    <div class="form-grid"><div><label>Nomor Surat Izin Apotek (SIA) <span class="optional-note">(Opsional)</span></label><input id="paSIA" value="${esc(p.nomorSIA||'')}"></div><div><label>Masa Berlaku Izin <span class="optional-note">(Opsional)</span></label><input id="paSIAExp" type="date" value="${esc(p.masaBerlakuSIA||'')}"></div></div>
+   </section>
+   <section class="profile-panel" id="profilePanelPharmacist" role="tabpanel" aria-labelledby="profileTabPharmacist" hidden>
+    <h4 class="profile-panel-title">Apoteker Penanggung Jawab</h4>
+    <div class="form-grid"><div><label>Nama Apoteker <span class="required-star">*</span></label><input id="paApt" value="${esc(p.apotekerNama||'')}"></div><div><label>No. Handphone <span class="optional-note">(Opsional)</span></label><input id="paHP" value="${esc(p.apotekerHP||'')}"></div><div><label>Alamat Email <span class="optional-note">(Opsional)</span></label><input id="paEmail" type="email" value="${esc(p.apotekerEmail||'')}"></div><div><label>No. SIPA <span class="required-star">*</span></label><input id="paSIPA" value="${esc(p.nomorSIPA||'')}"></div></div>
+   </section>
+   <div class="profile-save-row"><button class="btn primary" onclick="saveProfilApotek()" title="Simpan Profil Apotek" aria-label="Simpan Profil Apotek" type="button">${apotekSvg('save')} Simpan Profil Apotek</button></div>
+  </div>`;
+  $('paLogo').onchange=()=>{const f=$('paLogo').files[0];if(!f)return;if(f.size>2*1024*1024)return customAlert('Ukuran logo maksimal 2 MB.');const r=new FileReader();r.onload=e=>{let im=document.getElementById('paLogoPreview');if(!im){im=document.createElement('img');im.id='paLogoPreview';im.style.cssText='max-height:100px;max-width:220px;border:1px solid #ddd;border-radius:8px;padding:6px;background:#fff';$('paLogo').parentElement.nextElementSibling.innerHTML='<label>Preview Logo</label>';$('paLogo').parentElement.nextElementSibling.appendChild(im)}im.src=e.target.result};r.readAsDataURL(f)};
+ }catch(e){$('view').innerHTML='<div class="card"><div class="error">Gagal memuat Profil Apotek: '+esc(e.message||e)+'</div></div>'}
+}
+function switchProfilApotekTab(tab){
+ const tabs={basic:['profileTabBasic','profilePanelBasic'],license:['profileTabLicense','profilePanelLicense'],pharmacist:['profileTabPharmacist','profilePanelPharmacist']};
+ Object.entries(tabs).forEach(([key,ids])=>{
+  const button=$(ids[0]),panel=$(ids[1]),active=key===tab;
+  if(button){button.classList.toggle('active',active);button.setAttribute('aria-selected',active?'true':'false');}
+  if(panel){panel.classList.toggle('active',active);panel.hidden=!active;}
+ });
+}
+
+async function saveProfilApotek(){
+ const required=[
+  {id:'paNama',label:'Nama Apotek',tab:'basic'},
+  {id:'paAlamat',label:'Alamat',tab:'basic'},
+  {id:'paProv',label:'Provinsi',tab:'basic'},
+  {id:'paKab',label:'Kabupaten',tab:'basic'},
+  {id:'paKec',label:'Kecamatan',tab:'basic'},
+  {id:'paKel',label:'Kelurahan',tab:'basic'},
+  {id:'paApt',label:'Nama Apoteker',tab:'pharmacist'},
+  {id:'paSIPA',label:'No. SIPA',tab:'pharmacist'}
+ ];
+ const missing=required.filter(x=>!String($(x.id)?.value||'').trim());
+ if(missing.length){
+  switchProfilApotekTab(missing[0].tab);
+  const first=$(missing[0].id);first?.focus();
+  customAlert('Lengkapi kolom wajib bertanda bintang merah: '+missing.map(x=>x.label).join(', ')+'.');
+  return;
+ }
+ const f=$('paLogo')?.files?.[0];
+ const send=async logoData=>{try{const r=await call('saveApotekProfile',TOKEN,{namaApotek:$('paNama').value,alamat:$('paAlamat').value,provinsi:$('paProv').value,kabupaten:$('paKab').value,kecamatan:$('paKec').value,kelurahan:$('paKel').value,nomorSIA:$('paSIA').value,masaBerlakuSIA:$('paSIAExp').value,apotekerNama:$('paApt').value,apotekerHP:$('paHP').value,apotekerEmail:$('paEmail').value,nomorSIPA:$('paSIPA').value,logoData:logoData||'',logoName:f?f.name:''});APOTEK_PROFILE=await call('getApotekBranding',TOKEN);updateApotekBranding();const dbLocation=r&&r.database?r.database:{};const status=await call('getApotekProfileStatus',TOKEN);APOTEK_PROFILE_COMPLETE=!!status.complete;APOTEK_PROFILE_MISSING=status.missing||[];if(APOTEK_PROFILE_COMPLETE){showToast('Profil tersimpan. Database: '+(dbLocation.spreadsheetName||'')+' · Folder: '+(dbLocation.folderName||''));CURRENT_PAGE='';await refreshData();page('dashboard');}else{showToast('Profil tersimpan, tetapi masih ada data wajib yang belum lengkap.');renderProfilApotek();}}catch(e){customAlert('Gagal menyimpan Profil Apotek: '+(e.message||e))}};
+ if(f){if(f.size>2*1024*1024)return customAlert('Ukuran logo maksimal 2 MB.');const r=new FileReader();r.onload=()=>send(r.result);r.readAsDataURL(f)}else send('');
+}
+
+async function renderPengaturan(){try{const c=await call('getConfig',TOKEN);$('view').innerHTML=`<div class="card"><div class="toolbar"><h3 style="margin:0">Konfigurasi Pajak &amp; Diskon</h3></div><div class="form-grid"><div><label>Pajak Default (%)</label><input id="cfgTax" type="number" min="0" max="100" step="0.01" value="${Number(c.taxPercent||0)}"></div><div><label>Diskon Default (%)</label><input id="cfgDisc" type="number" min="0" max="100" step="0.01" value="${Number(c.defaultDiscount||0)}"></div><div class="full">${formButton('Simpan','savePengaturan()')}</div></div></div>`}catch(e){$('view').innerHTML='<div class="error">'+esc(e.message)+'</div>'}}
+function renderBackupRestore(){
+ if(String(USER?.role||'').toUpperCase()!=='ADMIN'){
+  $('view').innerHTML='<div class="card"><h3>💾 Backup &amp; Restore</h3><div class="error">Halaman ini hanya tersedia untuk Admin.</div></div>';return;
+ }
+ $('view').innerHTML=`<div style="margin-bottom:16px"><h2 style="margin:0 0 6px;font-size:22px;font-weight:800">💾 Backup &amp; Restore</h2><p class="muted" style="margin:0">Kelola pencadangan dan pemulihan seluruh data aplikasi Apotek. Halaman ini berada di grup LAPORAN &amp; KONFIGURASI dan hanya dapat digunakan oleh Admin.</p></div>
+ 
+ 
+
+
+
+
+
+<div class="backup-actions-grid">
+ <div class="card"><div class="toolbar" style="align-items:center;gap:12px"><div><h3 style="margin:0">⬇️ Unduh Cadangan Lengkap</h3><div class="muted" style="margin-top:6px">Unduh seluruh data inventaris, batch stok, master data, pembelian, penjualan, retur, stok opname, kartu stok, rencana/pesanan pembelian, pengaturan, dan log aktivitas sebagai berkas JSON.</div></div></div><div class="backup-action-content"><button id="downloadFullBackupBtn" class="btn primary" type="button" onclick="downloadFullBackup()">⬇️ Unduh Cadangan JSON</button><p class="muted">Simpan berkas di lokasi aman karena berisi data operasional apotek.</p></div></div>
+ <div class="card backup-restore-card"><div class="toolbar" style="align-items:center;gap:12px"><div><h3 style="margin:0">♻️ Pulihkan Cadangan (Import JSON)</h3><div class="muted" style="margin-top:6px">Pilih berkas JSON hasil Unduh Cadangan untuk memulihkan data inventaris dan riwayat transaksi.</div></div></div><div class="backup-action-content"><div style="width:100%"><label for="restoreBackupFile">Berkas cadangan (.json)</label><input id="restoreBackupFile" type="file" accept=".json,application/json" style="width:100%"></div><button id="restoreFullBackupBtn" class="btn" type="button" onclick="restoreFullBackup()">♻️ Pulihkan Cadangan</button><p class="muted">Peringatan: data operasional saat ini akan ditimpa oleh data dari cadangan. Akun pengguna dan sandi yang sedang berlaku tetap dipertahankan. Gunakan hanya berkas cadangan yang tepercaya.</p></div></div>
+ </div>
+ ${USER?.isLicenseOwner?`<div class="card" style="margin-top:16px"><div class="toolbar" style="justify-content:space-between;gap:12px;flex-wrap:wrap"><div><h3 style="margin:0">🛡️ Ketahanan Data &amp; Monitoring</h3><div class="muted" style="margin-top:5px">Backup harian ke Google Drive, pemeriksaan checksum, audit transaksi, konsistensi stok batch, dan kapasitas database.</div></div><button class="btn primary" type="button" onclick="refreshTahap4DStatus()">Perbarui Status</button></div><div id="backup4dStatus" class="muted" style="padding:12px 0">Memuat status perlindungan data...</div><div class="toolbar" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn primary" type="button" onclick="enableAutomaticBackup()">Aktifkan Backup Harian</button><button class="btn" type="button" onclick="runAutomaticBackup()">Backup Sekarang ke Drive</button><button class="btn" type="button" onclick="runBatchStockIntegrity()">Periksa Batch &amp; Kartu Stok</button><button class="btn" type="button" onclick="runSpreadsheetHealth()">Periksa Kapasitas Spreadsheet</button><button class="btn" type="button" onclick="runTahap4DStressTest()">Jalankan Stress Test Read-Only</button><button class="btn" type="button" onclick="runBackupValidation4D()">Validasi Backup Drive</button><button class="btn" type="button" onclick="runBackupDryRun4D()">Restore Dry-Run</button><button class="btn danger" type="button" onclick="runFailureInjection4D()">Failure Injection Terisolasi</button></div><div id="integrity4dHost" style="margin-top:12px"></div><div id="capacity4dHost" style="margin-top:12px"></div><div id="stress4dHost" style="margin-top:12px"></div><div id="backupValidation4dHost" style="margin-top:12px"></div><div id="failureInjection4dHost" style="margin-top:12px"></div></div>`:''}`;
+ refreshDataArchiveStatus();
+ if(USER?.isLicenseOwner)refreshTahap4DStatus();
+}
+async function refreshTahap4DStatus(){
+ const host=$('backup4dStatus');if(!host)return;host.innerHTML='<div class="muted">Memeriksa status backup...</div>';
+ try{const r=await call('getBackupStatus',TOKEN);host.innerHTML=`<div class="form-grid"><div><b>Jadwal backup</b><div>${r.scheduled?'<span class="badge success">Aktif · harian sekitar 02.00</span>':'<span class="badge warning">Belum diaktifkan</span>'}</div></div><div><b>Backup terakhir berhasil</b><div>${esc(r.lastSuccess||'Belum ada')}</div></div><div><b>Folder Google Drive</b><div>${r.folderConfigured?'Folder khusus dikonfigurasi':'Google Drive utama pemilik skrip'}</div></div><div><b>Status backup</b><div>${r.lastError?'<span class="error">'+esc(r.lastError)+'</span>':'Tidak ada kegagalan backup tercatat'}</div></div><div><b>Status audit log</b><div>${r.auditLastError?'<span class="error">'+esc(r.auditLastError)+'</span>':'Pencatatan audit normal'}</div></div></div>`;}
+ catch(e){host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}
+}
+async function enableAutomaticBackup(){try{const r=await call('configureAutomaticBackup',TOKEN);showToast('Backup otomatis harian berhasil diaktifkan');await refreshTahap4DStatus();customAlert('Backup otomatis diaktifkan. Jadwal berjalan harian sekitar pukul 02.00 waktu proyek Apps Script. Retensi: 14 cadangan terbaru. Pastikan izin Google Drive dan izin trigger sudah disetujui.');}catch(e){customAlert('Gagal mengaktifkan backup otomatis: '+(e.message||e));}}
+async function runAutomaticBackup(){try{const r=await call('runAutomaticBackupNow',TOKEN);showToast('Backup berhasil disimpan ke Google Drive');await refreshTahap4DStatus();customAlert('Backup berhasil dibuat di Google Drive.\nNama: '+r.name+'\nUkuran: '+Math.round((r.size||0)/1024)+' KB');}catch(e){customAlert('Backup gagal: '+(e.message||e));}}
+async function runBatchStockIntegrity(){const host=$('integrity4dHost');if(!host)return;host.innerHTML='<div class="muted">Memeriksa saldo batch dan kartu stok...</div>';try{const r=await call('getBatchStockIntegrity',TOKEN);const productById=new Map((DATA.master.produk||[]).map(p=>[String(p.ID),p]));const productBatchLabel=key=>{const raw=String(key||''),sep=raw.indexOf('|'),productId=sep>=0?raw.slice(0,sep):raw,batch=sep>=0?raw.slice(sep+1):'';const product=productById.get(productId);const productName=product?.NamaProduk||product?.namaProduk||product?.Nama||productId||'Produk tidak dikenal';return `${productName} | Batch: ${batch||'-'}`;};host.innerHTML=`<div class="card" style="background:var(--surface-soft,#f7f9fc);margin:0"><b>Hasil pemeriksaan stok</b><div class="muted">${Number(r.checked)||0} kelompok produk-batch · ${Number(r.batchRows)||0} baris batch · ${Number(r.stockCardRows)||0} baris kartu stok</div><div style="margin:8px 0;font-weight:700">${Number(r.issueCount)||0} temuan</div>${r.issues?.length?`<div class="table-wrap"><table class="table"><thead><tr><th>Produk | Batch</th><th>Saldo Batch</th><th>Net Kartu Stok</th><th>Selisih</th><th>Jenis</th></tr></thead><tbody>${r.issues.slice(0,100).map(x=>`<tr><td>${esc(productBatchLabel(x.key))}</td><td>${Number(x.batchQty)||0}</td><td>${Number(x.cardNet)||0}</td><td>${Number(x.difference)||0}</td><td>${esc(x.type)}</td></tr>`).join('')}</tbody></table></div>`:'<div class="success">Tidak ditemukan selisih pada perbandingan kumulatif.</div>'}<div class="muted" style="margin-top:8px">${esc(r.note||'Pemeriksaan bersifat diagnostik dan tidak mengubah stok.')}</div></div>`;}catch(e){host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}}
+async function runSpreadsheetHealth(){const host=$('capacity4dHost');if(!host)return;host.innerHTML='<div class="muted">Mengukur kapasitas spreadsheet...</div>';try{const r=await call('getSpreadsheetHealth',TOKEN);host.innerHTML=`<div class="card" style="background:var(--surface-soft,#f7f9fc);margin:0"><b>Kapasitas Database</b><div class="form-grid" style="margin-top:8px"><div><label>Ukuran file</label><b>${Number(r.sizeMB)||0} MB</b></div><div><label>Total baris terpakai</label><b>${Number(r.totalRows)||0}</b></div><div><label>Sel grid teralokasi</label><b>${Number(r.totalCells)||0} (${Number(r.cellUsagePct)||0}% dari 10 juta)</b><div class="muted">Sel terpakai: ${Number(r.usedCells)||0}</div></div></div>${r.alerts?.length?'<div class="error" style="margin-top:8px">'+r.alerts.map(esc).join('<br>')+'</div>':'<div class="success" style="margin-top:8px">Belum melewati ambang peringatan kapasitas yang ditetapkan.</div>'}<div class="table-wrap" style="margin-top:10px"><table class="table"><thead><tr><th>Sheet</th><th>Baris</th><th>Kolom</th><th>Sel Grid</th><th>Sel Terpakai</th></tr></thead><tbody>${r.sheets.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.rows}</td><td>${x.columns}</td><td>${x.gridCells||0}</td><td>${x.usedCells||0}</td></tr>`).join('')}</tbody></table></div><div class="muted">${esc(r.limits?.notes||'')}</div></div>`;}catch(e){host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}}
+
+async function runTahap4DStressTest(){
+ const host=$('stress4dHost');if(!host)return;
+ const btn=Array.from(document.querySelectorAll('button')).find(b=>b.getAttribute('onclick')==='runTahap4DStressTest()');
+ const oldText=btn?.textContent||'Jalankan Stress Test Read-Only';
+ if(btn){btn.disabled=true;btn.textContent='Menjalankan pemeriksaan...';}
+ host.innerHTML='<div class="muted">Stress test read-only sedang berjalan. Jangan tutup halaman sampai hasil diterima.</div>';
+ try{
+  // Mulai dari satu iterasi agar aman untuk Apps Script dan mudah mengisolasi kegagalan.
+  const r=await call('runTahap4DReadOnlyStressTest',TOKEN,1);
+  if(!r||typeof r!=='object')throw new Error('Respons Backend kosong atau bukan objek.');
+  const status=String(r.status|| (r.ok?'PASSED':'FAILED')).toUpperCase();
+  const statusClass=status==='PASSED'?'success':status==='WARNING'?'warning':'error';
+  const rows=Array.isArray(r.results)?r.results:[];
+  const resultRows=rows.map(x=>`<tr><td>${esc(x.iteration??'-')}</td><td>${esc(x.check||'-')}</td><td>${esc(x.status||'-')}</td><td>${Number(x.durationMs)||0} ms</td><td>${esc(x.message||x.error||'')}</td></tr>`).join('');
+  host.innerHTML=`<div class="card" style="background:var(--surface-soft,#f7f9fc);margin:0">
+   <div class="toolbar" style="justify-content:space-between"><b>Hasil Stress Test Read-Only</b><span class="badge ${statusClass}">${esc(status)}</span></div>
+   <div class="form-grid" style="margin-top:10px">
+    <div><label>Total pemanggilan</label><b>${Number(r.totalCalls)||0}</b></div>
+    <div><label>Berhasil</label><b>${Number(r.successful)||0}</b></div>
+    <div><label>Gagal</label><b>${Number(r.failed)||0}</b></div>
+    <div><label>Success rate</label><b>${Number(r.successRatePct)||0}%</b></div>
+    <div><label>Rata-rata respons</label><b>${Number(r.averageResponseMs)||0} ms</b></div>
+    <div><label>Respons maksimum</label><b>${Number(r.maxResponseMs)||0} ms</b></div>
+    <div><label>Total durasi</label><b>${Number(r.totalDurationMs)||0} ms</b></div>
+    <div><label>Mode</label><b>${esc(r.mode||'READ-ONLY')}</b></div>
+   </div>
+   ${r.errors?.length?`<div class="error" style="margin-top:10px">${r.errors.map(x=>esc(typeof x==='string'?x:JSON.stringify(x))).join('<br>')}</div>`:''}
+   ${r.warnings?.length?`<div class="muted" style="margin-top:8px">${r.warnings.map(esc).join('<br>')}</div>`:''}
+   ${resultRows?`<div class="table-wrap" style="margin-top:10px"><table class="table"><thead><tr><th>Iterasi</th><th>Pemeriksaan</th><th>Status</th><th>Durasi</th><th>Keterangan</th></tr></thead><tbody>${resultRows}</tbody></table></div>`:''}
+   <div class="muted" style="margin-top:8px">${esc(r.note||'Pemeriksaan diagnostik; tidak melakukan perubahan data operasional.')}</div>
+   <div class="muted" style="margin-top:4px">Waktu: ${esc(r.timestamp||'-')}</div>
+  </div>`;
+ }catch(e){
+  host.innerHTML='<div class="card" style="margin:0"><div class="error"><b>Stress test tidak berhasil menerima respons</b><div style="margin-top:6px">'+esc(e?.message||e)+'</div><div class="muted" style="margin-top:8px">Periksa apakah Backend versi yang memuat runTahap4DReadOnlyStressTest sudah disimpan dan deployment Web App sudah diperbarui. Jika Console hanya menampilkan Promise pending, tunggu respons Apps Script atau periksa Executions pada editor Apps Script.</div></div></div>';
+ }finally{
+  const b=Array.from(document.querySelectorAll('button')).find(x=>x.getAttribute('onclick')==='runTahap4DStressTest()');
+  if(b){b.disabled=false;b.textContent=oldText;}
+ }
+}
+
+
+function render4DResultTable(hostId,title,r){
+ const host=$(hostId);if(!host)return;
+ const rows=r.results||[];
+ const details=rows.length?'<div class="table-wrap"><table class="table"><thead><tr><th>Pengujian</th><th>Status</th><th>Hasil</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(x.id||x.name||'')+'</td><td>'+esc(x.status||'')+'</td><td>'+esc(x.detail||x.message||x.error||'')+'</td></tr>').join('')+'</tbody></table></div>':'';
+ const counts=r.counts?'<div class="table-wrap"><table class="table"><thead><tr><th>Sheet</th><th>Jumlah baris</th></tr></thead><tbody>'+Object.entries(r.counts).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+esc(v)+'</td></tr>').join('')+'</tbody></table></div>':'';
+ const plan=r.plan?'<div class="table-wrap" style="margin-top:8px"><table class="table"><thead><tr><th>Rencana restore</th><th>Baris</th><th>Kolom</th><th>Estimasi sel</th></tr></thead><tbody>'+r.plan.map(x=>'<tr><td>'+esc(x.sheet)+'</td><td>'+esc(x.rows)+'</td><td>'+esc(x.columns)+'</td><td>'+esc(x.cells)+'</td></tr>').join('')+'</tbody></table></div>':'';
+ const auditInfo=r.auditLogWritten?'<div class="muted">Audit Log pengujian: metadata hasil uji dicatat.</div>':'';
+ host.innerHTML='<div class="card" style="background:var(--surface-soft,#f7f9fc);margin:0"><b>'+esc(title)+'</b><div style="margin:8px 0;font-weight:700">'+(r.ok?'<span class="success">LULUS</span>':'<span class="error">ADA KEGAGALAN</span>')+'</div><div class="muted">'+esc(r.note||'')+'</div>'+(r.fileId?'<div class="muted" style="margin-top:6px">File: '+esc(r.name||r.fileId)+' · '+esc(r.size||0)+' byte</div>':'')+(r.total!==undefined?'<div class="muted">Lulus: '+Number(r.passed||0)+' · Gagal: '+Number(r.failed||0)+' · Total: '+Number(r.total||0)+'</div>':'')+(r.durationMs!==undefined?'<div class="muted">Durasi: '+Number(r.durationMs||0)+' ms · Data operasional produksi disentuh: '+(r.operationalDataTouched||r.databaseTouched?'Ya':'Tidak')+'</div>':'')+counts+plan+auditInfo+details+'</div>';
+}
+async function runBackupValidation4D(){
+ const host=$('backupValidation4dHost');if(host)host.innerHTML='<div class="muted">Membaca ulang backup dari Google Drive dan memeriksa checksum...</div>';
+ try{const r=await call('validateBackupFile',TOKEN);render4DResultTable('backupValidation4dHost','Backup Integrity Validation',r);}
+ catch(e){if(host)host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}
+}
+async function runBackupDryRun4D(){
+ const host=$('backupValidation4dHost'),file=$('restoreBackupFile')?.files?.[0];
+ if(!file){if(host)host.innerHTML='<div class="error">Pilih file JSON pada bagian Pulihkan Cadangan terlebih dahulu. Dry-run tidak melakukan restore.</div>';return;}
+ if(file.size>15*1024*1024){if(host)host.innerHTML='<div class="error">Ukuran file melebihi batas UI 15 MB.</div>';return;}
+ if(host)host.innerHTML='<div class="muted">Memvalidasi file JSON tanpa menulis database...</div>';
+ try{let backup;try{backup=JSON.parse(await file.text())}catch(e){throw new Error('JSON tidak valid: '+e.message)}
+ const r=await call('validateBackupDryRun',TOKEN,backup);render4DResultTable('backupValidation4dHost','Restore Dry-Run (Read-Only)',r);}
+ catch(e){if(host)host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}
+}
+async function runFailureInjection4D(){
+ const host=$('failureInjection4dHost');if(!await customConfirm('Failure Injection membuat Spreadsheet sementara, menguji checksum, kegagalan tulis parsial, rollback dan read-back, lalu memindahkan file uji ke Trash. Sheet operasional tidak disentuh; metadata hasil uji dicatat di Audit Log. Lanjutkan?','Failure Injection Terisolasi'))return;
+ if(host)host.innerHTML='<div class="muted">Menjalankan skenario kegagalan pada Spreadsheet sementara...</div>';
+ try{const r=await call('runTahap4DFailureInjectionSuite',TOKEN);render4DResultTable('failureInjection4dHost','Failure Injection & Recovery Verification',r);}
+ catch(e){if(host)host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}
+}
+
+
+async function refreshDataArchiveStatus(){
+ const host=$('dataArchiveStatus');if(!host)return;host.innerHTML='<div class="muted">Memeriksa sheet aktif dan arsip...</div>';
+ try{const r=await call('getDataArchiveStatus',TOKEN);$('dataArchiveRetention').value=String(r.retentionDays||730);$('dataArchiveEnabled').checked=!!r.enabled;updateDataArchiveSwitchUI();
+ host.innerHTML=`<div class="form-grid"><div><b>Pengarsipan otomatis</b><div>${r.enabled?'<span class="badge success">Aktif</span>':'<span class="badge warning">Nonaktif</span>'}</div></div><div><b>Trigger harian</b><div>${r.scheduled?'Terpasang':'Belum terpasang'}</div></div><div><b>Eksekusi terakhir</b><div>${esc(r.lastRun||'Belum pernah')}</div></div></div><div class="table-wrap" style="margin-top:10px"><table class="table"><thead><tr><th>Data aktif</th><th>Baris aktif</th><th>Sheet arsip</th><th>Baris arsip</th></tr></thead><tbody>${(r.sources||[]).map(x=>`<tr><td>${esc(x.source)}</td><td>${Number(x.activeRows)||0}</td><td>${esc(x.archive)}</td><td>${Number(x.archivedRows)||0}</td></tr>`).join('')}</tbody></table></div>`;
+ }catch(e){host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';}
+}
+function updateDataArchiveSwitchUI(){
+ const input=$('dataArchiveEnabled'),state=$('dataArchiveSwitchState');
+ if(state&&input)state.textContent=input.checked?'Aktif':'Nonaktif';
+}
+document.addEventListener('change',function(e){
+ if(e.target&&e.target.id==='dataArchiveEnabled')updateDataArchiveSwitchUI();
+});
+async function saveDataArchiveSettingsUI(){
+ try{await call('saveDataArchiveSettings',TOKEN,Number($('dataArchiveRetention').value),$('dataArchiveEnabled').checked);showToast('Pengaturan Data Archiving tersimpan.');await refreshDataArchiveStatus();}
+ catch(e){customAlert('Gagal menyimpan pengaturan arsip: '+(e.message||e));}
+}
+async function runDataArchiveUI(){
+ if(!await customConfirm('Sistem akan memindahkan transaksi lama ke sheet arsip. Data sumber baru dihapus setelah ID arsip berhasil diverifikasi. Master, batch stok, kartu stok, dan jurnal tidak dipindahkan. Lanjutkan?','Jalankan Data Archiving'))return;
+ const host=$('dataArchiveResult');if(host)host.innerHTML='<div class="muted">Memproses pengarsipan...</div>';
+ try{const r=await call('runDataArchiveNow',TOKEN);if(host)host.innerHTML=`<div class="card" style="margin:0"><b>Pengarsipan selesai</b><div>${Number(r.archivedRows)||0} baris dipindahkan · retensi ${Number(r.retentionDays)} hari</div><div class="muted">${esc(r.runAt||'')}</div>${r.details?.map(x=>`<div>${esc(x.sheet)}: ${Number(x.archived)||0} baris</div>`).join('')||''}${r.hasMore?'<div class="error" style="margin-top:8px">Masih ada data lama. Jalankan kembali untuk melanjutkan batch berikutnya.</div>':''}</div>`;
+ showToast('Proses Data Archiving selesai.');await refreshDataArchiveStatus();
+ }catch(e){if(host)host.innerHTML='<div class="error">'+esc(e.message||e)+'</div>';customAlert('Pengarsipan gagal: '+(e.message||e));}
+}
+async function downloadFullBackup(){
+ const btn=$('downloadFullBackupBtn');if(!btn)return;const oldText=btn.textContent;btn.disabled=true;btn.textContent='Menyiapkan cadangan...';
+ try{const backup=await call('exportFullBackup',TOKEN);if(!backup||!backup.data||typeof backup.data!=='object')throw new Error('Data cadangan dari server tidak valid.');
+  const blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+  const stamp=new Date().toISOString().replace(/[:.]/g,'-').replace('T','_').replace('Z','');a.href=url;a.download='Cadangan_Apotek_'+stamp+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);showToast('Cadangan JSON berhasil diunduh.');
+ }catch(e){customAlert('Gagal mengunduh cadangan: '+(e&&e.message?e.message:e));}finally{const b=$('downloadFullBackupBtn');if(b){b.disabled=false;b.textContent=oldText;}}
+}
+async function restoreFullBackup(){
+ const input=$('restoreBackupFile'),btn=$('restoreFullBackupBtn'),file=input?.files?.[0];
+ if(!file)return customAlert('Pilih berkas cadangan JSON terlebih dahulu.');
+ if(file.size>15*1024*1024)return customAlert('Ukuran berkas maksimal 15 MB. Untuk cadangan yang lebih besar, gunakan pemulihan melalui proses server khusus.');
+ if(!await customConfirm('PERINGATAN: seluruh data operasional yang tercakup dalam cadangan akan menggantikan data saat ini. Proses ini tidak dapat dibatalkan otomatis. Akun pengguna dan sandi tidak diubah. Sistem juga membuat snapshot pra-restore ke Google Drive dan memvalidasi checksum sebelum menulis data. Lanjutkan pemulihan?','Pulihkan Cadangan'))return;
+ const oldText=btn.textContent;btn.disabled=true;btn.textContent='Memulihkan data...';
+ try{
+  let backup;try{backup=JSON.parse(await file.text())}catch(e){throw new Error('Berkas tidak dapat dibaca sebagai JSON yang valid.');}
+  if(!backup||backup.format!=='apotek-full-backup'||![1,2,3].includes(Number(backup.versiFormat))||!backup.data||typeof backup.data!=='object')throw new Error('Format berkas tidak cocok. Pilih JSON yang dibuat oleh fitur Unduh Cadangan Apotek.');
+  const result=await call('importFullBackup',TOKEN,backup);
+  if(!result||!result.ok)throw new Error(result?.message||'Server tidak mengonfirmasi pemulihan.');
+  await refreshData();await renderBackupRestore();
+  const restored=Object.entries(result.restored||{}).filter(([name])=>name!=='USERS').map(([name,count])=>name+': '+count+' baris').join('\n');
+  await customAlert('Pemulihan cadangan berhasil.'+(result.postRestoreVerified?'\nVerifikasi baca ulang seluruh sheet dan jurnal: LULUS.':'')+'\n\n'+restored+'\n\nAkun pengguna dan sandi yang berlaku tetap dipertahankan.');
+ }catch(e){customAlert('Gagal memulihkan cadangan: '+(e&&e.message?e.message:e));}
+ finally{const b=$('restoreFullBackupBtn');if(b){b.disabled=false;b.textContent=oldText;}const f=$('restoreBackupFile');if(f)f.value='';}
+}
+async function savePengaturan(){try{await call('saveConfig',TOKEN,{taxPercent:$('cfgTax').value,defaultDiscount:$('cfgDisc').value});showToast('Konfigurasi pajak dan diskon tersimpan')}catch(e){customAlert(e.message)}}
+
+</script>

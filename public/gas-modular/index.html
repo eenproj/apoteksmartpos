@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>APOTEK · SMART POS</title>
+  <meta name="description" content="APOTEK SMART POS · Sistem manajemen apotek terpadu dengan dukungan PWA offline.">
+  <meta name="theme-color" content="#071b2b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="APOTEK POS">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    window.tailwind = {
+      config: {
+        prefix: 'tw-',
+        corePlugins: { preflight: false },
+        theme: {
+          extend: {
+            fontFamily: { sans: ['Plus Jakarta Sans', 'Inter', 'Arial', 'sans-serif'] }
+          }
+        }
+      }
+    };
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Global & Feature Stylesheets via GAS include() -->
+  <?!= include('css'); ?>
+  <?!= include('css_features'); ?>
+
+  <!-- Auto-deteksi runtime GAS HtmlService vs PWA Hosting -->
+  <script>
+    (function () {
+      var isGasOrigin =
+        location.hostname === 'script.google.com' ||
+        location.hostname.endsWith('.googleusercontent.com');
+      window.APOTEK_PWA_MODE = !isGasOrigin;
+      window.ApotekPwaAssetStatus = { config: 'PENDING', bridge: 'PENDING', updatedAt: Date.now() };
+    })();
+  </script>
+  <script
+    src="./pwa-config.js"
+    onload="window.ApotekPwaAssetStatus.config='LOADED';window.ApotekPwaAssetStatus.updatedAt=Date.now()"
+    onerror="window.ApotekPwaAssetStatus.config='FAILED';window.ApotekPwaAssetStatus.updatedAt=Date.now()">
+  </script>
+  <script
+    src="./api-bridge.js"
+    onload="window.ApotekPwaAssetStatus.bridge=(window.ApotekApiBridgeStatus&&window.ApotekApiBridgeStatus.state==='READY')?'READY':'LOADED_NOT_READY';window.ApotekPwaAssetStatus.updatedAt=Date.now()"
+    onerror="window.ApotekPwaAssetStatus.bridge='FAILED_TO_LOAD';window.ApotekPwaAssetStatus.updatedAt=Date.now()">
+  </script>
+</head>
+<body data-reset-token="">
+  <!-- Auth, Session Bootstrap & Password Reset Modals -->
+  <?!= include('tab_auth'); ?>
+
+  <!-- Kerangka Utama Aplikasi -->
+  <div id="app" class="app hidden">
+    <?!= include('tab_sidebar'); ?>
+
+    <main class="content">
+      <?!= include('tab_topbar'); ?>
+      <!-- Target Render Dinamis Semua Tab (Dashboard, Master, Pembelian, Kasir, Persediaan, Laporan, Admin Centers) -->
+      <div id="view"></div>
+    </main>
+  </div>
+
+  <!-- Global Modals, Toast, Custom Dialog & PWA Prompts -->
+  <?!= include('tab_modals'); ?>
+
+  <!-- Modular JavaScript Engine (urutan pemuatan terjaga) -->
+  <?!= include('js_global'); ?>
+  <?!= include('js_dashboard'); ?>
+  <?!= include('js_master'); ?>
+  <?!= include('js_pembelian'); ?>
+  <?!= include('js_kasir_penjualan'); ?>
+  <?!= include('js_persediaan'); ?>
+  <?!= include('js_laporan_config'); ?>
+  <?!= include('js_admin_centers'); ?>
+  <?!= include('js_pwa'); ?>
+</body>
+</html>

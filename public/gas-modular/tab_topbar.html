@@ -1,0 +1,33 @@
+<!-- Modul Topbar: Judul Halaman, Status Offline, Tombol Instal PWA, Notifikasi & Akun -->
+  <header class="top app-header sticky top-0 z-30 bg-white/80 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 py-3.5 transition-all"><div class="flex items-center justify-between gap-4" style="display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%"><div style="display:flex;align-items:center;gap:10px"><button class="mobile-menu-btn" aria-label="Buka menu" onclick="toggleMobileSidebar()"><i data-lucide="menu" aria-hidden="true"></i></button><div><h1 id="title" style="margin:0">Dashboard</h1><div class="muted" id="clock"></div><div id="offlineStatus" class="muted" aria-live="polite" style="font-size:12px;margin-top:3px"></div></div></div><div style="display:flex;align-items:center;gap:12px;flex:0 0 auto">
+  <button type="button" id="pwaInstallHeaderBtn" class="pwa-install-btn hidden" title="Instal aplikasi APOTEK SMART POS" aria-label="Instal Aplikasi"><span aria-hidden="true">⬇</span><span>Instal App</span></button>
+  <div class="top-notification" id="topNotification">
+    <button type="button" id="topNotificationButton" class="top-notification-trigger" aria-label="Notifikasi stok dan kedaluwarsa" aria-haspopup="true" aria-expanded="false" onclick="toggleTopNotification(event)">
+      <i data-lucide="bell" aria-hidden="true"></i><span id="topNotificationCount" class="top-notification-count" aria-live="polite" aria-label="Jumlah notifikasi" hidden>0</span>
+    </button>
+    <section id="topNotificationDropdown" class="top-notification-dropdown" aria-label="Peringatan Apotek" hidden>
+      <div class="top-notification-head"><strong>Peringatan Apotek</strong><span id="topNotificationSummary">Memuat notifikasi...</span></div>
+      <div id="topNotificationList" class="top-notification-list"><div class="top-notification-empty">Memuat notifikasi...</div></div>
+      <div class="top-notification-foot"><button type="button" onclick="openAllStockNotifications()">Lihat Semua di Daftar Persediaan →</button></div>
+    </section>
+  </div>
+  <div class="userbox">
+  <button type="button" id="userInfoButton" class="user-info-trigger" aria-label="Menu akun pengguna" aria-haspopup="true" aria-expanded="false" onclick="toggleUserDropdown(event)">
+    <span class="user-avatar" aria-hidden="true"><i data-lucide="user-round"></i></span>
+    <span class="user-info-text"><span id="userInfo"></span><small>Akun pengguna</small></span>
+    <i data-lucide="chevron-down" class="user-chevron" aria-hidden="true"></i>
+  </button>
+  <div id="userDropdown" class="user-dropdown hidden" role="menu" aria-labelledby="userInfoButton">
+    <div class="user-dropdown-account">
+      <div id="userDropdownName" class="user-dropdown-name">Administrator</div>
+      <div id="userDropdownUsername" class="user-dropdown-username">@admin</div>
+      <span id="userDropdownRole" class="user-dropdown-role">Peran: ADMIN</span>
+    </div>
+    <div class="user-dropdown-divider"></div>
+    <button type="button" role="menuitem" class="user-profile-item" onclick="closeUserDropdown();page('profilApotek')"><i data-lucide="building"></i><span>Profil Apotek</span></button>
+    <button type="button" role="menuitem" onclick="closeUserDropdown();changePassword()"><i data-lucide="key-round"></i><span>Ubah Password</span></button>
+    <div class="user-dropdown-divider"></div>
+    <button type="button" role="menuitem" class="user-logout-item" onclick="closeUserDropdown();doLogout()"><i data-lucide="log-out"></i><span>Keluar (Logout)</span></button>
+  </div>
+</div>
+</div></header>

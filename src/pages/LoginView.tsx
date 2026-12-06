@@ -1,0 +1,501 @@
+import React, {useEffect, useState} from 'react';
+import {
+  ArrowRight,
+  Code2,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  Moon,
+  Server,
+  ShieldCheck,
+  Sun,
+  X,
+} from 'lucide-react';
+import {useApotek} from '../context/ApotekContext';
+import {apotekApi} from '../services/apotekApi';
+import {isValidGasEndpoint} from '../services/security';
+import {HostingModularPage} from './HostingModularPage';
+
+export const LoginView: React.FC = () => {
+  const {
+    signIn,
+    isOnline,
+    darkMode,
+    toggleDarkMode,
+    showToast,
+    gasEndpoint,
+    updateGasEndpoint,
+  } = useApotek();
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [heroError, setHeroError] = useState(false);
+
+  const [showEndpointConfig, setShowEndpointConfig] = useState(false);
+  const [endpointDraft, setEndpointDraft] = useState(gasEndpoint);
+  const [endpointError, setEndpointError] = useState('');
+
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotStatus, setForgotStatus] = useState('');
+  const [forgotBusy, setForgotBusy] = useState(false);
+
+  const [resetToken, setResetToken] = useState('');
+  const [resetNewPass, setResetNewPass] = useState('');
+  const [resetConfirmPass, setResetConfirmPass] = useState('');
+  const [resetError, setResetError] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+
+  const [showExplorerDrawer, setShowExplorerDrawer] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const token = String(params.get('token') || '').trim();
+    if (token) {
+      setResetToken(token);
+      apotekApi.call('validatePasswordResetToken', token).catch((err: unknown) => {
+        setResetError(err instanceof Error ? err.message : 'Token reset tidak valid atau kedaluwarsa.');
+      });
+    }
+  }, []);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setSubmitting(true);
+    try {
+      await signIn(email, password);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveEndpoint = (e: React.FormEvent) => {
+    e.preventDefault();
+    setEndpointError('');
+    if (!isValidGasEndpoint(endpointDraft)) {
+      setEndpointError(
+        'URL harus berformat https://script.google.com/macros/s/<ID>/exec',
+      );
+      return;
+    }
+    try {
+      updateGasEndpoint(endpointDraft);
+      setShowEndpointConfig(false);
+    } catch (err) {
+      setEndpointError(err instanceof Error ? err.message : 'Gagal memperbarui endpoint.');
+    }
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotStatus('');
+    setForgotBusy(true);
+    try {
+      await apotekApi.call('requestPasswordReset', forgotEmail.trim());
+      setForgotStatus(
+        'Jika email terdaftar, tautan pemulihan telah dikirim. Periksa kotak masuk dan folder spam Anda.',
+      );
+    } catch (err) {
+      setForgotStatus(err instanceof Error ? err.message : 'Gagal mengirim permintaan reset.');
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetError('');
+    if (resetNewPass.length < 8) {
+      setResetError('Password baru minimal 8 karakter.');
+      return;
+    }
+    if (resetNewPass !== resetConfirmPass) {
+      setResetError('Konfirmasi password tidak cocok.');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      await apotekApi.call('completePasswordReset', resetToken, resetNewPass);
+      setResetToken('');
+      showToast('Password berhasil diperbarui. Silakan masuk dengan password baru.');
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : 'Gagal menyimpan password baru.');
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  if (showExplorerDrawer) {
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-4 py-3.5 backdrop-blur-md sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <img src="./icon.svg" alt="APOTEK SMART POS" className="h-8 w-8 rounded-lg" />
+              <span className="text-base font-bold tracking-tight whitespace-nowrap">
+                APOTEK · SMART POS
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowExplorerDrawer(false)}
+              className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-semibold text-white whitespace-nowrap hover:bg-cyan-800"
+            >
+              Kembali ke Halaman Login
+            </button>
+          </div>
+        </header>
+        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+          <HostingModularPage />
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col justify-center bg-slate-100 p-4 sm:p-6 lg:p-10 dark:bg-slate-950">
+      <div className="mx-auto grid w-full max-w-5xl grid-cols-1 items-stretch overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm lg:grid-cols-12 dark:border-slate-800 dark:bg-slate-900">
+        {/* Visual Hero Panel */}
+        <section className="relative flex min-h-[260px] flex-col justify-between overflow-hidden bg-slate-900 p-8 text-white lg:col-span-5 lg:min-h-[600px]">
+          {!heroError ? (
+            <img
+              src="./src/assets/images/pharmacy_login_interior_1796531196792.jpg"
+              alt="Interior apotek klinis modern"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroError(true)}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          ) : null}
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/35" />
+
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <img src="./icon.svg" alt="Logo APOTEK" className="h-9 w-9 rounded-xl" />
+              <span className="text-sm font-bold tracking-tight whitespace-nowrap">
+                APOTEK · SMART POS
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              aria-label="Ubah tema tampilan"
+              className="rounded-lg border border-white/20 bg-slate-950/40 p-2 text-slate-100 backdrop-blur-sm hover:bg-slate-950/60"
+            >
+              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+
+          <div className="relative z-10 mt-12 space-y-3">
+            <p className="text-xs font-semibold tracking-wide text-cyan-300">
+              Sistem Manajemen Apotek Terintegrasi
+            </p>
+            <h1 className="text-3xl leading-tight font-extrabold tracking-tight text-balance sm:text-4xl">
+              Kelola kasir, stok batch, dan laporan lebih presisi.
+            </h1>
+            <p className="max-w-sm text-sm leading-relaxed text-slate-200">
+              Antarmuka modern dengan token sesi di memori, dukungan kasir offline, serta
+              siap dijalankan langsung dari GitHub Pages.
+            </p>
+          </div>
+
+          <div className="relative z-10 mt-8 flex items-center justify-between gap-3 border-t border-white/15 pt-4 text-xs text-slate-300">
+            <span>{isOnline ? 'Koneksi jaringan aktif' : 'Mode offline siap'}</span>
+            <span>·</span>
+            <span>PWA Offline-Ready</span>
+          </div>
+        </section>
+
+        {/* Form Panel */}
+        <section className="flex flex-col justify-between p-6 sm:p-10 lg:col-span-7">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-cyan-700 dark:text-cyan-400">
+                Autentikasi Pengguna
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowExplorerDrawer(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-cyan-700 dark:text-slate-400 dark:hover:text-cyan-400"
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                <span>Arsitektur Modular &amp; Hosting GitHub</span>
+              </button>
+            </div>
+
+            <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              Masuk ke Akun Apotek
+            </h2>
+            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+              Gunakan email dan password yang terdaftar pada backend Google Apps Script Anda.
+            </p>
+
+            <form onSubmit={handleLoginSubmit} className="mt-7 space-y-4">
+              <div>
+                <label
+                  htmlFor="loginEmail"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Email Terdaftar
+                </label>
+                <div className="relative mt-1.5">
+                  <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="loginEmail"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="apoteker@apotekanda.com"
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-4 pl-10 text-sm text-slate-900 outline-none transition focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="loginPass"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotEmail(email);
+                      setForgotStatus('');
+                      setForgotOpen(true);
+                    }}
+                    className="text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
+                  >
+                    Lupa password?
+                  </button>
+                </div>
+                <div className="relative mt-1.5">
+                  <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="loginPass"
+                    type={showPass ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Masukkan password"
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-11 pl-10 text-sm text-slate-900 outline-none transition focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPass((p) => !p)}
+                    aria-label={showPass ? 'Sembunyikan password' : 'Tampilkan password'}
+                    className="absolute top-1/2 right-3 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
+                >
+                  {errorMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || !isOnline}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-cyan-800 disabled:opacity-50"
+              >
+                <span>{submitting ? 'Memverifikasi Sesi...' : 'Masuk ke Sistem'}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+          </div>
+
+          <div className="mt-8 space-y-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                <span>Token akses disimpan hanya di memori browser</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setEndpointDraft(gasEndpoint);
+                  setEndpointError('');
+                  setShowEndpointConfig((prev) => !prev);
+                }}
+                className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:text-cyan-700 dark:text-slate-300 dark:hover:text-cyan-400"
+              >
+                <Server className="h-3.5 w-3.5" />
+                <span>Endpoint Backend</span>
+              </button>
+            </div>
+
+            {showEndpointConfig && (
+              <form
+                onSubmit={handleSaveEndpoint}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-800/50"
+              >
+                <label
+                  htmlFor="gasEndpointInput"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  URL Web App Google Apps Script (HTTPS)
+                </label>
+                <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="gasEndpointInput"
+                    type="url"
+                    value={endpointDraft}
+                    onChange={(e) => setEndpointDraft(e.target.value)}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-800 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-slate-800 dark:bg-cyan-700 dark:hover:bg-cyan-800"
+                  >
+                    Simpan URL
+                  </button>
+                </div>
+                {endpointError && (
+                  <p className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">{endpointError}</p>
+                )}
+              </form>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Modal Lupa Password */}
+      {forgotOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                Reset Password
+              </h3>
+              <button
+                type="button"
+                onClick={() => setForgotOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Masukkan email terdaftar. Kami akan mengirimkan tautan pemulihan password melalui
+              server Apps Script.
+            </p>
+            <form onSubmit={handleForgotSubmit} className="mt-4 space-y-3">
+              <input
+                type="email"
+                required
+                value={forgotEmail}
+                onChange={(e) => setForgotEmail(e.target.value)}
+                placeholder="nama@email.com"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
+              />
+              {forgotStatus && (
+                <p className="rounded-lg bg-slate-100 p-2.5 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  {forgotStatus}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setForgotOpen(false)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="submit"
+                  disabled={forgotBusy}
+                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  {forgotBusy ? 'Mengirim...' : 'Kirim Tautan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Buat Password Baru dari URL ?token= */}
+      {resetToken && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Buat Password Baru
+            </h3>
+            <form onSubmit={handleResetPasswordSubmit} className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Password Baru (min. 8 karakter)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={resetNewPass}
+                  onChange={(e) => setResetNewPass(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Konfirmasi Password Baru
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={resetConfirmPass}
+                  onChange={(e) => setResetConfirmPass(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              {resetError && <p className="text-xs text-rose-600">{resetError}</p>}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setResetToken('')}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetBusy}
+                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  {resetBusy ? 'Menyimpan...' : 'Simpan Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
