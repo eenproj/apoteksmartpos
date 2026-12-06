@@ -73,6 +73,7 @@ interface ApotekContextValue {
   refreshNotifications: () => Promise<void>;
   gasEndpoint: string;
   updateGasEndpoint: (url: string) => void;
+  resetGasEndpoint: () => void;
 }
 
 const DEFAULT_RECEIPT_PREFS: ReceiptPrefs = {
@@ -328,6 +329,12 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     [showToast],
   );
 
+  const resetGasEndpoint = useCallback(() => {
+    apotekApi.resetEndpoint();
+    setGasEndpoint(apotekApi.getEndpoint());
+    showToast('Endpoint dikembalikan ke URL default aplikasi.');
+  }, [showToast]);
+
   const openStockWithPreset = useCallback((preset: StockFilterPreset) => {
     setStockPreset(preset);
     setActivePage('stok');
@@ -371,6 +378,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         refreshNotifications,
         gasEndpoint,
         updateGasEndpoint,
+        resetGasEndpoint,
       }}
     >
       {children}

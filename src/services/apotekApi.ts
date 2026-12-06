@@ -1,5 +1,6 @@
 import type {UserSession} from '../types/apotek';
 import {
+  DEFAULT_GAS_ENDPOINT,
   isTrustedGoogleOrigin,
   isValidGasEndpoint,
   resolveInitialGasEndpoint,
@@ -134,6 +135,15 @@ class ApotekSecureClient {
     this.endpoint = trimmed;
     try {
       localStorage.setItem('apotek_gas_endpoint_v1', trimmed);
+    } catch {
+      // Ignore storage failures
+    }
+  }
+
+  public resetEndpoint(): void {
+    this.endpoint = DEFAULT_GAS_ENDPOINT;
+    try {
+      localStorage.removeItem('apotek_gas_endpoint_v1');
     } catch {
       // Ignore storage failures
     }
@@ -288,7 +298,6 @@ class ApotekSecureClient {
       frame.tabIndex = -1;
       frame.style.cssText = 'position:absolute;width:1px;height:1px;left:-10000px;border:0';
 
-      let frameReady = false;
       let dispatched = false;
       const submitAttempt = () => {
         if (!navigator.onLine) return;
@@ -376,41 +385,53 @@ class ApotekSecureClient {
         postLoadTimer: null,
       });
 
-      frame.addEventListener('load', () => {
-        if (!frameReady) {
-          frameReady = true;
-          submitAttempt();
-          return;
-        }
-        if (!dispatched) return;
-        const entry = this.pending.get(requestId);
-        if (!entry || entry.responseAccepted) return;
-        if (entry.postLoadTimer) window.clearTimeout(entry.postLoadTimer);
-        entry.postLoadTimer = window.setTimeout(() => {
-          const current = this.pending.get(requestId);
-          if (!current || current.responseAccepted) return;
-          window.clearTimeout(current.timer);
-          if (current.retryTimer) window.clearTimeout(current.retryTimer);
-          this.pending.delete(requestId);
-          const cleanupTimer = window.setTimeout(() => {
-            this.lateWatches.delete(requestId);
-            frame.remove();
-          }, 12000);
-          this.lateWatches.set(requestId, {
-            expiresAt: Date.now() + 12000,
-            frame,
-            cleanupTimer,
-          });
-          reject(
-            new Error(
-              `Backend Apps Script merespons tanpa pesan gateway (kemungkinan origin "${window.location.origin}" belum didaftarkan / Forbidden). Jalankan configurePwaGatewayOrigins(['${window.location.origin}']) di Google Apps Script lalu coba lagi.`,
-            ),
-          );
-        }, 8000);
-      });
+      const attachResponseLoadListener = () => {
+        frame.addEventListener('load', () => {
+          if (!dispatched) return;
+          const entry = this.pending.get(requestId);
+          if (!entry || entry.responseAccepted) return;
+          if (entry.postLoadTimer) window.clearTimeout(entry.postLoadTimer);
+          entry.postLoadTimer = window.setTimeout(() => {
+            const current = this.pending.get(requestId);
+            if (!current || current.responseAccepted) return;
+            window.clearTimeout(current.timer);
+            if (current.retryTimer) window.clearTimeout(current.retryTimer);
+            this.pending.delete(requestId);
+            const cleanupTimer = window.setTimeout(() => {
+              this.lateWatches.delete(requestId);
+              frame.remove();
+            }, 12000);
+            this.lateWatches.set(requestId, {
+              expiresAt: Date.now() + 12000,
+              frame,
+              cleanupTimer,
+            });
+            const isEmbedded = typeof window !== 'undefined' && window.top !== window.self;
+            reject(
+              new Error(
+                isEmbedded
+                  ? `Aplikasi sedang dibuka di dalam iframe/preview sehingga balasan gateway (window.top.postMessage ke "${window.location.origin}") terblokir. Buka langsung di tab browser utama.`
+                  : `Backend Apps Script merespons tanpa pesan gateway (kemungkinan origin "${window.location.origin}" belum didaftarkan / Forbidden atau deployment lama). Pastikan setupPwaGatewayOrigin() sudah dijalankan lalu coba lagi.`,
+              ),
+            );
+          }, 20000);
+        });
+      };
 
-      document.body.appendChild(frame);
+      frame.addEventListener(
+        'load',
+        () => {
+          window.setTimeout(() => {
+            if (!this.pending.has(requestId)) return;
+            attachResponseLoadListener();
+            submitAttempt();
+          }, 0);
+        },
+        {once: true},
+      );
+
       frame.src = 'about:blank';
+      document.body.appendChild(frame);
     });
   }
 
