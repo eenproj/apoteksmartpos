@@ -3,17 +3,22 @@ import {
   AlertTriangle,
   Barcode,
   Camera,
+  CheckCircle2,
   CreditCard,
   Eye,
   Minus,
+  Pause,
+  Play,
   Plus,
   Printer,
   Receipt,
   RefreshCw,
+  Repeat,
   Search,
   ShoppingCart,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
 import {useApotek} from '../context/ApotekContext';
@@ -41,6 +46,49 @@ interface ExpiredCartIssue {
   ProdukID: string | number;
   NamaProduk?: string;
   Batches?: ExpiredBatchInfo[];
+}
+
+const MULTI_SCAN_STORAGE_KEY = 'apotek_kasir_multiscan_v1';
+const MULTI_SCAN_COOLDOWN_MS = 1600;
+
+interface ScanHistoryEntry {
+  id: string;
+  code: string;
+  name: string;
+  ok: boolean;
+  message: string;
+  time: string;
+}
+
+interface BarcodeLookupResult {
+  ok: boolean;
+  code: string;
+  productName?: string;
+  message: string;
+}
+
+function playScanBeep(ok: boolean) {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = ok ? 'sine' : 'triangle';
+    osc.frequency.value = ok ? 1320 : 320;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + (ok ? 0.09 : 0.14));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (ok ? 0.1 : 0.15));
+  } catch {
+    // Ignore audio restrictions
+  }
 }
 
 function parseExpiredCartIssue(error: unknown): ExpiredCartIssue[] | null {
@@ -115,10 +163,46 @@ export const KasirPage: React.FC = () => {
   const [expiredIssues, setExpiredIssues] = useState<ExpiredCartIssue[]>([]);
 
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [multiScanMode, setMultiScanMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(MULTI_SCAN_STORAGE_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [scanPaused, setScanPaused] = useState(false);
+  const [detectorSupported, setDetectorSupported] = useState(true);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [modalBarcodeInput, setModalBarcodeInput] = useState('');
+  const [scanHistory, setScanHistory] = useState<ScanHistoryEntry[]>([]);
+  const [lastScanFeedback, setLastScanFeedback] = useState<ScanHistoryEntry | null>(null);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const barcodeRef = useRef<HTMLInputElement | null>(null);
   const noResepRef = useRef<HTMLInputElement | null>(null);
+  const cartRef = useRef<CartItem[]>(cart);
+  cartRef.current = cart;
+
+  const cameraOpenRef = useRef(cameraOpen);
+  cameraOpenRef.current = cameraOpen;
+  const multiScanRef = useRef(multiScanMode);
+  multiScanRef.current = multiScanMode;
+  const scanPausedRef = useRef(scanPaused);
+  scanPausedRef.current = scanPaused;
+  const scanBusyRef = useRef(false);
+  const scanRafRef = useRef<number | null>(null);
+  const lastScannedRef = useRef<{code: string; at: number}>({code: '', at: 0});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MULTI_SCAN_STORAGE_KEY, String(multiScanMode));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [multiScanMode]);
 
   // Restore saved Kasir draft once per session/user
   useEffect(() => {
@@ -278,7 +362,7 @@ export const KasirPage: React.FC = () => {
   }, [loadRecent]);
 
   const addProductToCart = useCallback(
-    async (rawProduct: Product) => {
+    async (rawProduct: Product): Promise<{added: boolean; message: string}> => {
       let prod = rawProduct;
       if ((prod.Stok === undefined || prod.Stok === null) && isOnline) {
         try {
@@ -292,6 +376,15 @@ export const KasirPage: React.FC = () => {
       const pid = String(prod.ID);
       const stok = Number(prod.Stok ?? 0);
       const jenisObat = String(prod.JenisObat || 'Bebas');
+      const currentItem = cartRef.current.find((item) => item.ProdukID === pid);
+      const alreadyQty = currentItem ? currentItem.Qty : 0;
+      const requestedQty = alreadyQty + 1;
+
+      if (isOnline && stok > 0 && requestedQty > stok) {
+        const msg = `Stok ${prod.NamaProduk} hanya tersedia ${stok} unit.`;
+        showToast(msg, 'warning');
+        return {added: false, message: msg};
+      }
 
       if (jenisObat.toLowerCase() === 'keras' && jenisTransaksi !== 'Resep') {
         setJenisTransaksi('Resep');
@@ -299,15 +392,18 @@ export const KasirPage: React.FC = () => {
           `${prod.NamaProduk} termasuk Obat Keras. Jenis transaksi otomatis diubah menjadi Resep Dokter — lengkapi Nomor Resep.`,
           'warning',
         );
-        window.setTimeout(() => noResepRef.current?.focus(), 60);
+        if (!cameraOpenRef.current) {
+          window.setTimeout(() => noResepRef.current?.focus(), 60);
+        }
       }
 
+      let blockedByStock = false;
       setCart((prev) => {
         const idx = prev.findIndex((item) => item.ProdukID === pid);
-        const alreadyQty = idx >= 0 ? prev[idx].Qty : 0;
-        const nextQty = alreadyQty + 1;
+        const prevQty = idx >= 0 ? prev[idx].Qty : 0;
+        const nextQty = prevQty + 1;
         if (isOnline && stok > 0 && nextQty > stok) {
-          showToast(`Stok ${prod.NamaProduk} hanya tersedia ${stok} unit.`, 'warning');
+          blockedByStock = true;
           return prev;
         }
         if (idx >= 0) {
@@ -331,14 +427,26 @@ export const KasirPage: React.FC = () => {
         };
         return [...prev, entry];
       });
+
+      if (blockedByStock) {
+        const msg = `Stok ${prod.NamaProduk} hanya tersedia ${stok} unit.`;
+        showToast(msg, 'warning');
+        return {added: false, message: msg};
+      }
+      return {added: true, message: `${prod.NamaProduk} ditambahkan ke keranjang.`};
     },
     [isOnline, jenisTransaksi, setCart, showToast],
   );
 
   const handleBarcodeLookup = useCallback(
-    async (rawCode: string) => {
+    async (
+      rawCode: string,
+      options?: {skipFocusInput?: boolean},
+    ): Promise<BarcodeLookupResult> => {
       const code = rawCode.trim();
-      if (!code) return;
+      if (!code) {
+        return {ok: false, code: '', message: 'Barcode kosong.'};
+      }
       setBarcodeInput('');
 
       const localMatch = activeProducts.find(
@@ -347,14 +455,25 @@ export const KasirPage: React.FC = () => {
           String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase(),
       );
       if (localMatch) {
-        await addProductToCart(localMatch);
-        showToast(`${localMatch.NamaProduk} ditambahkan ke keranjang.`);
-        return;
+        const addRes = await addProductToCart(localMatch);
+        if (addRes.added) {
+          showToast(addRes.message);
+        }
+        if (!options?.skipFocusInput && !cameraOpenRef.current) {
+          barcodeRef.current?.focus();
+        }
+        return {
+          ok: addRes.added,
+          code,
+          productName: localMatch.NamaProduk,
+          message: addRes.message,
+        };
       }
 
       if (!isOnline) {
-        showToast(`Barcode "${code}" tidak ditemukan di cache lokal.`, 'warning');
-        return;
+        const msg = `Barcode "${code}" tidak ditemukan di cache lokal.`;
+        showToast(msg, 'warning');
+        return {ok: false, code, message: msg};
       }
 
       setLookupBusy(true);
@@ -364,40 +483,120 @@ export const KasirPage: React.FC = () => {
           code,
         );
         if (res?.found && res.product) {
-          await addProductToCart(res.product);
-          showToast(`${res.product.NamaProduk} ditambahkan ke keranjang.`);
-        } else {
-          showToast(`Produk dengan barcode "${code}" tidak ditemukan.`, 'warning');
+          const addRes = await addProductToCart(res.product);
+          if (addRes.added) {
+            showToast(addRes.message);
+          }
+          return {
+            ok: addRes.added,
+            code,
+            productName: res.product.NamaProduk,
+            message: addRes.message,
+          };
         }
+        const notFoundMsg = `Produk dengan barcode "${code}" tidak ditemukan.`;
+        showToast(notFoundMsg, 'warning');
+        return {ok: false, code, message: notFoundMsg};
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Gagal mencari barcode.', 'error');
+        const errMsg = err instanceof Error ? err.message : 'Gagal mencari barcode.';
+        showToast(errMsg, 'error');
+        return {ok: false, code, message: errMsg};
       } finally {
         setLookupBusy(false);
-        barcodeRef.current?.focus();
+        if (!options?.skipFocusInput && !cameraOpenRef.current) {
+          barcodeRef.current?.focus();
+        }
       }
     },
     [activeProducts, addProductToCart, isOnline, showToast],
   );
 
+  const handleBarcodeLookupRef = useRef(handleBarcodeLookup);
+  handleBarcodeLookupRef.current = handleBarcodeLookup;
+
   const stopCamera = useCallback(() => {
+    if (scanRafRef.current !== null) {
+      window.cancelAnimationFrame(scanRafRef.current);
+      scanRafRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    scanBusyRef.current = false;
+    setScanPaused(false);
+    setTorchSupported(false);
+    setTorchOn(false);
     setCameraOpen(false);
   }, []);
+
+  const recordScannerFeedback = useCallback((res: BarcodeLookupResult) => {
+    const entry: ScanHistoryEntry = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      code: res.code,
+      name: res.productName || res.code,
+      ok: res.ok,
+      message: res.message,
+      time: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    };
+    setLastScanFeedback(entry);
+    setScanHistory((prev) => [entry, ...prev].slice(0, 8));
+    playScanBeep(res.ok);
+    try {
+      navigator.vibrate?.(res.ok ? 40 : [40, 40, 40]);
+    } catch {
+      // Ignore vibration errors
+    }
+  }, []);
+
+  const toggleTorch = useCallback(async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{torch: next} as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      showToast('Lampu flash kamera tidak didukung di perangkat ini.', 'warning');
+      setTorchSupported(false);
+    }
+  }, [showToast, torchOn]);
 
   const startCameraScanner = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
       showToast('Browser tidak mendukung akses kamera.', 'error');
       return;
     }
+    setScanHistory([]);
+    setLastScanFeedback(null);
+    setModalBarcodeInput('');
+    setScanPaused(false);
+    setTorchOn(false);
+    setDetectorSupported(true);
+    lastScannedRef.current = {code: '', at: 0};
+    scanBusyRef.current = false;
     setCameraOpen(true);
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {facingMode: 'environment'},
       });
       streamRef.current = stream;
+
+      const track = stream.getVideoTracks()[0];
+      try {
+        const caps = track?.getCapabilities?.() as {torch?: boolean} | undefined;
+        setTorchSupported(Boolean(caps?.torch));
+      } catch {
+        setTorchSupported(false);
+      }
+
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
@@ -412,8 +611,9 @@ export const KasirPage: React.FC = () => {
       ).BarcodeDetector;
 
       if (!Detector) {
+        setDetectorSupported(false);
         showToast(
-          'Kamera aktif, tetapi browser tidak mendukung BarcodeDetector otomatis. Gunakan scanner USB atau ketik barcode.',
+          'Kamera aktif, tetapi browser tidak mendukung BarcodeDetector otomatis. Gunakan input manual di modal atau scanner USB.',
           'warning',
         );
         return;
@@ -424,29 +624,73 @@ export const KasirPage: React.FC = () => {
       });
       const scanFrame = async () => {
         if (!streamRef.current || !videoRef.current) return;
-        try {
-          const hits = await detector.detect(videoRef.current);
-          if (hits.length && hits[0].rawValue) {
-            const code = hits[0].rawValue;
-            stopCamera();
-            await handleBarcodeLookup(code);
-            return;
+        if (!scanPausedRef.current && !scanBusyRef.current) {
+          try {
+            const hits = await detector.detect(videoRef.current);
+            if (hits.length && hits[0].rawValue) {
+              const code = hits[0].rawValue.trim();
+              const now = Date.now();
+              const isSameWithinCooldown =
+                code.toLowerCase() === lastScannedRef.current.code.toLowerCase() &&
+                now - lastScannedRef.current.at < MULTI_SCAN_COOLDOWN_MS;
+              const isAnyTooFast = now - lastScannedRef.current.at < 450;
+
+              if (code && !isSameWithinCooldown && !isAnyTooFast) {
+                scanBusyRef.current = true;
+                lastScannedRef.current = {code, at: now};
+                try {
+                  if (!multiScanRef.current) {
+                    stopCamera();
+                    await handleBarcodeLookupRef.current(code);
+                    return;
+                  }
+                  const res = await handleBarcodeLookupRef.current(code, {skipFocusInput: true});
+                  recordScannerFeedback(res);
+                } finally {
+                  scanBusyRef.current = false;
+                }
+              }
+            }
+          } catch {
+            // Continue scanning frames
           }
-        } catch {
-          // Continue scanning frames
         }
-        window.requestAnimationFrame(() => void scanFrame());
+        if (streamRef.current) {
+          scanRafRef.current = window.requestAnimationFrame(() => void scanFrame());
+        }
       };
-      window.requestAnimationFrame(() => void scanFrame());
+      scanRafRef.current = window.requestAnimationFrame(() => void scanFrame());
     } catch (err) {
       stopCamera();
       showToast(err instanceof Error ? err.message : 'Izin kamera ditolak.', 'error');
     }
-  }, [handleBarcodeLookup, showToast, stopCamera]);
+  }, [recordScannerFeedback, showToast, stopCamera]);
+
+  const handleModalManualScanSubmit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const code = modalBarcodeInput.trim();
+      if (!code || scanBusyRef.current) return;
+      setModalBarcodeInput('');
+      scanBusyRef.current = true;
+      try {
+        if (!multiScanMode) {
+          stopCamera();
+          await handleBarcodeLookupRef.current(code);
+          return;
+        }
+        const res = await handleBarcodeLookupRef.current(code, {skipFocusInput: true});
+        recordScannerFeedback(res);
+      } finally {
+        scanBusyRef.current = false;
+      }
+    },
+    [modalBarcodeInput, multiScanMode, recordScannerFeedback, stopCamera],
+  );
 
   useEffect(() => () => stopCamera(), [stopCamera]);
 
-  // F2 shortcut to toggle camera scanner + HID USB barcode buffer listener
+  // F2 shortcut to toggle camera scanner, Escape to close, + HID USB barcode buffer listener
   useEffect(() => {
     if (isGudangViewOnly) return;
     let buffer = '';
@@ -457,6 +701,12 @@ export const KasirPage: React.FC = () => {
         e.preventDefault();
         if (cameraOpen) stopCamera();
         else void startCameraScanner();
+        return;
+      }
+
+      if (e.key === 'Escape' && cameraOpen) {
+        e.preventDefault();
+        stopCamera();
         return;
       }
 
@@ -959,17 +1209,34 @@ export const KasirPage: React.FC = () => {
                   Pemindai Barcode &amp; Katalog Obat
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Mendukung scanner USB/Bluetooth dan pintasan keyboard F2 untuk kamera.
+                  Mendukung scanner USB/Bluetooth, kamera multi-scan, dan pintasan keyboard F2.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => void startCameraScanner()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                <Camera className="h-3.5 w-3.5" />
-                <span>Pindai Kamera (F2)</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={multiScanMode}
+                  onClick={() => setMultiScanMode((v) => !v)}
+                  title="Tetap memindai beruntun tanpa menutup layar pemindai"
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                    multiScanMode
+                      ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
+                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  <span>Multi-Scan: {multiScanMode ? 'Aktif' : 'Mati'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void startCameraScanner()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>Pindai Kamera (F2)</span>
+                </button>
+              </div>
             </div>
 
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1558,23 +1825,227 @@ export const KasirPage: React.FC = () => {
       )}
 
       {cameraOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold">Pemindai Barcode Kamera</h3>
-              <button type="button" onClick={stopCamera} className="rounded-lg p-1 text-slate-400">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pemindai Barcode Kamera"
+        >
+          <div className="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300">
+                  <Camera className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Pemindai Barcode Kamera
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {cart.reduce((n, x) => n + x.Qty, 0)} item di keranjang ·{' '}
+                    <span className="font-mono font-semibold text-cyan-700 tabular-nums dark:text-cyan-400">
+                      {formatRupiah(totals.total)}
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={stopCamera}
+                aria-label="Tutup pemindai kamera"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <video
-              ref={videoRef}
-              playsInline
-              muted
-              className="mt-3 aspect-video w-full rounded-xl bg-slate-950 object-cover"
-            />
-            <p className="mt-2 text-xs text-slate-500">
-              Arahkan kamera ke barcode kemasan obat. Tekan F2 untuk menutup.
-            </p>
+
+            <div className="space-y-3 overflow-y-auto p-5">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/50">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                    <Repeat className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-400" />
+                    <span>Mode Multi-Scan</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {multiScanMode
+                      ? 'Aktif — tetap memindai beruntun tanpa menutup layar.'
+                      : 'Nonaktif — layar otomatis tertutup setelah 1 barcode terbaca.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={multiScanMode}
+                  onClick={() => setMultiScanMode((v) => !v)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                    multiScanMode ? 'bg-cyan-700' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                      multiScanMode ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="relative overflow-hidden rounded-xl bg-slate-950">
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  className="aspect-video w-full object-cover"
+                />
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div className="h-24 w-4/5 rounded-xl border-2 border-cyan-400/70 shadow-[0_0_0_9999px_rgba(2,6,23,0.28)]" />
+                </div>
+                <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 rounded-lg bg-slate-950/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      scanPaused ? 'bg-amber-400' : 'animate-pulse bg-emerald-400'
+                    }`}
+                  />
+                  <span>
+                    {!detectorSupported
+                      ? 'Kamera Aktif (Manual)'
+                      : scanPaused
+                        ? 'Pemindaian Dijeda'
+                        : multiScanMode
+                          ? 'Siap Multi-Scan'
+                          : 'Siap Pindai Tunggal'}
+                  </span>
+                </div>
+                {scanHistory.length > 0 && (
+                  <div className="absolute top-2.5 right-2.5 rounded-lg bg-slate-950/75 px-2.5 py-1 font-mono text-[11px] font-bold text-cyan-300 tabular-nums backdrop-blur-xs">
+                    {scanHistory.filter((h) => h.ok).length} terpindai
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {detectorSupported && (
+                  <button
+                    type="button"
+                    onClick={() => setScanPaused((p) => !p)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    {scanPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                    <span>{scanPaused ? 'Lanjut Pindai' : 'Jeda Kamera'}</span>
+                  </button>
+                )}
+                {torchSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleTorch()}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                      torchOn
+                        ? 'border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                        : 'border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    <span>{torchOn ? 'Flash Aktif' : 'Flash'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    lastScannedRef.current = {code: '', at: 0};
+                    showToast('Jeda duplikat direset, siap pindai ulang item yang sama.', 'info');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Pindai Ulang Item Sama</span>
+                </button>
+              </div>
+
+              {lastScanFeedback && (
+                <div
+                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs ${
+                    lastScanFeedback.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200'
+                      : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200'
+                  }`}
+                >
+                  {lastScanFeedback.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold">
+                      {lastScanFeedback.ok ? lastScanFeedback.name : `Barcode: ${lastScanFeedback.code}`}
+                    </div>
+                    <div className="text-[11px] opacity-90">{lastScanFeedback.message}</div>
+                  </div>
+                  <span className="font-mono text-[10px] opacity-75">{lastScanFeedback.time}</span>
+                </div>
+              )}
+
+              <form onSubmit={(e) => void handleModalManualScanSubmit(e)} className="flex gap-2">
+                <input
+                  type="text"
+                  value={modalBarcodeInput}
+                  onChange={(e) => setModalBarcodeInput(e.target.value)}
+                  placeholder="Atau ketik / tembak barcode manual..."
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={!modalBarcodeInput.trim() || lookupBusy}
+                  className="rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  Tambah
+                </button>
+              </form>
+
+              {scanHistory.length > 0 && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800">
+                  <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-bold text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                    Riwayat Pindai Sesi Ini ({scanHistory.length})
+                  </div>
+                  <div className="max-h-36 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+                    {scanHistory.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                            {item.ok ? item.name : item.code}
+                          </div>
+                          <div className="truncate font-mono text-[10px] text-slate-500">
+                            {item.code} · {item.ok ? '+1 ke keranjang' : item.message}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 font-mono text-[10px] font-bold ${
+                            item.ok ? 'text-emerald-600' : 'text-amber-600'
+                          }`}
+                        >
+                          {item.time}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/40">
+              <p className="text-[11px] text-slate-500">
+                Tekan <kbd className="rounded border border-slate-300 px-1 font-mono text-[10px] dark:border-slate-700">F2</kbd> atau{' '}
+                <kbd className="rounded border border-slate-300 px-1 font-mono text-[10px] dark:border-slate-700">Esc</kbd> untuk menutup.
+              </p>
+              <button
+                type="button"
+                onClick={stopCamera}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 dark:bg-cyan-700 dark:hover:bg-cyan-800"
+              >
+                Selesai &amp; Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}
