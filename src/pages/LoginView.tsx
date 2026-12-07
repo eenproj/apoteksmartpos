@@ -269,7 +269,7 @@ export const LoginView: React.FC = () => {
             </h1>
             <p className="max-w-sm text-sm leading-relaxed text-slate-200">
               Antarmuka modern dengan token sesi di memori, dukungan kasir offline, serta
-              siap dijalankan langsung dari GitHub Pages.
+              siap dijalankan langsung dari Perangkat Anda.
             </p>
           </div>
 
@@ -504,8 +504,7 @@ export const LoginView: React.FC = () => {
               </button>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              Masukkan email terdaftar. Kami akan mengirimkan tautan pemulihan password melalui
-              server Apps Script.
+              Masukkan email terdaftar. Kami akan mengirimkan tautan pemulihan password.
             </p>
             <form onSubmit={handleForgotSubmit} className="mt-4 space-y-3">
               <input
