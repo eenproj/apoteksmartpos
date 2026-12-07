@@ -1,22 +1,93 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
+  Barcode,
+  Camera,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardList,
   Download,
   FileSpreadsheet,
   MapPin,
+  Minus,
+  Pause,
+  Play,
+  Plus,
   PowerOff,
+  RefreshCw,
+  Repeat,
   Search,
   ShoppingBag,
+  Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {exportRowsToCsv, formatDateID, formatRupiah, todayInputDate} from '../services/security';
-import type {PaginatedResult, StockBatch} from '../types/apotek';
+import type {PaginatedResult, Product, StockBatch} from '../types/apotek';
+
+const OPNAME_MULTISCAN_KEY = 'apotek_opname_multiscan_v1';
+const OPNAME_SCAN_MODE_KEY = 'apotek_opname_scan_mode_v1';
+const OPNAME_DRAFT_KEY = 'apotek_opname_scan_draft_v1';
+const OPNAME_SCAN_COOLDOWN_MS = 1600;
+
+type OpnameScanCountMode = 'increment' | 'inspect';
+
+interface OpnameScanSessionRow {
+  key: string;
+  ProdukID: string;
+  KodeProduk: string;
+  Barcode: string;
+  NamaProduk: string;
+  Satuan: string;
+  NoBatch: string;
+  QtySistem: number;
+  QtyFisik: number;
+  Expired: string;
+  Catatan: string;
+  lastScannedAt: number;
+}
+
+interface OpnameCameraFeedback {
+  id: string;
+  ok: boolean;
+  code: string;
+  name: string;
+  batch: string;
+  qtySistem: number;
+  qtyFisik: number;
+  selisih: number;
+  message: string;
+  time: string;
+}
+
+function playOpnameScanBeep(ok: boolean) {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = ok ? 'sine' : 'triangle';
+    osc.frequency.value = ok ? 1320 : 320;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + (ok ? 0.09 : 0.14));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (ok ? 0.1 : 0.15));
+  } catch {
+    // Ignore audio restrictions
+  }
+}
 
 interface OpnameImportRow {
   ProdukID: string;
@@ -62,6 +133,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
     ProdukID: string;
     NamaProduk: string;
     NoBatch: string;
+    QtySistem: number;
     QtyFisik: string;
     Expired: string;
     Catatan: string;
@@ -79,6 +151,73 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
   const [importRows, setImportRows] = useState<OpnameImportRow[]>([]);
   const [importBusy, setImportBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Opname Barcode Scanner & Session Comparison State
+  const [opInventory, setOpInventory] = useState<StockBatch[]>([]);
+  const [opInvLoading, setOpInvLoading] = useState(false);
+  const [opBarcodeInput, setOpBarcodeInput] = useState('');
+  const [opLookupBusy, setOpLookupBusy] = useState(false);
+  const [opScanCountMode, setOpScanCountMode] = useState<OpnameScanCountMode>(() => {
+    try {
+      return localStorage.getItem(OPNAME_SCAN_MODE_KEY) === 'inspect' ? 'inspect' : 'increment';
+    } catch {
+      return 'increment';
+    }
+  });
+  const [opScanItems, setOpScanItems] = useState<OpnameScanSessionRow[]>(() => {
+    try {
+      const raw = localStorage.getItem(OPNAME_DRAFT_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [opScanFilter, setOpScanFilter] = useState<'all' | 'diff' | 'match'>('all');
+  const [opScanPosting, setOpScanPosting] = useState(false);
+  const [opLastScannedKey, setOpLastScannedKey] = useState('');
+
+  // Opname Camera Modal State
+  const [opCameraOpen, setOpCameraOpen] = useState(false);
+  const [opMultiScan, setOpMultiScan] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(OPNAME_MULTISCAN_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [opScanPaused, setOpScanPaused] = useState(false);
+  const [opDetectorSupported, setOpDetectorSupported] = useState(true);
+  const [opTorchSupported, setOpTorchSupported] = useState(false);
+  const [opTorchOn, setOpTorchOn] = useState(false);
+  const [opModalBarcodeInput, setOpModalBarcodeInput] = useState('');
+  const [opCameraFeedback, setOpCameraFeedback] = useState<OpnameCameraFeedback | null>(null);
+  const [opCameraHistory, setOpCameraHistory] = useState<OpnameCameraFeedback[]>([]);
+
+  const opBarcodeRef = useRef<HTMLInputElement | null>(null);
+  const opQtyRef = useRef<HTMLInputElement | null>(null);
+  const opVideoRef = useRef<HTMLVideoElement | null>(null);
+  const opStreamRef = useRef<MediaStream | null>(null);
+  const opScanRafRef = useRef<number | null>(null);
+  const opScanBusyRef = useRef(false);
+  const opLastCamReadRef = useRef<{code: string; at: number}>({code: '', at: 0});
+  const opWedgeKeyTimerRef = useRef<number>(0);
+  const opWedgeKeyCountRef = useRef<number>(0);
+
+  const opCameraOpenRef = useRef(opCameraOpen);
+  opCameraOpenRef.current = opCameraOpen;
+  const opMultiScanRef = useRef(opMultiScan);
+  opMultiScanRef.current = opMultiScan;
+  const opScanPausedRef = useRef(opScanPaused);
+  opScanPausedRef.current = opScanPaused;
+  const opScanCountModeRef = useRef(opScanCountMode);
+  opScanCountModeRef.current = opScanCountMode;
+  const opScanItemsRef = useRef(opScanItems);
+  opScanItemsRef.current = opScanItems;
+  const opInventoryRef = useRef(opInventory);
+  opInventoryRef.current = opInventory;
 
   // Opname history
   const [showOpHistory, setShowOpHistory] = useState(true);
@@ -156,6 +295,19 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
     if (mode === 'stok') void loadInventory(1);
   }, [mode, loadInventory]);
 
+  const loadOpnameInventory = useCallback(async () => {
+    if (mode !== 'opname') return;
+    setOpInvLoading(true);
+    try {
+      const res = await apotekApi.call<StockBatch[]>('getInventory');
+      setOpInventory(Array.isArray(res) ? res : []);
+    } catch {
+      // Fall back to master product totals when offline or restricted
+    } finally {
+      setOpInvLoading(false);
+    }
+  }, [mode]);
+
   const loadOpnameHistory = useCallback(async () => {
     if (mode !== 'opname') return;
     setOpHistLoading(true);
@@ -170,8 +322,717 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
   }, [mode]);
 
   useEffect(() => {
-    if (mode === 'opname') void loadOpnameHistory();
-  }, [mode, loadOpnameHistory]);
+    if (mode === 'opname') {
+      void loadOpnameInventory();
+      void loadOpnameHistory();
+    }
+  }, [mode, loadOpnameInventory, loadOpnameHistory]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OPNAME_MULTISCAN_KEY, String(opMultiScan));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [opMultiScan]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OPNAME_SCAN_MODE_KEY, opScanCountMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [opScanCountMode]);
+
+  useEffect(() => {
+    try {
+      if (opScanItems.length === 0) {
+        localStorage.removeItem(OPNAME_DRAFT_KEY);
+      } else {
+        localStorage.setItem(OPNAME_DRAFT_KEY, JSON.stringify(opScanItems));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [opScanItems]);
+
+  const opProductsById = useMemo(
+    () => new Map((data?.master?.produk || []).map((p) => [String(p.ID), p])),
+    [data],
+  );
+
+  const opBatchesByProduct = useMemo(() => {
+    const map = new Map<string, StockBatch[]>();
+    opInventory.forEach((b) => {
+      const pid = String(b.ProdukID || '');
+      if (!pid) return;
+      const list = map.get(pid) || [];
+      list.push(b);
+      map.set(pid, list);
+    });
+    map.forEach((list) => {
+      list.sort((a, b) => {
+        const qa = Number(a.Qty || 0) > 0 ? 0 : 1;
+        const qb = Number(b.Qty || 0) > 0 ? 0 : 1;
+        if (qa !== qb) return qa - qb;
+        return String(a.Expired || '9999-12-31').localeCompare(String(b.Expired || '9999-12-31'));
+      });
+    });
+    return map;
+  }, [opInventory]);
+
+  const getBatchSystemStock = useCallback(
+    (productId: string, batchNo: string): {qty: number; matchedBatch: StockBatch | null; productTotal: number} => {
+      const pid = String(productId || '');
+      const cleanBatch = batchNo.trim().toLowerCase();
+      const batches = opBatchesByProduct.get(pid) || [];
+      const matched = cleanBatch
+        ? batches.find((b) => String(b.NoBatch || '').trim().toLowerCase() === cleanBatch) || null
+        : null;
+      const prodTotal =
+        batches.length > 0
+          ? batches.reduce((sum, b) => sum + Number(b.Qty || 0), 0)
+          : Number(opProductsById.get(pid)?.Stok ?? 0);
+      if (matched) {
+        return {qty: Number(matched.Qty || 0), matchedBatch: matched, productTotal: prodTotal};
+      }
+      if (!cleanBatch) {
+        return {qty: prodTotal, matchedBatch: null, productTotal: prodTotal};
+      }
+      return {
+        qty: batches.length === 0 && cleanBatch === 'default' ? prodTotal : 0,
+        matchedBatch: null,
+        productTotal: prodTotal,
+      };
+    },
+    [opBatchesByProduct, opProductsById],
+  );
+
+  const selectedOpProduct = useMemo(
+    () => (opProdId ? opProductsById.get(String(opProdId)) || null : null),
+    [opProdId, opProductsById],
+  );
+
+  const selectedOpProductBatches = useMemo(
+    () => (opProdId ? opBatchesByProduct.get(String(opProdId)) || [] : []),
+    [opProdId, opBatchesByProduct],
+  );
+
+  const selectedOpSystemCheck = useMemo(() => {
+    if (!opProdId) return null;
+    const info = getBatchSystemStock(opProdId, opBatch);
+    const hasFisik = opQty !== '' && Number.isFinite(Number(opQty));
+    const fisikNum = hasFisik ? Number(opQty) : 0;
+    return {
+      ...info,
+      hasFisik,
+      fisikNum,
+      selisih: hasFisik ? fisikNum - info.qty : 0,
+    };
+  }, [opProdId, opBatch, opQty, getBatchSystemStock]);
+
+  const handleOpProdChange = useCallback(
+    (nextProdId: string) => {
+      setOpProdId(nextProdId);
+      if (!nextProdId) {
+        setOpBatch('');
+        setOpExpired('');
+        return;
+      }
+      const batches = opBatchesByProduct.get(String(nextProdId)) || [];
+      if (batches.length > 0) {
+        const primary = batches[0];
+        setOpBatch(primary.NoBatch || 'DEFAULT');
+        setOpExpired(primary.Expired ? String(primary.Expired).slice(0, 10) : '');
+      } else {
+        setOpBatch('DEFAULT');
+        setOpExpired('');
+      }
+    },
+    [opBatchesByProduct],
+  );
+
+  const opScanSummary = useMemo(() => {
+    let matchCount = 0;
+    let surplusCount = 0;
+    let shortageCount = 0;
+    let surplusQty = 0;
+    let shortageQty = 0;
+    opScanItems.forEach((item) => {
+      const diff = Number(item.QtyFisik) - Number(item.QtySistem);
+      if (diff === 0) matchCount += 1;
+      else if (diff > 0) {
+        surplusCount += 1;
+        surplusQty += diff;
+      } else {
+        shortageCount += 1;
+        shortageQty += diff;
+      }
+    });
+    return {
+      total: opScanItems.length,
+      matchCount,
+      surplusCount,
+      shortageCount,
+      diffCount: surplusCount + shortageCount,
+      surplusQty,
+      shortageQty,
+    };
+  }, [opScanItems]);
+
+  const filteredOpScanItems = useMemo(() => {
+    if (opScanFilter === 'diff') {
+      return opScanItems.filter((x) => Number(x.QtyFisik) - Number(x.QtySistem) !== 0);
+    }
+    if (opScanFilter === 'match') {
+      return opScanItems.filter((x) => Number(x.QtyFisik) - Number(x.QtySistem) === 0);
+    }
+    return opScanItems;
+  }, [opScanItems, opScanFilter]);
+
+  const handleOpnameBarcodeScan = useCallback(
+    async (
+      rawCode: string,
+      options?: {source?: 'camera' | 'hid' | 'manual'; focusQtyWhenInspect?: boolean},
+    ): Promise<OpnameCameraFeedback> => {
+      const code = rawCode.trim();
+      const timeStr = new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      if (!code) {
+        return {
+          id: `${Date.now()}`,
+          ok: false,
+          code: '',
+          name: '',
+          batch: '',
+          qtySistem: 0,
+          qtyFisik: 0,
+          selisih: 0,
+          message: 'Barcode kosong.',
+          time: timeStr,
+        };
+      }
+      setOpBarcodeInput('');
+
+      // Check if code matches a batch on the currently selected product first
+      if (opProdId) {
+        const curBatches = opBatchesByProduct.get(String(opProdId)) || [];
+        const matchedBatchOnly = curBatches.find(
+          (b) => String(b.NoBatch || '').trim().toLowerCase() === code.toLowerCase(),
+        );
+        if (matchedBatchOnly) {
+          const curProd = opProductsById.get(String(opProdId));
+          if (curProd) {
+            const batchName = matchedBatchOnly.NoBatch || 'DEFAULT';
+            const sysQty = Number(matchedBatchOnly.Qty || 0);
+            const expStr = matchedBatchOnly.Expired ? String(matchedBatchOnly.Expired).slice(0, 10) : '';
+            setOpBatch(batchName);
+            setOpExpired(expStr);
+            const rowKey = `${String(curProd.ID)}|${batchName.toLowerCase()}`;
+            const existingRow = opScanItemsRef.current.find((r) => r.key === rowKey);
+            const nextFisik =
+              opScanCountModeRef.current === 'increment'
+                ? (existingRow ? existingRow.QtyFisik : 0) + 1
+                : existingRow
+                  ? existingRow.QtyFisik
+                  : sysQty;
+            setOpQty(String(nextFisik));
+            setOpScanItems((prev) => {
+              const idx = prev.findIndex((r) => r.key === rowKey);
+              const nextEntry: OpnameScanSessionRow = {
+                key: rowKey,
+                ProdukID: String(curProd.ID),
+                KodeProduk: curProd.KodeProduk,
+                Barcode: curProd.Barcode || '',
+                NamaProduk: curProd.NamaProduk,
+                Satuan: curProd.Satuan || '',
+                NoBatch: batchName,
+                QtySistem: sysQty,
+                QtyFisik: nextFisik,
+                Expired: expStr,
+                Catatan: existingRow?.Catatan || 'Opname Barcode Scanner',
+                lastScannedAt: Date.now(),
+              };
+              if (idx >= 0) {
+                const copy = [...prev];
+                copy[idx] = nextEntry;
+                return copy;
+              }
+              return [nextEntry, ...prev];
+            });
+            setOpLastScannedKey(rowKey);
+            const diff = nextFisik - sysQty;
+            const msg = `Batch ${batchName} dipilih · Sistem ${sysQty}, Fisik ${nextFisik}`;
+            showToast(`${curProd.NamaProduk} (${batchName}): ${msg}`);
+            return {
+              id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              ok: true,
+              code,
+              name: curProd.NamaProduk,
+              batch: batchName,
+              qtySistem: sysQty,
+              qtyFisik: nextFisik,
+              selisih: diff,
+              message: msg,
+              time: timeStr,
+            };
+          }
+        }
+      }
+
+      const allProds = data?.master?.produk || [];
+      let prod: Product | undefined =
+        allProds.find(
+          (p) =>
+            String(p.Barcode || '').trim().toLowerCase() === code.toLowerCase() ||
+            String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase(),
+        ) ||
+        allProds.find((p) => String(p.ID) === code);
+
+      if (!prod && navigator.onLine) {
+        setOpLookupBusy(true);
+        try {
+          const foundList = await apotekApi.call<Product[]>('getProductSearch', code);
+          if (Array.isArray(foundList) && foundList.length > 0) {
+            prod =
+              foundList.find(
+                (p) =>
+                  String(p.Barcode || '').trim().toLowerCase() === code.toLowerCase() ||
+                  String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase(),
+              ) || (foundList.length === 1 ? foundList[0] : undefined);
+          }
+        } catch {
+          // Non-blocking fallback
+        } finally {
+          setOpLookupBusy(false);
+        }
+      }
+
+      if (!prod) {
+        const msg = `Barcode/Kode "${code}" tidak ditemukan di master produk.`;
+        showToast(msg, 'warning');
+        if (options?.source !== 'camera' && !opCameraOpenRef.current) {
+          opBarcodeRef.current?.focus();
+        }
+        return {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          ok: false,
+          code,
+          name: code,
+          batch: '-',
+          qtySistem: 0,
+          qtyFisik: 0,
+          selisih: 0,
+          message: msg,
+          time: timeStr,
+        };
+      }
+
+      const pid = String(prod.ID);
+      let prodBatches = opBatchesByProduct.get(pid) || [];
+      if (prodBatches.length === 0 && navigator.onLine && opInventoryRef.current.length === 0) {
+        try {
+          const inv = await apotekApi.call<StockBatch[]>('getInventory');
+          if (Array.isArray(inv)) {
+            setOpInventory(inv);
+            prodBatches = inv.filter((b) => String(b.ProdukID || '') === pid);
+          }
+        } catch {
+          // Fall back to product total stock
+        }
+      }
+
+      const chosenBatch = prodBatches[0] || null;
+      const batchNo = chosenBatch?.NoBatch?.trim() || 'DEFAULT';
+      const sysQty = chosenBatch
+        ? Number(chosenBatch.Qty || 0)
+        : Number(prod.Stok ?? 0);
+      const expStr = chosenBatch?.Expired ? String(chosenBatch.Expired).slice(0, 10) : '';
+      const rowKey = `${pid}|${batchNo.toLowerCase()}`;
+
+      const existingRow = opScanItemsRef.current.find((r) => r.key === rowKey);
+      const nextFisik =
+        opScanCountModeRef.current === 'increment'
+          ? (existingRow ? existingRow.QtyFisik : 0) + 1
+          : existingRow
+            ? existingRow.QtyFisik
+            : sysQty;
+
+      setOpProdId(pid);
+      setOpBatch(batchNo);
+      setOpExpired(expStr);
+      setOpQty(String(nextFisik));
+      if (!opNote) setOpNote('Opname Barcode Scanner');
+
+      setOpScanItems((prev) => {
+        const idx = prev.findIndex((r) => r.key === rowKey);
+        const nextEntry: OpnameScanSessionRow = {
+          key: rowKey,
+          ProdukID: pid,
+          KodeProduk: prod.KodeProduk,
+          Barcode: prod.Barcode || '',
+          NamaProduk: prod.NamaProduk,
+          Satuan: prod.Satuan || '',
+          NoBatch: batchNo,
+          QtySistem: sysQty,
+          QtyFisik: nextFisik,
+          Expired: expStr,
+          Catatan: existingRow?.Catatan || 'Opname Barcode Scanner',
+          lastScannedAt: Date.now(),
+        };
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = nextEntry;
+          return copy;
+        }
+        return [nextEntry, ...prev];
+      });
+      setOpLastScannedKey(rowKey);
+
+      const diff = nextFisik - sysQty;
+      const diffText = diff === 0 ? 'Cocok (0)' : diff > 0 ? `+${diff} Lebih` : `${diff} Kurang`;
+      const msg = `Sistem: ${sysQty} · Fisik: ${nextFisik} · Selisih: ${diffText}`;
+      showToast(`${prod.NamaProduk} [${batchNo}] — ${msg}`);
+
+      if (options?.source !== 'camera' && !opCameraOpenRef.current) {
+        if (options?.focusQtyWhenInspect && opScanCountModeRef.current === 'inspect') {
+          window.setTimeout(() => {
+            opQtyRef.current?.focus();
+            opQtyRef.current?.select();
+          }, 50);
+        } else {
+          opBarcodeRef.current?.focus();
+        }
+      }
+
+      return {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        ok: true,
+        code,
+        name: prod.NamaProduk,
+        batch: batchNo,
+        qtySistem: sysQty,
+        qtyFisik: nextFisik,
+        selisih: diff,
+        message: msg,
+        time: timeStr,
+      };
+    },
+    [data, opBatchesByProduct, opNote, opProdId, opProductsById, showToast],
+  );
+
+  const handleOpnameBarcodeScanRef = useRef(handleOpnameBarcodeScan);
+  handleOpnameBarcodeScanRef.current = handleOpnameBarcodeScan;
+
+  const stopOpnameCamera = useCallback(() => {
+    if (opScanRafRef.current !== null) {
+      window.cancelAnimationFrame(opScanRafRef.current);
+      opScanRafRef.current = null;
+    }
+    if (opStreamRef.current) {
+      opStreamRef.current.getTracks().forEach((t) => t.stop());
+      opStreamRef.current = null;
+    }
+    opScanBusyRef.current = false;
+    setOpScanPaused(false);
+    setOpTorchSupported(false);
+    setOpTorchOn(false);
+    setOpCameraOpen(false);
+  }, []);
+
+  const recordOpCameraFeedback = useCallback((fb: OpnameCameraFeedback) => {
+    setOpCameraFeedback(fb);
+    setOpCameraHistory((prev) => [fb, ...prev].slice(0, 8));
+    playOpnameScanBeep(fb.ok);
+    try {
+      navigator.vibrate?.(fb.ok ? 40 : [40, 40, 40]);
+    } catch {
+      // Ignore vibration errors
+    }
+  }, []);
+
+  const toggleOpTorch = useCallback(async () => {
+    const track = opStreamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    const next = !opTorchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{torch: next} as MediaTrackConstraintSet],
+      });
+      setOpTorchOn(next);
+    } catch {
+      showToast('Lampu flash kamera tidak didukung di perangkat ini.', 'warning');
+      setOpTorchSupported(false);
+    }
+  }, [opTorchOn, showToast]);
+
+  const startOpnameCamera = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('Browser tidak mendukung akses kamera.', 'error');
+      return;
+    }
+    setOpCameraFeedback(null);
+    setOpCameraHistory([]);
+    setOpModalBarcodeInput('');
+    setOpScanPaused(false);
+    setOpTorchOn(false);
+    setOpDetectorSupported(true);
+    opLastCamReadRef.current = {code: '', at: 0};
+    opScanBusyRef.current = false;
+    setOpCameraOpen(true);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {facingMode: 'environment'},
+      });
+      opStreamRef.current = stream;
+
+      const track = stream.getVideoTracks()[0];
+      try {
+        const caps = track?.getCapabilities?.() as {torch?: boolean} | undefined;
+        setOpTorchSupported(Boolean(caps?.torch));
+      } catch {
+        setOpTorchSupported(false);
+      }
+
+      if (opVideoRef.current) {
+        opVideoRef.current.srcObject = stream;
+        await opVideoRef.current.play();
+      }
+
+      const Detector = (
+        window as unknown as {
+          BarcodeDetector?: new (opts: {formats: string[]}) => {
+            detect: (src: HTMLVideoElement) => Promise<Array<{rawValue: string}>>;
+          };
+        }
+      ).BarcodeDetector;
+
+      if (!Detector) {
+        setOpDetectorSupported(false);
+        showToast(
+          'Kamera aktif, tetapi browser tidak mendukung BarcodeDetector otomatis. Gunakan input manual atau scanner Bluetooth/PDA.',
+          'warning',
+        );
+        return;
+      }
+
+      const detector = new Detector({
+        formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'qr_code', 'upc_a', 'itf'],
+      });
+
+      const scanFrame = async () => {
+        if (!opStreamRef.current || !opVideoRef.current) return;
+        if (!opScanPausedRef.current && !opScanBusyRef.current) {
+          try {
+            const hits = await detector.detect(opVideoRef.current);
+            if (hits.length && hits[0].rawValue) {
+              const code = hits[0].rawValue.trim();
+              const now = Date.now();
+              const isSameWithinCooldown =
+                code.toLowerCase() === opLastCamReadRef.current.code.toLowerCase() &&
+                now - opLastCamReadRef.current.at < OPNAME_SCAN_COOLDOWN_MS;
+              const isAnyTooFast = now - opLastCamReadRef.current.at < 450;
+
+              if (code && !isSameWithinCooldown && !isAnyTooFast) {
+                opScanBusyRef.current = true;
+                opLastCamReadRef.current = {code, at: now};
+                try {
+                  if (!opMultiScanRef.current) {
+                    stopOpnameCamera();
+                    const res = await handleOpnameBarcodeScanRef.current(code, {
+                      source: 'camera',
+                      focusQtyWhenInspect: true,
+                    });
+                    playOpnameScanBeep(res.ok);
+                    return;
+                  }
+                  const res = await handleOpnameBarcodeScanRef.current(code, {source: 'camera'});
+                  recordOpCameraFeedback(res);
+                } finally {
+                  opScanBusyRef.current = false;
+                }
+              }
+            }
+          } catch {
+            // Continue scanning frames
+          }
+        }
+        if (opStreamRef.current) {
+          opScanRafRef.current = window.requestAnimationFrame(() => void scanFrame());
+        }
+      };
+      opScanRafRef.current = window.requestAnimationFrame(() => void scanFrame());
+    } catch (err) {
+      stopOpnameCamera();
+      showToast(err instanceof Error ? err.message : 'Izin kamera ditolak.', 'error');
+    }
+  }, [recordOpCameraFeedback, showToast, stopOpnameCamera]);
+
+  const handleOpModalManualSubmit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const code = opModalBarcodeInput.trim();
+      if (!code || opScanBusyRef.current) return;
+      setOpModalBarcodeInput('');
+      opScanBusyRef.current = true;
+      try {
+        if (!opMultiScan) {
+          stopOpnameCamera();
+          const res = await handleOpnameBarcodeScanRef.current(code, {
+            source: 'manual',
+            focusQtyWhenInspect: true,
+          });
+          playOpnameScanBeep(res.ok);
+          return;
+        }
+        const res = await handleOpnameBarcodeScanRef.current(code, {source: 'camera'});
+        recordOpCameraFeedback(res);
+      } finally {
+        opScanBusyRef.current = false;
+      }
+    },
+    [opModalBarcodeInput, opMultiScan, recordOpCameraFeedback, stopOpnameCamera],
+  );
+
+  useEffect(() => {
+    if (mode !== 'opname') {
+      stopOpnameCamera();
+    }
+  }, [mode, stopOpnameCamera]);
+
+  useEffect(() => () => stopOpnameCamera(), [stopOpnameCamera]);
+
+  // F2 camera toggle, Escape close, + global USB/Bluetooth/PDA keyboard wedge listener in Opname mode
+  useEffect(() => {
+    if (mode !== 'opname') return;
+    let buffer = '';
+    let lastTick = 0;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        if (opCameraOpenRef.current) stopOpnameCamera();
+        else void startOpnameCamera();
+        return;
+      }
+
+      if (e.key === 'Escape' && opCameraOpenRef.current) {
+        e.preventDefault();
+        stopOpnameCamera();
+        return;
+      }
+
+      const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+      const isFocusedInput =
+        activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select';
+      if (isFocusedInput) return;
+
+      const now = Date.now();
+      if (now - lastTick > 100) buffer = '';
+      lastTick = now;
+
+      if ((e.key === 'Enter' || e.key === 'Tab') && buffer.length >= 3) {
+        e.preventDefault();
+        const scanned = buffer;
+        buffer = '';
+        void handleOpnameBarcodeScanRef.current(scanned, {
+          source: 'hid',
+          focusQtyWhenInspect: true,
+        });
+        return;
+      }
+
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        buffer += e.key;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode, startOpnameCamera, stopOpnameCamera]);
+
+  const updateScanRowQty = useCallback((rowKey: string, nextQty: number) => {
+    const cleanQty = Math.max(0, Number.isFinite(nextQty) ? nextQty : 0);
+    setOpScanItems((prev) =>
+      prev.map((row) => (row.key === rowKey ? {...row, QtyFisik: cleanQty} : row)),
+    );
+  }, []);
+
+  const updateScanRowBatch = useCallback(
+    (rowKey: string, nextBatchNo: string) => {
+      setOpScanItems((prev) => {
+        const target = prev.find((r) => r.key === rowKey);
+        if (!target) return prev;
+        const cleanBatch = nextBatchNo.trim() || 'DEFAULT';
+        const newKey = `${target.ProdukID}|${cleanBatch.toLowerCase()}`;
+        if (newKey !== rowKey && prev.some((r) => r.key === newKey)) {
+          showToast(
+            `Batch ${cleanBatch} untuk ${target.NamaProduk} sudah ada di daftar scan.`,
+            'warning',
+          );
+          return prev;
+        }
+        const info = getBatchSystemStock(target.ProdukID, cleanBatch);
+        return prev.map((r) =>
+          r.key === rowKey
+            ? {
+                ...r,
+                key: newKey,
+                NoBatch: cleanBatch,
+                QtySistem: info.qty,
+                Expired: info.matchedBatch?.Expired
+                  ? String(info.matchedBatch.Expired).slice(0, 10)
+                  : r.Expired,
+              }
+            : r,
+        );
+      });
+    },
+    [getBatchSystemStock, showToast],
+  );
+
+  const commitScanSessionBatch = async () => {
+    if (!opScanItems.length) return;
+    if (opScanItems.length > 200) {
+      showToast('Maksimal 200 baris sekali posting batch opname.', 'warning');
+      return;
+    }
+    const confirmed = await askConfirm({
+      title: 'Simpan Hasil Scan Stok Opname',
+      message: `Posting ${opScanItems.length} item (${opScanSummary.diffCount} item memiliki selisih stok) ke server dan perbarui saldo stok batch?`,
+      confirmText: 'Simpan Semua Opname',
+    });
+    if (!confirmed) return;
+
+    setOpScanPosting(true);
+    try {
+      await apotekApi.call('saveStockOpnameBatch', {
+        tanggal: opDate,
+        items: opScanItems.map((x) => ({
+          ProdukID: x.ProdukID,
+          NoBatch: x.NoBatch,
+          QtyFisik: Number(x.QtyFisik),
+          Expired: x.Expired,
+          Catatan: x.Catatan || 'Opname Barcode Scanner',
+        })),
+        idempotencyKey: `OPNAME_SCAN_${opDate}_${Date.now()}`,
+      });
+      showToast(`${opScanItems.length} baris stok opname berhasil disimpan ke sistem.`);
+      setOpScanItems([]);
+      setOpLastScannedKey('');
+      await refreshBootstrap();
+      await loadOpnameInventory();
+      void loadOpnameHistory();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan hasil scan opname.', 'error');
+    } finally {
+      setOpScanPosting(false);
+    }
+  };
 
   const loadStockCard = useCallback(async () => {
     if (mode !== 'kartuStok') return;
@@ -275,6 +1136,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
       setOpQty('');
       setOpNote('');
       await refreshBootstrap();
+      await loadOpnameInventory();
       void loadOpnameHistory();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan stok opname.', 'error');
@@ -423,13 +1285,390 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <ClipboardList className="h-4 w-4 text-cyan-700" />
+                <Barcode className="h-4 w-4 text-cyan-700" />
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Stok Opname Persediaan
+                  Pemindai Barcode Stok Opname
                 </h2>
               </div>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Sesuaikan stok fisik per batch secara manual atau melalui impor file Excel.
+                Pindai via Kamera HP (F2), scanner wireless/Bluetooth, atau PDA/PDT untuk isi otomatis nama barang, stok sistem, dan deteksi selisih.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setOpScanCountMode('increment')}
+                  className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                    opScanCountMode === 'increment'
+                      ? 'bg-cyan-700 text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  Hitung +1 / Scan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpScanCountMode('inspect')}
+                  className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                    opScanCountMode === 'inspect'
+                      ? 'bg-cyan-700 text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  Ambil Stok Sistem
+                </button>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={opMultiScan}
+                onClick={() => setOpMultiScan((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  opMultiScan
+                    ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
+                    : 'border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                <span>Multi-Scan: {opMultiScan ? 'Aktif' : 'Mati'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void startOpnameCamera()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-cyan-800"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <span>Pindai Kamera (F2)</span>
+              </button>
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleOpnameBarcodeScan(opBarcodeInput, {
+                source: 'hid',
+                focusQtyWhenInspect: true,
+              });
+            }}
+            className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center"
+          >
+            <div className="relative flex-1">
+              <Barcode className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-cyan-700" />
+              <input
+                ref={opBarcodeRef}
+                type="text"
+                value={opBarcodeInput}
+                onChange={(e) => setOpBarcodeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  const now = Date.now();
+                  if (now - opWedgeKeyTimerRef.current < 100) {
+                    opWedgeKeyCountRef.current += 1;
+                  } else {
+                    opWedgeKeyCountRef.current = 1;
+                  }
+                  opWedgeKeyTimerRef.current = now;
+                  if (e.key === 'Tab' && opWedgeKeyCountRef.current >= 3 && opBarcodeInput.trim()) {
+                    e.preventDefault();
+                    void handleOpnameBarcodeScan(opBarcodeInput, {
+                      source: 'hid',
+                      focusQtyWhenInspect: true,
+                    });
+                  }
+                }}
+                disabled={opLookupBusy}
+                placeholder="Arahkan scanner Bluetooth / USB / PDA ke sini, atau ketik barcode / kode produk lalu Enter..."
+                className="w-full rounded-xl border border-cyan-300 bg-cyan-50/40 py-2.5 pr-3 pl-10 font-mono text-sm text-slate-900 outline-none focus:border-cyan-700 dark:border-cyan-900 dark:bg-slate-800 dark:text-white"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={!opBarcodeInput.trim() || opLookupBusy}
+                className="rounded-xl border border-cyan-700 px-4 py-2.5 text-xs font-bold text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+              >
+                {opLookupBusy ? 'Mencari...' : 'Ambil Data'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadOpnameInventory()}
+                disabled={opInvLoading}
+                title="Sinkronkan ulang stok sistem per batch"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${opInvLoading ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Sinkron Stok</span>
+              </button>
+            </div>
+          </form>
+
+          {opScanItems.length > 0 && (
+            <div className="mt-5 space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/30">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+                  <div className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900">
+                    <span className="text-slate-500">Dipindai:</span>{' '}
+                    <strong className="font-mono tabular-nums">{opScanSummary.total}</strong>
+                  </div>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+                    Cocok: <strong className="font-mono tabular-nums">{opScanSummary.matchCount}</strong>
+                  </div>
+                  <div className="rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs text-cyan-800 dark:border-cyan-900/60 dark:bg-cyan-950/30 dark:text-cyan-300">
+                    Lebih (+): <strong className="font-mono tabular-nums">{opScanSummary.surplusCount}</strong>
+                  </div>
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300">
+                    Kurang (-): <strong className="font-mono tabular-nums">{opScanSummary.shortageCount}</strong>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900">
+                    {(
+                      [
+                        {id: 'all', label: `Semua (${opScanSummary.total})`},
+                        {id: 'diff', label: `Selisih (${opScanSummary.diffCount})`},
+                        {id: 'match', label: `Cocok (${opScanSummary.matchCount})`},
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setOpScanFilter(tab.id)}
+                        className={`rounded-md px-2.5 py-1 font-semibold ${
+                          opScanFilter === tab.id
+                            ? 'bg-slate-900 text-white dark:bg-cyan-700'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportRowsToCsv(
+                        `opname_scan_${opDate}.csv`,
+                        ['Kode', 'Barcode', 'Nama Barang', 'No Batch', 'Stok Sistem', 'Stok Fisik', 'Selisih', 'Expired', 'Catatan'],
+                        opScanItems.map((r) => [
+                          r.KodeProduk,
+                          r.Barcode,
+                          r.NamaProduk,
+                          r.NoBatch,
+                          r.QtySistem,
+                          r.QtyFisik,
+                          Number(r.QtyFisik) - Number(r.QtySistem),
+                          r.Expired || '-',
+                          r.Catatan,
+                        ]),
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>CSV Selisih</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await askConfirm({
+                        title: 'Kosongkan Daftar Scan Opname',
+                        message: 'Hapus seluruh baris hasil scan opname yang belum disimpan?',
+                        confirmText: 'Kosongkan',
+                        danger: true,
+                      });
+                      if (ok) {
+                        setOpScanItems([]);
+                        setOpLastScannedKey('');
+                      }
+                    }}
+                    className="rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-900"
+                  >
+                    Bersihkan
+                  </button>
+                  <button
+                    type="button"
+                    disabled={opScanPosting}
+                    onClick={() => void commitScanSessionBatch()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>{opScanPosting ? 'Menyimpan...' : 'Simpan Semua ke Sistem'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-96 overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <tr>
+                      <th className="px-3 py-2.5 font-semibold">Barang &amp; Barcode</th>
+                      <th className="px-3 py-2.5 font-semibold">Batch &amp; Exp</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Stok Sistem</th>
+                      <th className="px-3 py-2.5 text-center font-semibold">Stok Fisik</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Selisih Otomatis</th>
+                      <th className="px-3 py-2.5 font-semibold">Catatan</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Hapus</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredOpScanItems.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-slate-500">
+                          Tidak ada item pada filter ini.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredOpScanItems.map((row) => {
+                        const diff = Number(row.QtyFisik) - Number(row.QtySistem);
+                        const prodBatches = opBatchesByProduct.get(row.ProdukID) || [];
+                        const isLatest = row.key === opLastScannedKey;
+                        return (
+                          <tr
+                            key={row.key}
+                            className={
+                              isLatest
+                                ? 'bg-cyan-50/60 dark:bg-cyan-950/20'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                            }
+                          >
+                            <td className="px-3 py-2">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {row.NamaProduk}
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-500">
+                                {row.KodeProduk}
+                                {row.Barcode ? ` · ${row.Barcode}` : ''}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2">
+                              {prodBatches.length > 0 ? (
+                                <select
+                                  value={row.NoBatch}
+                                  onChange={(e) => updateScanRowBatch(row.key, e.target.value)}
+                                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                                >
+                                  {!prodBatches.some(
+                                    (b) =>
+                                      String(b.NoBatch || '').toLowerCase() ===
+                                      row.NoBatch.toLowerCase(),
+                                  ) && <option value={row.NoBatch}>{row.NoBatch}</option>}
+                                  {prodBatches.map((b) => (
+                                    <option key={String(b.ID)} value={b.NoBatch || 'DEFAULT'}>
+                                      {b.NoBatch || 'DEFAULT'} (Sistem: {b.Qty})
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <input
+                                  type="text"
+                                  value={row.NoBatch}
+                                  onChange={(e) => updateScanRowBatch(row.key, e.target.value)}
+                                  className="w-28 rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                                />
+                              )}
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                                {row.Expired ? `Exp ${formatDateID(row.Expired)}` : 'Tanpa exp'}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums">
+                              {row.QtySistem} {row.Satuan}
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => updateScanRowQty(row.key, row.QtyFisik - 1)}
+                                  className="rounded-lg border border-slate-200 p-1 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={row.QtyFisik}
+                                  onChange={(e) =>
+                                    updateScanRowQty(row.key, Number(e.target.value || 0))
+                                  }
+                                  className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-center font-mono text-xs font-bold tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => updateScanRowQty(row.key, row.QtyFisik + 1)}
+                                  className="rounded-lg border border-slate-200 p-1 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-bold tabular-nums">
+                              <span
+                                className={
+                                  diff === 0
+                                    ? 'text-emerald-600'
+                                    : diff > 0
+                                      ? 'text-cyan-700 dark:text-cyan-400'
+                                      : 'text-rose-600'
+                                }
+                              >
+                                {diff === 0
+                                  ? 'Cocok (0)'
+                                  : diff > 0
+                                    ? `+${diff} Lebih`
+                                    : `${diff} Kurang`}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2">
+                              <input
+                                type="text"
+                                value={row.Catatan}
+                                onChange={(e) =>
+                                  setOpScanItems((prev) =>
+                                    prev.map((x) =>
+                                      x.key === row.key ? {...x, Catatan: e.target.value} : x,
+                                    ),
+                                  )
+                                }
+                                placeholder="Catatan..."
+                                className="w-36 rounded-lg border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpScanItems((prev) => prev.filter((x) => x.key !== row.key))
+                                }
+                                title="Hapus baris"
+                                className="rounded-lg p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <ClipboardList className="h-4 w-4 text-cyan-700" />
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Stok Opname Persediaan (Input Satuan / Excel)
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Sesuaikan stok fisik per batch dengan deteksi selisih otomatis atau melalui impor file Excel.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -481,7 +1720,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
               <select
                 required
                 value={opProdId}
-                onChange={(e) => setOpProdId(e.target.value)}
+                onChange={(e) => handleOpProdChange(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Pilih produk...</option>
@@ -502,7 +1741,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                 value={opBatch}
                 onChange={(e) => setOpBatch(e.target.value)}
                 placeholder="Contoh: B2026A"
-                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
             <div>
@@ -510,6 +1749,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                 Kuantitas Fisik
               </label>
               <input
+                ref={opQtyRef}
                 type="number"
                 min={0}
                 step="any"
@@ -543,6 +1783,88 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
+
+            {selectedOpProduct && selectedOpSystemCheck && (
+              <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:col-span-2 lg:col-span-3 dark:border-slate-800 dark:bg-slate-800/50">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="font-bold text-slate-900 dark:text-white">
+                      {selectedOpProduct.NamaProduk}
+                    </span>{' '}
+                    <span className="font-mono text-slate-500">
+                      ({selectedOpProduct.KodeProduk}
+                      {selectedOpProduct.Barcode ? ` · ${selectedOpProduct.Barcode}` : ''})
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-xs tabular-nums">
+                    <span>
+                      Stok Sistem Batch:{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        {selectedOpSystemCheck.qty}
+                      </strong>
+                      {selectedOpProductBatches.length > 1 && (
+                        <span className="text-slate-500">
+                          {' '}
+                          (Total produk: {selectedOpSystemCheck.productTotal})
+                        </span>
+                      )}
+                    </span>
+                    {selectedOpSystemCheck.hasFisik && (
+                      <span>
+                        Selisih:{' '}
+                        <strong
+                          className={
+                            selectedOpSystemCheck.selisih === 0
+                              ? 'text-emerald-600'
+                              : selectedOpSystemCheck.selisih > 0
+                                ? 'text-cyan-700 dark:text-cyan-400'
+                                : 'text-rose-600'
+                          }
+                        >
+                          {selectedOpSystemCheck.selisih === 0
+                            ? 'Sesuai (0)'
+                            : selectedOpSystemCheck.selisih > 0
+                              ? `+${selectedOpSystemCheck.selisih} (Lebih)`
+                              : `${selectedOpSystemCheck.selisih} (Kurang)`}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {selectedOpProductBatches.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Pilih Batch Terdaftar:
+                    </span>
+                    {selectedOpProductBatches.map((b) => {
+                      const active =
+                        String(b.NoBatch || '').trim().toLowerCase() ===
+                        opBatch.trim().toLowerCase();
+                      return (
+                        <button
+                          key={String(b.ID)}
+                          type="button"
+                          onClick={() => {
+                            setOpBatch(b.NoBatch || 'DEFAULT');
+                            setOpExpired(b.Expired ? String(b.Expired).slice(0, 10) : '');
+                          }}
+                          className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold transition ${
+                            active
+                              ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/60 dark:text-cyan-200'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                          }`}
+                        >
+                          {b.NoBatch || 'DEFAULT'} · Stok {b.Qty}
+                          {b.Expired ? ` · Exp ${formatDateID(b.Expired)}` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="sm:col-span-2 lg:col-span-3">
               <button
                 type="submit"
@@ -584,23 +1906,41 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                     <tr>
                       <th className="px-3 py-2 font-semibold">Produk</th>
                       <th className="px-3 py-2 font-semibold">Batch</th>
+                      <th className="px-3 py-2 text-right font-semibold">Sistem</th>
                       <th className="px-3 py-2 text-right font-semibold">Qty Fisik</th>
+                      <th className="px-3 py-2 text-right font-semibold">Selisih</th>
                       <th className="px-3 py-2 font-semibold">Expired</th>
                       <th className="px-3 py-2 font-semibold">Catatan</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {importRows.map((row, i) => (
-                      <tr key={i}>
-                        <td className="px-3 py-1.5 font-medium">{row.NamaProduk}</td>
-                        <td className="px-3 py-1.5 font-mono">{row.NoBatch}</td>
-                        <td className="px-3 py-1.5 text-right font-mono tabular-nums">
-                          {row.QtyFisik}
-                        </td>
-                        <td className="px-3 py-1.5 font-mono">{row.Expired || '-'}</td>
-                        <td className="px-3 py-1.5 text-slate-500">{row.Catatan}</td>
-                      </tr>
-                    ))}
+                    {importRows.map((row, i) => {
+                      const sys = getBatchSystemStock(row.ProdukID, row.NoBatch).qty;
+                      const diff = row.QtyFisik - sys;
+                      return (
+                        <tr key={i}>
+                          <td className="px-3 py-1.5 font-medium">{row.NamaProduk}</td>
+                          <td className="px-3 py-1.5 font-mono">{row.NoBatch}</td>
+                          <td className="px-3 py-1.5 text-right font-mono tabular-nums">{sys}</td>
+                          <td className="px-3 py-1.5 text-right font-mono tabular-nums">
+                            {row.QtyFisik}
+                          </td>
+                          <td
+                            className={`px-3 py-1.5 text-right font-mono font-bold tabular-nums ${
+                              diff === 0
+                                ? 'text-emerald-600'
+                                : diff > 0
+                                  ? 'text-cyan-700'
+                                  : 'text-rose-600'
+                            }`}
+                          >
+                            {diff > 0 ? `+${diff}` : diff}
+                          </td>
+                          <td className="px-3 py-1.5 font-mono">{row.Expired || '-'}</td>
+                          <td className="px-3 py-1.5 text-slate-500">{row.Catatan}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -695,6 +2035,251 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
             </div>
           )}
         </section>
+          {opCameraOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Pemindai Barcode Stok Opname"
+            >
+              <div className="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300">
+                      <Camera className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Pemindai Opname Kamera
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        {opScanSummary.total} item discan · {opScanSummary.diffCount} ada selisih
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={stopOpnameCamera}
+                    aria-label="Tutup pemindai kamera"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-3 overflow-y-auto p-5">
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/50">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                        <Repeat className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-400" />
+                        <span>Mode Multi-Scan</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {opMultiScan
+                          ? 'Aktif — tetap memindai beruntun tanpa menutup layar.'
+                          : 'Nonaktif — layar tertutup setelah 1 barcode terbaca.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={opMultiScan}
+                      onClick={() => setOpMultiScan((v) => !v)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                        opMultiScan ? 'bg-cyan-700' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          opMultiScan ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="relative overflow-hidden rounded-xl bg-slate-950">
+                    <video
+                      ref={opVideoRef}
+                      playsInline
+                      muted
+                      className="aspect-video w-full object-cover"
+                    />
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                      <div className="h-24 w-4/5 rounded-xl border-2 border-cyan-400/70 shadow-[0_0_0_9999px_rgba(2,6,23,0.28)]" />
+                    </div>
+                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 rounded-lg bg-slate-950/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          opScanPaused ? 'bg-amber-400' : 'animate-pulse bg-emerald-400'
+                        }`}
+                      />
+                      <span>
+                        {!opDetectorSupported
+                          ? 'Kamera Aktif (Manual)'
+                          : opScanPaused
+                            ? 'Pemindaian Dijeda'
+                            : opMultiScan
+                              ? 'Siap Multi-Scan Opname'
+                              : 'Siap Pindai Tunggal'}
+                      </span>
+                    </div>
+                    {opCameraHistory.length > 0 && (
+                      <div className="absolute top-2.5 right-2.5 rounded-lg bg-slate-950/75 px-2.5 py-1 font-mono text-[11px] font-bold text-cyan-300 tabular-nums backdrop-blur-xs">
+                        {opCameraHistory.filter((h) => h.ok).length} terpindai
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {opDetectorSupported && (
+                      <button
+                        type="button"
+                        onClick={() => setOpScanPaused((p) => !p)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        {opScanPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                        <span>{opScanPaused ? 'Lanjut Pindai' : 'Jeda Kamera'}</span>
+                      </button>
+                    )}
+                    {opTorchSupported && (
+                      <button
+                        type="button"
+                        onClick={() => void toggleOpTorch()}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                          opTorchOn
+                            ? 'border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                            : 'border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <Zap className="h-3.5 w-3.5" />
+                        <span>{opTorchOn ? 'Flash Aktif' : 'Flash'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        opLastCamReadRef.current = {code: '', at: 0};
+                        showToast('Jeda duplikat direset, siap pindai ulang item yang sama.', 'info');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>Pindai Ulang Item Sama</span>
+                    </button>
+                  </div>
+
+                  {opCameraFeedback && (
+                    <div
+                      className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs ${
+                        opCameraFeedback.ok
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200'
+                          : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200'
+                      }`}
+                    >
+                      {opCameraFeedback.ok ? (
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      ) : (
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold">
+                          {opCameraFeedback.ok
+                            ? `${opCameraFeedback.name} (${opCameraFeedback.batch})`
+                            : `Barcode: ${opCameraFeedback.code}`}
+                        </div>
+                        <div className="font-mono text-[11px] opacity-90">
+                          {opCameraFeedback.message}
+                        </div>
+                      </div>
+                      <span className="font-mono text-[10px] opacity-75">
+                        {opCameraFeedback.time}
+                      </span>
+                    </div>
+                  )}
+
+                  <form onSubmit={(e) => void handleOpModalManualSubmit(e)} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={opModalBarcodeInput}
+                      onChange={(e) => setOpModalBarcodeInput(e.target.value)}
+                      placeholder="Ketik barcode atau kode produk manual..."
+                      className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!opModalBarcodeInput.trim() || opLookupBusy}
+                      className="rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                    >
+                      Scan
+                    </button>
+                  </form>
+
+                  {opCameraHistory.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800">
+                      <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-bold text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                        Riwayat Scan Kamera ({opCameraHistory.length})
+                      </div>
+                      <div className="max-h-36 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+                        {opCameraHistory.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                                {item.ok ? `${item.name} · ${item.batch}` : item.code}
+                              </div>
+                              <div className="truncate font-mono text-[10px] text-slate-500">
+                                {item.ok
+                                  ? `Sistem ${item.qtySistem} | Fisik ${item.qtyFisik} | Selisih ${
+                                      item.selisih > 0 ? `+${item.selisih}` : item.selisih
+                                    }`
+                                  : item.message}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 font-mono text-[10px] font-bold ${
+                                !item.ok
+                                  ? 'text-amber-600'
+                                  : item.selisih === 0
+                                    ? 'text-emerald-600'
+                                    : item.selisih > 0
+                                      ? 'text-cyan-700'
+                                      : 'text-rose-600'
+                              }`}
+                            >
+                              {item.time}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/40">
+                  <p className="text-[11px] text-slate-500">
+                    Tekan{' '}
+                    <kbd className="rounded border border-slate-300 px-1 font-mono text-[10px] dark:border-slate-700">
+                      F2
+                    </kbd>{' '}
+                    atau{' '}
+                    <kbd className="rounded border border-slate-300 px-1 font-mono text-[10px] dark:border-slate-700">
+                      Esc
+                    </kbd>{' '}
+                    untuk menutup.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={stopOpnameCamera}
+                    className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 dark:bg-cyan-700 dark:hover:bg-cyan-800"
+                  >
+                    Selesai &amp; Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
       </div>
     );
   }
@@ -1045,6 +2630,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                                 ProdukID: String(row.ProdukID),
                                 NamaProduk: row.NamaProduk,
                                 NoBatch: row.NoBatch || 'DEFAULT',
+                                QtySistem: Number(row.Qty ?? 0),
                                 QtyFisik: String(row.Qty ?? 0),
                                 Expired: row.Expired ? String(row.Expired).slice(0, 10) : '',
                                 Catatan: '',
@@ -1162,9 +2748,32 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
               </button>
             </div>
             <div className="mt-4 space-y-3 text-xs">
-              <div>
-                <span className="text-slate-500">No. Batch:</span>{' '}
-                <strong className="font-mono">{quickOpModal.NoBatch}</strong>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 dark:bg-slate-800/60">
+                <div>
+                  <span className="text-slate-500">No. Batch:</span>{' '}
+                  <strong className="font-mono">{quickOpModal.NoBatch}</strong>
+                </div>
+                <div className="font-mono tabular-nums">
+                  <span className="text-slate-500">Stok Sistem:</span>{' '}
+                  <strong>{quickOpModal.QtySistem}</strong>
+                  {quickOpModal.QtyFisik !== '' && Number.isFinite(Number(quickOpModal.QtyFisik)) && (
+                    <span
+                      className={`ml-2 font-bold ${
+                        Number(quickOpModal.QtyFisik) - quickOpModal.QtySistem === 0
+                          ? 'text-emerald-600'
+                          : Number(quickOpModal.QtyFisik) - quickOpModal.QtySistem > 0
+                            ? 'text-cyan-700 dark:text-cyan-400'
+                            : 'text-rose-600'
+                      }`}
+                    >
+                      (Selisih:{' '}
+                      {Number(quickOpModal.QtyFisik) - quickOpModal.QtySistem > 0
+                        ? `+${Number(quickOpModal.QtyFisik) - quickOpModal.QtySistem}`
+                        : Number(quickOpModal.QtyFisik) - quickOpModal.QtySistem}
+                      )
+                    </span>
+                  )}
+                </div>
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 dark:text-slate-300">
