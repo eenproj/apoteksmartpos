@@ -115,7 +115,7 @@ const NAV_GROUPS: NavGroup[] = [
       {id: 'backupRestore', label: 'Backup & Restore', icon: DatabaseBackup, adminOnly: true},
       {id: 'printerStruk', label: 'Printer & Struk', icon: Printer},
       {id: 'auditLog', label: 'Audit Log', icon: Activity, adminOnly: true},
-      {id: 'hostingModular', label: 'GitHub & Modul GAS', icon: Code2, adminOnly: true},
+      {id: 'hostingModular', label: 'GitHub & Modul GAS', icon: Code2, ownerOnly: true},
     ],
   },
   {
