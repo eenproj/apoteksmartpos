@@ -4,6 +4,8 @@ import {
   Barcode,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   Eye,
   Minus,
@@ -160,6 +162,7 @@ export const KasirPage: React.FC = () => {
 
   const [recentGroups, setRecentGroups] = useState<RecentSaleGroup[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);
+  const [recentExpanded, setRecentExpanded] = useState(false);
   const [detailGroup, setDetailGroup] = useState<RecentSaleGroup | null>(null);
   const [expiredIssues, setExpiredIssues] = useState<ExpiredCartIssue[]>([]);
 
@@ -1345,10 +1348,30 @@ export const KasirPage: React.FC = () => {
           </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Transaksi Kasir Terakhir
-              </h3>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Transaksi Kasir Terakhir
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setRecentExpanded((prev) => !prev)}
+                  aria-expanded={recentExpanded}
+                  aria-label={
+                    recentExpanded
+                      ? 'Sembunyikan Transaksi Kasir Terakhir'
+                      : 'Tampilkan Transaksi Kasir Terakhir'
+                  }
+                  title={recentExpanded ? 'Sembunyikan daftar transaksi' : 'Tampilkan daftar transaksi'}
+                  className="inline-flex h-7 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-800 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                >
+                  {recentExpanded ? (
+                    <ChevronUp className="h-4 w-4 stroke-[2.25]" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 stroke-[2.25]" />
+                  )}
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => void loadRecent()}
@@ -1358,87 +1381,89 @@ export const KasirPage: React.FC = () => {
                 <span>Refresh</span>
               </button>
             </div>
-            <div className="mt-3 space-y-2.5">
-              {recentGroups.length === 0 ? (
-                <div className="py-5 text-center text-xs text-slate-500">
-                  Belum ada transaksi terbaru pada sesi ini.
-                </div>
-              ) : (
-                recentGroups.map((g) => {
-                  const total = g.items.reduce(
-                    (n, x) =>
-                      n +
-                      Number(
-                        x.GrandTotal ??
-                          Number(x.Subtotal || 0) - Number(x.Discount || 0) + Number(x.Tax || 0),
-                      ),
-                    0,
-                  );
-                  const qty = g.items.reduce((n, x) => n + Number(x.Qty || 0), 0);
-                  return (
-                    <div
-                      key={g.NoStruk}
-                      className="rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="font-mono font-bold text-cyan-700 dark:text-cyan-400">
-                            {g.NoStruk}
+            {recentExpanded && (
+              <div className="mt-3 space-y-2.5">
+                {recentGroups.length === 0 ? (
+                  <div className="py-5 text-center text-xs text-slate-500">
+                    Belum ada transaksi terbaru pada sesi ini.
+                  </div>
+                ) : (
+                  recentGroups.map((g) => {
+                    const total = g.items.reduce(
+                      (n, x) =>
+                        n +
+                        Number(
+                          x.GrandTotal ??
+                            Number(x.Subtotal || 0) - Number(x.Discount || 0) + Number(x.Tax || 0),
+                        ),
+                      0,
+                    );
+                    const qty = g.items.reduce((n, x) => n + Number(x.Qty || 0), 0);
+                    return (
+                      <div
+                        key={g.NoStruk}
+                        className="rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                              {g.NoStruk}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {formatDateID(g.Tanggal)} · {g.Customer} · {g.MetodePembayaran}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-slate-500">
-                            {formatDateID(g.Tanggal)} · {g.Customer} · {g.MetodePembayaran}
+                          <div className="text-right">
+                            <div className="font-mono font-extrabold text-emerald-600 tabular-nums">
+                              {formatRupiah(total)}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {g.items.length} batch · {qty} unit
+                            </div>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <div className="font-mono font-extrabold text-emerald-600 tabular-nums">
-                            {formatRupiah(total)}
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {g.items.length} batch · {qty} unit
-                          </div>
+                        <div className="mt-2 divide-y divide-dashed divide-slate-200 dark:divide-slate-800">
+                          {g.items.map((x, idx) => (
+                            <div
+                              key={idx}
+                              className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11px]"
+                            >
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                {String(x.NamaProduk)} ({Number(x.Qty || 0)})
+                              </span>
+                              <span className="font-mono text-slate-500">
+                                Batch {String(x.NoBatch || '-')} · Exp {formatDateID(x.Expired)} ·{' '}
+                                {String(x.LokasiDetail || '-')}
+                              </span>
+                            </div>
+                          ))}
                         </div>
+                        {canShowRecentActions && (
+                          <div className="mt-2 flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDetailGroup(g)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>Detail</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveReceipt(buildRecentReceipt(g))}
+                              className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-800"
+                            >
+                              <Printer className="h-3 w-3" />
+                              <span>Cetak Ulang</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      <div className="mt-2 divide-y divide-dashed divide-slate-200 dark:divide-slate-800">
-                        {g.items.map((x, idx) => (
-                          <div
-                            key={idx}
-                            className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11px]"
-                          >
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">
-                              {String(x.NamaProduk)} ({Number(x.Qty || 0)})
-                            </span>
-                            <span className="font-mono text-slate-500">
-                              Batch {String(x.NoBatch || '-')} · Exp {formatDateID(x.Expired)} ·{' '}
-                              {String(x.LokasiDetail || '-')}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                      {canShowRecentActions && (
-                        <div className="mt-2 flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setDetailGroup(g)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
-                          >
-                            <Eye className="h-3 w-3" />
-                            <span>Detail</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setActiveReceipt(buildRecentReceipt(g))}
-                            className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-800"
-                          >
-                            <Printer className="h-3 w-3" />
-                            <span>Cetak Ulang</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
           </section>
         </div>
 
