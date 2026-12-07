@@ -23,6 +23,7 @@ import {
 import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
+import {createBarcodeDetector, openCameraMediaStream} from '../services/barcodeScanner';
 import {formatDateID, formatRupiah, todayInputDate} from '../services/security';
 import type {CartItem, Product, SaleReceipt} from '../types/apotek';
 
@@ -584,9 +585,11 @@ export const KasirPage: React.FC = () => {
     setCameraOpen(true);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {facingMode: 'environment'},
-      });
+      const stream = await openCameraMediaStream();
+      if (!cameraOpenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
       const track = stream.getVideoTracks()[0];
@@ -602,31 +605,47 @@ export const KasirPage: React.FC = () => {
         await videoRef.current.play();
       }
 
-      const Detector = (
-        window as unknown as {
-          BarcodeDetector?: new (opts: {formats: string[]}) => {
-            detect: (src: HTMLVideoElement) => Promise<Array<{rawValue: string}>>;
-          };
-        }
-      ).BarcodeDetector;
-
-      if (!Detector) {
+      let detectorBundle: Awaited<ReturnType<typeof createBarcodeDetector>>;
+      try {
+        detectorBundle = await createBarcodeDetector([
+          'ean_13',
+          'ean_8',
+          'code_128',
+          'code_39',
+          'qr_code',
+          'upc_a',
+          'upc_e',
+        ]);
+      } catch {
+        if (!streamRef.current) return;
         setDetectorSupported(false);
         showToast(
-          'Kamera aktif, tetapi browser tidak mendukung BarcodeDetector otomatis. Gunakan input manual di modal atau scanner USB.',
+          'Kamera aktif, tetapi pemindai otomatis gagal dimuat. Gunakan input manual di modal atau scanner USB.',
           'warning',
         );
         return;
       }
 
-      const detector = new Detector({
-        formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'qr_code', 'upc_a'],
-      });
+      if (!streamRef.current || !cameraOpenRef.current) return;
+
+      const {detector, engine} = detectorBundle;
+      const detectIntervalMs = engine === 'wasm' ? 140 : 60;
+      let lastDetectAttemptAt = 0;
+
       const scanFrame = async () => {
         if (!streamRef.current || !videoRef.current) return;
-        if (!scanPausedRef.current && !scanBusyRef.current) {
+        const video = videoRef.current;
+        const nowTick = Date.now();
+        if (
+          !scanPausedRef.current &&
+          !scanBusyRef.current &&
+          video.readyState >= 2 &&
+          video.videoWidth > 0 &&
+          nowTick - lastDetectAttemptAt >= detectIntervalMs
+        ) {
+          lastDetectAttemptAt = nowTick;
           try {
-            const hits = await detector.detect(videoRef.current);
+            const hits = await detector.detect(video);
             if (hits.length && hits[0].rawValue) {
               const code = hits[0].rawValue.trim();
               const now = Date.now();
@@ -1892,6 +1911,7 @@ export const KasirPage: React.FC = () => {
               <div className="relative overflow-hidden rounded-xl bg-slate-950">
                 <video
                   ref={videoRef}
+                  autoPlay
                   playsInline
                   muted
                   className="aspect-video w-full object-cover"

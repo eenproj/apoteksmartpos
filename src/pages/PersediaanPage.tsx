@@ -27,6 +27,7 @@ import {
 import * as XLSX from 'xlsx';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
+import {createBarcodeDetector, openCameraMediaStream} from '../services/barcodeScanner';
 import {exportRowsToCsv, formatDateID, formatRupiah, todayInputDate} from '../services/security';
 import type {PaginatedResult, Product, StockBatch} from '../types/apotek';
 
@@ -785,9 +786,11 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
     setOpCameraOpen(true);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {facingMode: 'environment'},
-      });
+      const stream = await openCameraMediaStream();
+      if (!opCameraOpenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       opStreamRef.current = stream;
 
       const track = stream.getVideoTracks()[0];
@@ -803,32 +806,48 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         await opVideoRef.current.play();
       }
 
-      const Detector = (
-        window as unknown as {
-          BarcodeDetector?: new (opts: {formats: string[]}) => {
-            detect: (src: HTMLVideoElement) => Promise<Array<{rawValue: string}>>;
-          };
-        }
-      ).BarcodeDetector;
-
-      if (!Detector) {
+      let detectorBundle: Awaited<ReturnType<typeof createBarcodeDetector>>;
+      try {
+        detectorBundle = await createBarcodeDetector([
+          'ean_13',
+          'ean_8',
+          'code_128',
+          'code_39',
+          'qr_code',
+          'upc_a',
+          'upc_e',
+          'itf',
+        ]);
+      } catch {
+        if (!opStreamRef.current) return;
         setOpDetectorSupported(false);
         showToast(
-          'Kamera aktif, tetapi browser tidak mendukung BarcodeDetector otomatis. Gunakan input manual atau scanner Bluetooth/PDA.',
+          'Kamera aktif, tetapi pemindai otomatis gagal dimuat. Gunakan input manual atau scanner Bluetooth/PDA.',
           'warning',
         );
         return;
       }
 
-      const detector = new Detector({
-        formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'qr_code', 'upc_a', 'itf'],
-      });
+      if (!opStreamRef.current || !opCameraOpenRef.current) return;
+
+      const {detector, engine} = detectorBundle;
+      const detectIntervalMs = engine === 'wasm' ? 140 : 60;
+      let lastDetectAttemptAt = 0;
 
       const scanFrame = async () => {
         if (!opStreamRef.current || !opVideoRef.current) return;
-        if (!opScanPausedRef.current && !opScanBusyRef.current) {
+        const video = opVideoRef.current;
+        const nowTick = Date.now();
+        if (
+          !opScanPausedRef.current &&
+          !opScanBusyRef.current &&
+          video.readyState >= 2 &&
+          video.videoWidth > 0 &&
+          nowTick - lastDetectAttemptAt >= detectIntervalMs
+        ) {
+          lastDetectAttemptAt = nowTick;
           try {
-            const hits = await detector.detect(opVideoRef.current);
+            const hits = await detector.detect(video);
             if (hits.length && hits[0].rawValue) {
               const code = hits[0].rawValue.trim();
               const now = Date.now();
@@ -2100,6 +2119,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                   <div className="relative overflow-hidden rounded-xl bg-slate-950">
                     <video
                       ref={opVideoRef}
+                      autoPlay
                       playsInline
                       muted
                       className="aspect-video w-full object-cover"
