@@ -376,7 +376,9 @@ export const LoginView: React.FC = () => {
                   className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
                 >
                   <p>{errorMsg}</p>
-                  {/(Forbidden|configurePwaGatewayOrigins|setupPwaGatewayOrigin|tidak memberikan respons)/i.test(errorMsg) &&
+                  {/(Forbidden|tanpa pesan gateway|Origin PWA tidak diizinkan|configurePwaGatewayOrigins|setupPwaGatewayOrigin)/i.test(
+                    errorMsg,
+                  ) &&
                     typeof window !== 'undefined' && (
                       <div className="rounded-lg border border-rose-200/80 bg-white/80 p-2.5 text-[11px] text-slate-700 dark:border-rose-900/70 dark:bg-slate-900/70 dark:text-slate-300">
                         <p className="font-semibold">
