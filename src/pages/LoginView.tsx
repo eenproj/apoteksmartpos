@@ -268,7 +268,7 @@ export const LoginView: React.FC = () => {
               Kelola kasir, stok batch, dan laporan lebih presisi.
             </h1>
             <p className="max-w-sm text-sm leading-relaxed text-slate-200">
-              Antarmuka modern dengan token sesi di memori, dukungan kasir offline, serta
+              Antarmuka modern dengan dukungan kasir offline untuk pengelolaan Apotek lebih mudah yang
               siap dijalankan langsung dari Perangkat Anda.
             </p>
           </div>
