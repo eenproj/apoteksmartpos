@@ -20,6 +20,7 @@ import {PembelianPage} from './pages/PembelianPage';
 import {PenjualanPage} from './pages/PenjualanPage';
 import {PersediaanPage} from './pages/PersediaanPage';
 import {SystemHealthCenterPage} from './pages/SystemHealthCenterPage';
+import {UserGuidePage} from './pages/UserGuidePage';
 import type {AppPageId} from './types/apotek';
 
 const OWNER_PAGES = new Set<AppPageId>([
@@ -75,7 +76,13 @@ const ApotekWorkspace: React.FC = () => {
       );
     }
 
-    if (!profileComplete && activePage !== 'profilApotek' && activePage !== 'hostingModular' && !OWNER_PAGES.has(activePage)) {
+    if (
+      !profileComplete &&
+      activePage !== 'profilApotek' &&
+      activePage !== 'hostingModular' &&
+      activePage !== 'panduan' &&
+      !OWNER_PAGES.has(activePage)
+    ) {
       if (isAdmin) {
         return <LaporanConfigPage mode="profilApotek" />;
       }
@@ -102,7 +109,13 @@ const ApotekWorkspace: React.FC = () => {
       );
     }
 
-    if (!isAdmin && featureAccessReady && !OWNER_PAGES.has(activePage) && activePage !== 'hostingModular') {
+    if (
+      !isAdmin &&
+      featureAccessReady &&
+      !OWNER_PAGES.has(activePage) &&
+      activePage !== 'hostingModular' &&
+      activePage !== 'panduan'
+    ) {
       const allowed =
         activePage === 'kasir' && role === 'GUDANG'
           ? hasFeature('kasirRecent')
@@ -159,6 +172,8 @@ const ApotekWorkspace: React.FC = () => {
         return <SystemHealthCenterPage mode={activePage} />;
       case 'hostingModular':
         return <HostingModularPage />;
+      case 'panduan':
+        return <UserGuidePage />;
       default:
         return <DashboardPage />;
     }

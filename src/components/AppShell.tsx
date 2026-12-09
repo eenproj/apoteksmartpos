@@ -4,6 +4,7 @@ import {
   Archive,
   BarChart3,
   Bell,
+  BookOpen,
   Boxes,
   Building2,
   ChevronDown,
@@ -115,6 +116,7 @@ const NAV_GROUPS: NavGroup[] = [
       {id: 'backupRestore', label: 'Backup & Restore', icon: DatabaseBackup, adminOnly: true},
       {id: 'printerStruk', label: 'Printer & Struk', icon: Printer},
       {id: 'auditLog', label: 'Audit Log', icon: Activity, adminOnly: true},
+      {id: 'panduan', label: 'Panduan Aplikasi', icon: BookOpen},
       {id: 'hostingModular', label: 'GitHub & Modul GAS', icon: Code2, ownerOnly: true},
     ],
   },
@@ -165,6 +167,7 @@ const PAGE_LABELS: Record<AppPageId, string> = {
   printerStruk: 'Pengaturan Printer & Struk',
   auditLog: 'Audit Log Aktivitas',
   hostingModular: 'GitHub Hosting & Modul GAS',
+  panduan: 'Panduan Penggunaan Aplikasi',
   licenses: 'Lisensi Penggunaan',
   tenants: 'Manajemen Toko (Tenant)',
   systemHealthDashboard: 'Dashboard Health & Integritas',
@@ -242,6 +245,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
           if (item.ownerOnly && !isOwner) return false;
           if (item.adminOnly && !isAdmin) return false;
           if (item.ownerOnly || item.id === 'hostingModular') return isAdmin;
+          if (item.id === 'panduan') return true;
           if (!profileComplete && item.id !== 'profilApotek') return false;
           if (item.id === 'kasir' && role === 'GUDANG') {
             return hasFeature('kasirRecent');
@@ -272,7 +276,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   };
 
   const navigateTo = (id: AppPageId) => {
-    if (!profileComplete && id !== 'profilApotek') {
+    if (!profileComplete && id !== 'profilApotek' && id !== 'panduan') {
       showToast('Lengkapi Profil Apotek terlebih dahulu sebelum membuka modul lain.', 'warning');
       setActivePage('profilApotek');
     } else {
@@ -669,6 +673,14 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                     >
                       <Building2 className="h-3.5 w-3.5" />
                       <span>Profil Apotek</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('panduan')}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                      <span>Panduan Aplikasi</span>
                     </button>
                     <button
                       type="button"

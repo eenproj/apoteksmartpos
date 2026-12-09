@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {
   ArrowRight,
-  Code2,
+  BookOpen,
   Eye,
   EyeOff,
   Lock,
@@ -15,7 +15,7 @@ import {
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {isValidGasEndpoint} from '../services/security';
-import {HostingModularPage} from './HostingModularPage';
+import {UserGuidePage} from './UserGuidePage';
 
 export const LoginView: React.FC = () => {
   const {
@@ -221,7 +221,7 @@ export const LoginView: React.FC = () => {
           </div>
         </header>
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-          <HostingModularPage />
+          <UserGuidePage />
         </main>
       </div>
     );
@@ -292,8 +292,8 @@ export const LoginView: React.FC = () => {
                 onClick={() => setShowExplorerDrawer(true)}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-cyan-700 dark:text-slate-400 dark:hover:text-cyan-400"
               >
-                <Code2 className="h-3.5 w-3.5" />
-                <span>Arsitektur Modular &amp; Hosting GitHub</span>
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Panduan penggunaan Aplikasi</span>
               </button>
             </div>
 

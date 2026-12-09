@@ -23,6 +23,7 @@ export type AppPageId =
   | 'printerStruk'
   | 'auditLog'
   | 'hostingModular'
+  | 'panduan'
   | 'licenses'
   | 'tenants'
   | 'systemHealthDashboard'
