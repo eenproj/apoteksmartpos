@@ -100,6 +100,23 @@ interface OpnameImportRow {
   Catatan: string;
 }
 
+function normalizeOpHistoryDate(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return '';
+}
+
 export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> = ({mode}) => {
   const {
     data,
@@ -225,6 +242,8 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
   const [opHistory, setOpHistory] = useState<Array<Record<string, unknown>>>([]);
   const [opHistLoading, setOpHistLoading] = useState(false);
   const [opHistSearch, setOpHistSearch] = useState('');
+  const [opHistFrom, setOpHistFrom] = useState('');
+  const [opHistTo, setOpHistTo] = useState('');
 
   // Kartu Stok state
   const [ksProdSearch, setKsProdSearch] = useState('');
@@ -1274,13 +1293,22 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
 
   const filteredOpHistory = useMemo(() => {
     const q = opHistSearch.trim().toLowerCase();
-    if (!q) return opHistory;
-    return opHistory.filter((r) =>
-      [r.NamaProduk, r.KodeProduk, r.NoBatch, r.Catatan].some((v) =>
-        String(v || '').toLowerCase().includes(q),
-      ),
-    );
-  }, [opHistory, opHistSearch]);
+    return opHistory.filter((r) => {
+      if (q) {
+        const matchText = [r.NamaProduk, r.KodeProduk, r.NoBatch, r.Catatan].some((v) =>
+          String(v || '').toLowerCase().includes(q),
+        );
+        if (!matchText) return false;
+      }
+      if (opHistFrom || opHistTo) {
+        const rowDate = normalizeOpHistoryDate(r.Tanggal);
+        if (!rowDate) return false;
+        if (opHistFrom && rowDate < opHistFrom) return false;
+        if (opHistTo && rowDate > opHistTo) return false;
+      }
+      return true;
+    });
+  }, [opHistory, opHistSearch, opHistFrom, opHistTo]);
 
   const filteredKsProducts = useMemo(() => {
     const q = ksProdSearch.trim().toLowerCase();
@@ -1518,7 +1546,173 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                 </div>
               </div>
 
-              <div className="max-h-96 overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+              {/* Mobile & Tablet Card View (< lg) */}
+              <div className="max-h-[34rem] space-y-3 overflow-y-auto pr-0.5 lg:hidden">
+                {filteredOpScanItems.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-white py-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+                    Tidak ada item pada filter ini.
+                  </div>
+                ) : (
+                  filteredOpScanItems.map((row) => {
+                    const diff = Number(row.QtyFisik) - Number(row.QtySistem);
+                    const prodBatches = opBatchesByProduct.get(row.ProdukID) || [];
+                    const isLatest = row.key === opLastScannedKey;
+                    return (
+                      <div
+                        key={row.key}
+                        className={`rounded-xl border p-3.5 text-xs transition ${
+                          isLatest
+                            ? 'border-cyan-500 bg-cyan-50/50 dark:border-cyan-700 dark:bg-cyan-950/25'
+                            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                              {row.NamaProduk}
+                            </div>
+                            <div className="mt-0.5 break-all font-mono text-[11px] text-slate-500">
+                              {row.KodeProduk}
+                              {row.Barcode ? ` · ${row.Barcode}` : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpScanItems((prev) => prev.filter((x) => x.key !== row.key))
+                            }
+                            aria-label={`Hapus ${row.NamaProduk}`}
+                            className="shrink-0 rounded-lg border border-rose-200 p-1.5 text-rose-500 hover:bg-rose-50 dark:border-rose-900/60 dark:hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 dark:border-slate-800">
+                          <div>
+                            <div className="mb-1 text-[11px] font-semibold text-slate-500">
+                              Batch &amp; Exp
+                            </div>
+                            {prodBatches.length > 0 ? (
+                              <select
+                                value={row.NoBatch}
+                                onChange={(e) => updateScanRowBatch(row.key, e.target.value)}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                              >
+                                {!prodBatches.some(
+                                  (b) =>
+                                    String(b.NoBatch || '').toLowerCase() ===
+                                    row.NoBatch.toLowerCase(),
+                                ) && <option value={row.NoBatch}>{row.NoBatch}</option>}
+                                {prodBatches.map((b) => (
+                                  <option key={String(b.ID)} value={b.NoBatch || 'DEFAULT'}>
+                                    {b.NoBatch || 'DEFAULT'} (Sistem: {b.Qty})
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                value={row.NoBatch}
+                                onChange={(e) => updateScanRowBatch(row.key, e.target.value)}
+                                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            )}
+                            <div className="mt-1 font-mono text-[10px] text-slate-400">
+                              {row.Expired ? `Exp ${formatDateID(row.Expired)}` : 'Tanpa exp'}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 sm:flex-col sm:items-stretch sm:justify-center dark:bg-slate-800/60">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="text-[11px] text-slate-500">Stok Sistem</span>
+                              <span className="font-mono font-semibold text-slate-900 tabular-nums dark:text-slate-100">
+                                {row.QtySistem} {row.Satuan}
+                              </span>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="text-[11px] text-slate-500">Selisih</span>
+                              <span
+                                className={`font-mono font-bold tabular-nums ${
+                                  diff === 0
+                                    ? 'text-emerald-600'
+                                    : diff > 0
+                                      ? 'text-cyan-700 dark:text-cyan-400'
+                                      : 'text-rose-600'
+                                }`}
+                              >
+                                {diff === 0
+                                  ? 'Cocok (0)'
+                                  : diff > 0
+                                    ? `+${diff} Lebih`
+                                    : `${diff} Kurang`}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-3 sm:grid-cols-2 sm:items-end dark:border-slate-800">
+                          <div>
+                            <div className="mb-1 text-[11px] font-semibold text-slate-500">
+                              Stok Fisik
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => updateScanRowQty(row.key, row.QtyFisik - 1)}
+                                aria-label="Kurangi stok fisik"
+                                className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={row.QtyFisik}
+                                onChange={(e) =>
+                                  updateScanRowQty(row.key, Number(e.target.value || 0))
+                                }
+                                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-center font-mono text-xs font-bold tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => updateScanRowQty(row.key, row.QtyFisik + 1)}
+                                aria-label="Tambah stok fisik"
+                                className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="mb-1 text-[11px] font-semibold text-slate-500">
+                              Catatan
+                            </div>
+                            <input
+                              type="text"
+                              value={row.Catatan}
+                              onChange={(e) =>
+                                setOpScanItems((prev) =>
+                                  prev.map((x) =>
+                                    x.key === row.key ? {...x, Catatan: e.target.value} : x,
+                                  ),
+                                )
+                              }
+                              placeholder="Catatan..."
+                              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Desktop Table View (>= lg) */}
+              <div className="hidden max-h-96 overflow-x-auto rounded-xl border border-slate-200 bg-white lg:block dark:border-slate-800 dark:bg-slate-900">
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                     <tr>
@@ -1968,21 +2162,54 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Riwayat Stok Opname
             </h3>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="search"
                 value={opHistSearch}
                 onChange={(e) => setOpHistSearch(e.target.value)}
                 placeholder="Cari produk atau batch..."
-                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs sm:w-48 dark:border-slate-700 dark:bg-slate-800"
               />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="date"
+                  aria-label="Tanggal mulai riwayat opname"
+                  value={opHistFrom}
+                  max={opHistTo || undefined}
+                  onChange={(e) => setOpHistFrom(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+                <span className="text-xs text-slate-400">s/d</span>
+                <input
+                  type="date"
+                  aria-label="Tanggal akhir riwayat opname"
+                  value={opHistTo}
+                  min={opHistFrom || undefined}
+                  onChange={(e) => setOpHistTo(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+                {(opHistFrom || opHistTo) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpHistFrom('');
+                      setOpHistTo('');
+                    }}
+                    title="Reset filter tanggal"
+                    className="rounded-xl border border-slate-300 px-2 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setShowOpHistory((v) => !v)}
+                aria-label={showOpHistory ? 'Sembunyikan riwayat stok opname' : 'Tampilkan riwayat stok opname'}
                 className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-semibold dark:border-slate-700"
               >
                 {showOpHistory ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -2014,7 +2241,9 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                   ) : filteredOpHistory.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-6 text-center text-slate-500">
-                        Belum ada riwayat stok opname.
+                        {opHistSearch || opHistFrom || opHistTo
+                          ? 'Tidak ada riwayat opname pada filter ini.'
+                          : 'Belum ada riwayat stok opname.'}
                       </td>
                     </tr>
                   ) : (
