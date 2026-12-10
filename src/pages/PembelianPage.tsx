@@ -145,6 +145,25 @@ interface GroupedDoc {
   items: Array<Record<string, unknown>>;
 }
 
+interface EditReturnItemRow {
+  id: string;
+  produkId: string;
+  namaProduk: string;
+  noBatch: string;
+  oldQty: number;
+  qty: string;
+  maxQty: number | null;
+  hargaBeli: number;
+}
+
+interface EditReturnModalState {
+  docNo: string;
+  refNo: string;
+  tanggal: string;
+  supplier: string;
+  items: EditReturnItemRow[];
+}
+
 interface SupplierLastPriceOption {
   key: string;
   masterSupplierId: string;
@@ -454,6 +473,9 @@ export const PembelianPage: React.FC<{
   const [retAlasan, setRetAlasan] = useState('');
   const [retCart, setRetCart] = useState<PurchaseReturnCartRow[]>([]);
   const [retBusy, setRetBusy] = useState(false);
+  const [editReturnModal, setEditReturnModal] = useState<EditReturnModalState | null>(null);
+  const [editReturnBusy, setEditReturnBusy] = useState(false);
+  const [editReturnError, setEditReturnError] = useState('');
 
   // Print preview modal
   const [poPrintData, setPoPrintData] = useState<PurchaseOrderPrintData | null>(null);
@@ -1385,6 +1407,105 @@ export const PembelianPage: React.FC<{
       setRetPrintData(d);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat blanko retur.', 'error');
+    }
+  };
+
+  const openEditReturnModal = (doc: GroupedDoc) => {
+    setEditReturnError('');
+    const items: EditReturnItemRow[] = doc.items.map((it) => {
+      const produkId = String(it.ProdukID || '');
+      const noBatch = String(it.NoBatch || '');
+      const oldQty = Number(it.Qty || 0);
+      const opt = invoiceReturnOptions.find(
+        (o) =>
+          String(o.NoFaktur || '') === String(doc.refNo || '') &&
+          String(o.ProdukID || '') === produkId &&
+          String(o.NoBatch || '') === noBatch,
+      );
+      let maxQty: number | null = null;
+      if (opt) {
+        const byRemaining = oldQty + Math.max(0, Number(opt.SisaBatch || 0));
+        const byInvoice = Number(opt.QtyFaktur || 0);
+        maxQty = byInvoice > 0 ? Math.min(byInvoice, byRemaining) : byRemaining;
+      }
+      return {
+        id: String(it.ID || it.id || ''),
+        produkId,
+        namaProduk: String(it.NamaProduk || produkId || 'Produk'),
+        noBatch: noBatch || '-',
+        oldQty,
+        qty: String(oldQty),
+        maxQty,
+        hargaBeli: Number(it.HargaBeli || 0),
+      };
+    });
+    setEditReturnModal({
+      docNo: doc.docNo,
+      refNo: doc.refNo,
+      tanggal: doc.tanggal,
+      supplier: doc.supplier,
+      items,
+    });
+  };
+
+  const saveEditedPurchaseReturnQty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editReturnModal) return;
+    setEditReturnError('');
+
+    for (const item of editReturnModal.items) {
+      const nextQty = Number(item.qty || 0);
+      if (!Number.isFinite(nextQty) || nextQty <= 0 || !Number.isInteger(nextQty)) {
+        const msg = `Qty retur "${item.namaProduk}" harus berupa bilangan bulat lebih dari 0.`;
+        setEditReturnError(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+      if (item.maxQty !== null && nextQty > item.maxQty) {
+        const msg = `Qty retur "${item.namaProduk}" (Batch ${item.noBatch}) melebihi batas maksimal yang dapat diretur (${item.maxQty}).`;
+        setEditReturnError(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+    }
+
+    const changedItems = editReturnModal.items.filter(
+      (item) => Number(item.qty || 0) !== item.oldQty,
+    );
+    if (!changedItems.length) {
+      showToast('Belum ada perubahan Qty retur.', 'warning');
+      return;
+    }
+
+    setEditReturnBusy(true);
+    try {
+      await apotekApi.call('updatePurchaseReturnQty', {
+        noRetur: editReturnModal.docNo,
+        noFaktur: editReturnModal.refNo,
+        items: changedItems.map((item) => ({
+          id: item.id,
+          ProdukID: item.produkId,
+          NoBatch: item.noBatch === '-' ? '' : item.noBatch,
+          oldQty: item.oldQty,
+          qty: Number(item.qty),
+        })),
+      });
+      showToast(`Qty retur ${editReturnModal.docNo} berhasil diperbarui.`);
+      setEditReturnModal(null);
+      await refreshBootstrap();
+      void loadList();
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Gagal mengubah Qty retur pembelian.';
+      const isMissingMethod = /tidak ditemukan|tidak dikenal|unknown|not found|not a function/i.test(
+        rawMsg,
+      );
+      const msg = isMissingMethod
+        ? 'Endpoint backend updatePurchaseReturnQty belum tersedia pada deployment Google Apps Script saat ini. Pastikan fungsi updatePurchaseReturnQty sudah ditambahkan pada backend Apps Script.'
+        : rawMsg;
+      setEditReturnError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setEditReturnBusy(false);
     }
   };
 
@@ -2756,14 +2877,29 @@ export const PembelianPage: React.FC<{
                             <button
                               type="button"
                               onClick={() => setDetailDoc(doc)}
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
+                              title="Detail Retur"
+                              aria-label={`Detail Retur ${doc.docNo}`}
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </button>
+                            {doc.status !== 'DIBATALKAN' &&
+                              doc.status !== 'BATAL' &&
+                              doc.status !== 'VOID' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditReturnModal(doc)}
+                                  title="Edit Qty Retur"
+                                  aria-label={`Edit Qty Retur ${doc.docNo}`}
+                                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                             <button
                               type="button"
                               onClick={() => void handlePrintPurchaseReturn(doc.docNo)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white"
+                              className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-800"
                             >
                               <FileText className="h-3 w-3" />
                               <span>Blanko</span>
@@ -2819,6 +2955,145 @@ export const PembelianPage: React.FC<{
               >
                 Simpan Qty
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editReturnModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={saveEditedPurchaseReturnQty}
+            className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Edit Qty Retur Pembelian · {editReturnModal.docNo}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Supplier: <strong>{editReturnModal.supplier}</strong> · Faktur:{' '}
+                  <strong className="font-mono">{editReturnModal.refNo}</strong> · Tanggal:{' '}
+                  <strong>{formatDateID(editReturnModal.tanggal)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditReturnModal(null)}
+                aria-label="Tutup modal edit retur"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {editReturnError && (
+              <div
+                role="alert"
+                className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <div className="flex-1 leading-relaxed">{editReturnError}</div>
+              </div>
+            )}
+
+            <div className="mt-3 max-h-72 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2 pr-2 font-semibold">Produk / Batch</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Qty Awal</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Qty Baru</th>
+                    <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
+                    <th className="py-2 text-right font-semibold">Subtotal Baru</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {editReturnModal.items.map((item, idx) => {
+                    const qtyVal = Number(item.qty || 0);
+                    const sub = (Number.isFinite(qtyVal) ? qtyVal : 0) * item.hargaBeli;
+                    return (
+                      <tr key={`${item.id || item.produkId}_${item.noBatch}_${idx}`}>
+                        <td className="py-2.5 pr-2">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {item.namaProduk}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            Batch: {item.noBatch}
+                            {item.maxQty !== null ? ` · Maks: ${item.maxQty}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {item.oldQty}
+                        </td>
+                        <td className="py-2.5 pr-2 text-right">
+                          <input
+                            type="number"
+                            min={1}
+                            max={item.maxQty ?? undefined}
+                            step={1}
+                            required
+                            value={item.qty}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEditReturnError('');
+                              setEditReturnModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((row, i) =>
+                                        i === idx ? {...row, qty: val} : row,
+                                      ),
+                                    }
+                                  : null,
+                              );
+                            }}
+                            aria-label={`Qty baru ${item.namaProduk} batch ${item.noBatch}`}
+                            className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                          />
+                        </td>
+                        <td className="py-2.5 pr-2 text-right font-mono tabular-nums">
+                          {formatRupiah(item.hargaBeli)}
+                        </td>
+                        <td className="py-2.5 text-right font-mono font-bold tabular-nums">
+                          {formatRupiah(sub)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <div className="text-xs text-slate-600 tabular-nums dark:text-slate-300">
+                Total Retur Baru:{' '}
+                <strong className="font-mono text-cyan-700 dark:text-cyan-400">
+                  {formatRupiah(
+                    editReturnModal.items.reduce(
+                      (sum, item) => sum + Number(item.qty || 0) * item.hargaBeli,
+                      0,
+                    ),
+                  )}
+                </strong>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditReturnModal(null)}
+                  disabled={editReturnBusy}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={editReturnBusy}
+                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  {editReturnBusy ? 'Menyimpan...' : 'Simpan Perubahan Qty'}
+                </button>
+              </div>
             </div>
           </form>
         </div>
