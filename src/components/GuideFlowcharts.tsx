@@ -358,7 +358,7 @@ export const WorkflowEndToEndFlowchart: React.FC = () => (
         2. Rencana &amp; Pesanan (PO)
       </text>
       <text x="328" y="71" textAnchor="middle" className="fill-slate-600 text-[10px] dark:fill-slate-300">
-        Catat kebutuhan barang
+        Bandingkan harga terakhir
       </text>
       <text x="328" y="85" textAnchor="middle" className="fill-slate-600 text-[10px] dark:fill-slate-300">
         &amp; Cetak Surat Pesanan (SP)

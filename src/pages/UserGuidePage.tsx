@@ -139,6 +139,18 @@ const FAQ_ITEMS: FaqItem[] = [
   },
   {
     question:
+      'Bagaimana cara mengetahui supplier mana yang memberikan harga beli terbaik untuk suatu obat?',
+    answer:
+      'Saat membuat Rencana Pembelian dan memilih produk, aplikasi langsung menampilkan daftar supplier yang pernah memasok produk tersebut beserta Harga Beli Terakhirnya, diurutkan dari harga terendah. Anda tinggal menekan tombol Pilih Supplier pada baris yang diinginkan. Selain itu, Anda juga bisa membuka Master Data → Master Supplier lalu menekan tombol Detail untuk melihat daftar produk, rentang harga beli, dan total pembelian dari supplier tersebut berdasarkan periode tanggal.',
+  },
+  {
+    question:
+      'Apakah saat mencetak struk atau surat pesanan halaman menu aplikasi ikut tercetak?',
+    answer:
+      'Tidak. Sistem cetak telah dirancang agar hanya konten struk (ukuran pas untuk kertas termal 58 mm atau 80 mm) maupun dokumen resmi saja yang tercetak bersih pada jendela printer tanpa tampilan menu aplikasi di belakangnya.',
+  },
+  {
+    question:
       'Apakah penginputan stok awal saat pertama kali memakai aplikasi bisa menggunakan fitur Unduh & Impor Excel di menu Stok Opname?',
     answer:
       'Bisa. Caranya: (1) Daftarkan produk lebih dulu di Master Data → Master Produk (bisa memakai fitur Unduh Template & Impor Produk massal). (2) Buka Persediaan → Stok Opname lalu klik Unduh Template Excel. (3) Isi KodeProduk/ProdukID, NoBatch (wajib diisi, misalnya AWAL atau DEFAULT jika belum ada nomor batch), QtyFisik, serta tanggal Expired dengan format teks YYYY-MM-DD (contoh: 2027-12-31). (4) Karena unduhan template hanya berisi contoh 30 produk pertama dan sekali unggah dibatasi maksimal 200 baris, tambahkan baris produk lain atau bagi file jika lebih dari 200 baris, lalu klik Impor Batch Opname dan Posting Semua ke Server.',
@@ -270,10 +282,11 @@ export const UserGuidePage: React.FC = () => {
             </li>
             <li>
               <strong className="text-slate-900 dark:text-white">
-                Pembelian &amp; Pemasok (Supplier):
+                Pembelian &amp; Evaluasi Pemasok (Supplier):
               </strong>{' '}
-              Menyusun rencana kebutuhan obat, mencetak Surat Pesanan (PO), dan mencatat faktur
-              pembelian masuk agar stok bertambah otomatis.
+              Menyusun rencana kebutuhan obat dengan perbandingan harga beli terakhir tiap pemasok,
+              mencetak Surat Pesanan (PO), mencatat faktur pembelian masuk agar stok bertambah
+              otomatis, serta memantau riwayat belanja per supplier berdasarkan periode tanggal.
             </li>
             <li>
               <strong className="text-slate-900 dark:text-white">Retur &amp; Stok Opname:</strong>{' '}
@@ -364,7 +377,11 @@ export const UserGuidePage: React.FC = () => {
             kartu stok).
           </p>
           <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            <li>Buka alamat aplikasi apotek di browser atau ketuk ikon aplikasi yang sudah terpasang.</li>
+            <li>
+              Buka alamat aplikasi apotek di browser atau ketuk ikon aplikasi yang sudah terpasang.
+              (Jika ingin membaca panduan sebelum masuk, tersedia tautan{' '}
+              <strong>Panduan penggunaan Aplikasi</strong> di bagian bawah kotak login.)
+            </li>
             <li>
               Ketik <strong>Email Terdaftar</strong> dan <strong>Password</strong> Anda pada kolom
               yang tersedia (gunakan ikon mata di kanan kolom password jika ingin memastikan ejaan
@@ -418,10 +435,15 @@ export const UserGuidePage: React.FC = () => {
               kepala struk kasir.
             </li>
             <li>
-              <strong>Isi Master Pendukung:</strong> Masuk ke menu <em>Master Data</em>, lalu lengkapi
-              daftar <strong>Kategori</strong> (misal: Obat Bebas, Obat Keras, Alat Kesehatan),{' '}
-              <strong>Satuan</strong> (Strip, Tablet, Botol, Box), <strong>Rak</strong> (Rak A1,
-              Kulkas Obat), dan data <strong>Supplier</strong> (nama PBF/pemasok, telepon, alamat).
+              <strong>Isi Master Pendukung &amp; Cek Detail Supplier:</strong> Masuk ke menu{' '}
+              <em>Master Data</em>, lalu lengkapi daftar <strong>Kategori</strong> (misal: Obat
+              Bebas, Obat Keras, Alat Kesehatan), <strong>Satuan</strong> (Strip, Tablet, Botol,
+              Box), <strong>Rak</strong> (Rak A1, Kulkas Obat), dan data <strong>Supplier</strong>{' '}
+              (nama PBF/pemasok, telepon, alamat). Pada tabel <em>Master Supplier</em>, Anda dapat
+              menekan tombol <strong>Detail</strong> di kolom Aksi untuk membuka pop-up informasi
+              produk yang pernah dibeli, harga beli terbaru beserta rentang harganya, daftar faktur,
+              serta total pembelian yang bisa disaring menurut periode tanggal (<em>Semua</em>,{' '}
+              <em>Bulan Ini</em>, <em>30 Hari</em>, <em>Tahun Ini</em>, atau rentang tanggal khusus).
             </li>
             <li>
               <strong>Daftarkan Obat di Master Produk:</strong> Buka <em>Master Data → Master Produk</em>,
@@ -446,9 +468,14 @@ export const UserGuidePage: React.FC = () => {
           </h3>
           <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             <li>
-              <strong>Buat Rencana Pembelian:</strong> Buka menu <em>Pembelian → Rencana Pembelian</em>{' '}
-              untuk mencatat daftar obat yang stoknya mulai menipis beserta jumlah yang hendak
-              dipesan.
+              <strong>Buat Rencana Pembelian &amp; Pilih Supplier Terbaik:</strong> Buka menu{' '}
+              <em>Pembelian → Rencana Pembelian</em> lalu pilih produk yang hendak dipesan. Setelah
+              produk dipilih, aplikasi otomatis menampilkan sisa stok saat ini beserta tabel{' '}
+              <strong>Informasi Supplier &amp; Harga Beli Terakhir</strong> berdasarkan riwayat
+              faktur pembelian sebelumnya (diurutkan otomatis dari <em>Harga Terendah</em>). Klik
+              tombol <strong>Pilih Supplier</strong> pada pemasok terbaik yang Anda pilih (atau pilih
+              lewat daftar dropdown supplier) agar nama supplier dan harga beli terakhir langsung
+              terisi ke form sebelum menekan <strong>Simpan Rencana</strong>.
             </li>
             <li>
               <strong>Terbitkan Pesanan (PO):</strong> Buka <em>Pembelian → Pesanan (PO)</em>, pilih
@@ -500,8 +527,10 @@ export const UserGuidePage: React.FC = () => {
             </li>
             <li>
               <strong>Cetak Struk Pembelian:</strong> Setelah pembayaran berhasil, jendela pratinjau
-              struk dapat langsung dicetak menggunakan tombol <strong>Cetak Struk</strong>. Struk
-              sudah diformat rapi mengikuti ukuran kertas termal pilihan Anda (58 mm atau 80 mm).
+              struk dapat langsung dicetak menggunakan tombol <strong>Cetak Struk</strong>. Cetakan
+              sudah disesuaikan agar hanya isi struk saja yang tercetak bersih dalam ukuran pas
+              mengikuti kertas termal pilihan Anda (58 mm atau 80 mm) tanpa halaman aplikasi ikut
+              tampil.
             </li>
             <li>
               <strong>Pantau Transaksi Terakhir:</strong> Di bagian paling bawah Menu Kasir terdapat
@@ -529,8 +558,16 @@ export const UserGuidePage: React.FC = () => {
               <strong>Melakukan Stok Opname (Pemindai Barcode / Satuan):</strong> Buka{' '}
               <em>Persediaan → Stok Opname</em>. Anda dapat memindai barcode kemasan satu per satu
               memakai kamera atau alat scanner agar kolom obat terisi cepat, lalu masukkan jumlah
-              fisik sebenarnya di rak. Sistem akan otomatis menghitung selisih (lebih atau kurang)
-              terhadap stok catatan aplikasi sebelum disimpan.
+              fisik sebenarnya di rak. Sistem otomatis menghitung selisih (lebih atau kurang) terhadap
+              stok catatan aplikasi sebelum disimpan. Jika diakses melalui <strong>HP atau tablet</strong>,
+              daftar hasil pemindai barcode otomatis tampil dalam bentuk <strong>kartu</strong>{' '}
+              vertikal agar nyaman diisi tanpa harus menggeser layar ke samping.
+            </li>
+            <li>
+              <strong>Menelusuri Riwayat Stok Opname:</strong> Pada bagian{' '}
+              <em>Riwayat Stok Opname</em> di bawahnya, Anda dapat menyaring catatan penyesuaian
+              memakai kotak pencarian nama produk/nomor batch maupun <strong>filter periode tanggal
+              (Dari – Sampai)</strong> sebelum membuka rinciannya lewat tombol panah.
             </li>
             <li>
               <strong>Input Stok Awal Massal via Unduh &amp; Impor Excel Stok Opname:</strong> Bagi
@@ -659,6 +696,24 @@ export const UserGuidePage: React.FC = () => {
           </li>
           <li>
             <strong className="text-slate-900 dark:text-white">
+              Bandingkan Harga Beli Terakhir Sebelum Memesan Barang:
+            </strong>{' '}
+            Saat menyusun <em>Rencana Pembelian</em>, perhatikan daftar <em>Informasi Supplier &amp;
+            Harga Beli Terakhir</em> yang muncul di bawah form untuk langsung memilih pemasok dengan
+            harga terendah. Anda juga dapat menekan tombol <strong>Detail</strong> di menu{' '}
+            <em>Master Supplier</em> untuk mengevaluasi total nilai pembelian dan riwayat harga per
+            periode.
+          </li>
+          <li>
+            <strong className="text-slate-900 dark:text-white">
+              Manfaatkan Tampilan Kartu Mobile saat Stok Opname di Rak Gudang:
+            </strong>{' '}
+            Petugas gudang dapat membawa HP atau tablet sambil berkeliling rak—hasil{' '}
+            <em>Pemindai Barcode Stok Opname</em> otomatis tersusun menjadi kartu vertikal sehingga
+            pengisian stok fisik jauh lebih cepat tanpa perlu menggeser tabel ke kiri dan kanan.
+          </li>
+          <li>
+            <strong className="text-slate-900 dark:text-white">
               Coba Pengaturan Cetak Struk Satu Kali di Awal:
             </strong>{' '}
             Setelah memilih ukuran kertas 58 mm atau 80 mm di menu <em>Printer &amp; Struk</em>,
@@ -771,8 +826,9 @@ export const UserGuidePage: React.FC = () => {
                 sedang bangun dari mode hemat daya setelah lama tidak dipakai.
               </li>
               <li>
-                Cukup tunggu beberapa detik lalu tekan tombol <strong>Masuk ke Sistem</strong> satu
-                kali lagi. Jika terus berulang, periksa apakah jaringan Wi-Fi atau kuota internet
+                Selama tidak muncul pemberitahuan penolakan akses dari server (<em>Forbidden</em>),
+                Anda cukup menunggu beberapa detik lalu menekan tombol <strong>Masuk ke Sistem</strong>{' '}
+                satu kali lagi. Jika terus berulang, periksa apakah jaringan Wi-Fi atau kuota internet
                 perangkat tersambung dengan baik.
               </li>
             </ul>
