@@ -1482,6 +1482,7 @@ export const PembelianPage: React.FC<{
       await apotekApi.call('updatePurchaseReturnQty', {
         noRetur: editReturnModal.docNo,
         noFaktur: editReturnModal.refNo,
+        idempotencyKey: `EDIT_RB_${editReturnModal.docNo}_${Date.now()}`,
         items: changedItems.map((item) => ({
           id: item.id,
           ProdukID: item.produkId,
@@ -1496,11 +1497,12 @@ export const PembelianPage: React.FC<{
       void loadList();
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Gagal mengubah Qty retur pembelian.';
-      const isMissingMethod = /tidak ditemukan|tidak dikenal|unknown|not found|not a function/i.test(
-        rawMsg,
-      );
+      const isMissingMethod =
+        /tidak ditemukan|tidak dikenal|tidak diizinkan|unknown|not found|not a function/i.test(
+          rawMsg,
+        );
       const msg = isMissingMethod
-        ? 'Endpoint backend updatePurchaseReturnQty belum tersedia pada deployment Google Apps Script saat ini. Pastikan fungsi updatePurchaseReturnQty sudah ditambahkan pada backend Apps Script.'
+        ? 'Endpoint backend updatePurchaseReturnQty belum tersedia atau belum di-deploy ulang pada Google Apps Script. Salin perubahan Code.gs terbaru ke deployment Apps Script.'
         : rawMsg;
       setEditReturnError(msg);
       showToast(msg, 'error');

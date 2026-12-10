@@ -6443,7 +6443,7 @@ function terbilangRupiah_(n){
 }
 
 function invoke(fn,args){
-  const allowed=['login','logout','getSession','getInitialData','getInventory','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
+  const allowed=['login','logout','getSession','getInitialData','getInventory','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
   if(allowed.indexOf(String(fn))<0)throw new Error('Fungsi tidak diizinkan: '+fn);
   const f=globalThis[fn];
   if(typeof f!=='function')throw new Error('Backend function tidak ditemukan: '+fn);
@@ -6644,6 +6644,192 @@ function savePurchaseReturn(token,data){
     appendObjectsByHeadersFast_(db_().getSheetByName(APP.SHEETS.KARTU_STOK),stockRows,HEADERS.KARTU_STOK);
         const stockChanges=plans.map(x=>({ProdukID:String(x.o.ProdukID),NoBatch:String(x.o.NoBatch),delta:-num_(x.o.Qty)}));
     const result={ok:true,total:grand,noRetur,noFaktur,items:plans.length,stockChanges};txCommit_(txJournalId,result);txJournalId='';return result;
+  }catch(e){if(txJournalId)txFail_(txJournalId,e);throw e;}finally{lock.releaseLock();}
+}
+/* Edit Qty retur pembelian — memperbarui baris retur, stok batch, dan kartu stok secara konsisten. */
+function updatePurchaseReturnQty(token,data){
+  const s=requireSession_(token);checkPermission_(s,'PURCHASE');
+  data=data||{};
+  const noRetur=String(data.noRetur||data.NoRetur||'').trim();
+  const items=Array.isArray(data.items)?data.items:[];
+  if(!noRetur)throw new Error('Nomor retur wajib diisi.');
+  if(!items.length)throw new Error('Minimal satu item perubahan Qty retur wajib diisi.');
+  items.forEach((d,i)=>{
+    const q=num_(d.qty!==undefined?d.qty:d.Qty);
+    if(!Number.isFinite(q)||q<=0||Math.floor(q)!==q){
+      throw new Error('Qty retur baru item ke-'+(i+1)+' harus berupa bilangan bulat lebih dari 0.');
+    }
+  });
+  const lock=LockService.getScriptLock();lock.waitLock(20000);
+  let txJournalId='';
+  try{
+    const idempKey=String(data.idempotencyKey||('EDIT_RETUR_PEMBELIAN:'+noRetur+':'+JSON.stringify(items)));
+    const tx=txBegin_(s,'RETUR_PEMBELIAN',idempKey,noRetur,data);
+    if(tx.duplicate)return tx.result;
+    txJournalId=tx.id;
+
+    const returnTable=readSheetTable_(APP.SHEETS.RETUR_BELI);
+    const hIdx=returnTable.headerIndex;
+    const idCol=hIdx.ID,noReturCol=hIdx.NoRetur,pidCol=hIdx.ProdukID,qtyCol=hIdx.Qty,totalCol=hIdx.Total,statusCol=hIdx.Status;
+    if(noReturCol===undefined||pidCol===undefined||qtyCol===undefined||totalCol===undefined){
+      throw new Error('Struktur kolom pada sheet Retur Pembelian tidak lengkap.');
+    }
+
+    const allReturnRows=[];
+    const targetDocRows=[];
+    for(let i=0;i<returnTable.rows.length;i++){
+      const entry=returnTable.rows[i],raw=entry.values,obj={};
+      for(let c=0;c<returnTable.headers.length;c++){
+        const h=returnTable.headers[c];
+        if(h)obj[h]=formatCell_(raw[c]);
+      }
+      obj.__rowNumber=entry.rowNumber;
+      allReturnRows.push(obj);
+      const rowStatus=String(statusCol!==undefined?(obj.Status||'POSTED'):'POSTED').trim().toUpperCase();
+      if(String(obj.NoRetur||'').trim()===noRetur&&rowStatus==='POSTED'){
+        targetDocRows.push(obj);
+      }
+    }
+    if(!targetDocRows.length){
+      throw new Error('Data retur '+noRetur+' tidak ditemukan atau tidak berstatus POSTED.');
+    }
+
+    const noFaktur=String(data.noFaktur||data.NoFaktur||targetDocRows[0].NoFaktur||'').trim();
+    const usedRowNumbers=new Set();
+    const batchCtx=createBatchWriteContext_();
+    const edits=[];
+
+    items.forEach((d,i)=>{
+      const reqId=String(d.id||d.ID||'').trim();
+      const reqPid=String(d.ProdukID||d.produkId||'').trim();
+      const reqBatch=String(d.NoBatch!==undefined?d.NoBatch:(d.noBatch||'')).trim();
+      const nextQty=num_(d.qty!==undefined?d.qty:d.Qty);
+
+      let match=null;
+      if(reqId&&idCol!==undefined){
+        match=targetDocRows.find(r=>!usedRowNumbers.has(r.__rowNumber)&&String(r.ID||'')===reqId)||null;
+      }
+      if(!match&&reqPid){
+        match=targetDocRows.find(r=>!usedRowNumbers.has(r.__rowNumber)&&String(r.ProdukID||'')===reqPid&&String(r.NoBatch||'').trim()===reqBatch)||null;
+      }
+      if(!match){
+        throw new Error('Baris item retur ke-'+(i+1)+' tidak ditemukan pada dokumen '+noRetur+'.');
+      }
+      usedRowNumbers.add(match.__rowNumber);
+
+      const oldQty=num_(match.Qty);
+      const delta=nextQty-oldQty;
+      const harga=num_(match.HargaBeli);
+      const newTotal=nextQty*harga;
+      const pid=String(match.ProdukID||'');
+      const bn=String(match.NoBatch||'').trim();
+      const batch=findBatchInContext_(batchCtx,pid,bn);
+      if(!batch)throw new Error('Batch '+bn+' untuk produk '+pid+' tidak ditemukan pada stok.');
+      edits.push({row:match,oldQty,nextQty,delta,harga,newTotal,pid,bn,batch});
+    });
+
+    const activeEdits=edits.filter(e=>e.delta!==0);
+    if(!activeEdits.length){
+      const currentTotal=targetDocRows.reduce((n,r)=>n+(num_(r.Total)||num_(r.Qty)*num_(r.HargaBeli)),0);
+      const noopRes={ok:true,noRetur,noFaktur,total:currentTotal,updatedItems:0,stockChanges:[]};
+      txCommit_(txJournalId,noopRes);txJournalId='';
+      return noopRes;
+    }
+
+    const deltaByKey=Object.create(null);
+    const editByRowNumber=new Map();
+    edits.forEach(e=>{
+      editByRowNumber.set(e.row.__rowNumber,e);
+      const k=e.pid+'|'+e.bn;
+      if(!deltaByKey[k])deltaByKey[k]={delta:0,batch:e.batch,pid:e.pid,bn:e.bn};
+      deltaByKey[k].delta+=e.delta;
+    });
+
+    const invoiceRows=noFaktur
+      ?rows_(APP.SHEETS.PEMBELIAN).filter(r=>String(r.NoFaktur||'').trim()===noFaktur&&String(r.Status||'POSTED').trim().toUpperCase()==='POSTED')
+      :[];
+    const invoiceQtyByKey=Object.create(null);
+    invoiceRows.forEach(r=>{
+      const k=String(r.ProdukID||'')+'|'+String(r.NoBatch||'').trim();
+      invoiceQtyByKey[k]=(invoiceQtyByKey[k]||0)+num_(r.Qty);
+    });
+
+    const totalReturnedAfterByKey=Object.create(null);
+    allReturnRows.forEach(r=>{
+      const st=String(r.Status||'POSTED').trim().toUpperCase();
+      if(st!=='POSTED')return;
+      if(noFaktur&&String(r.NoFaktur||'').trim()!==noFaktur)return;
+      const k=String(r.ProdukID||'')+'|'+String(r.NoBatch||'').trim();
+      const edited=editByRowNumber.get(r.__rowNumber);
+      const q=edited?edited.nextQty:num_(r.Qty);
+      totalReturnedAfterByKey[k]=(totalReturnedAfterByKey[k]||0)+q;
+    });
+
+    Object.keys(deltaByKey).forEach(k=>{
+      const info=deltaByKey[k],currentBatch=num_(info.batch.Qty);
+      if(info.delta>0&&info.delta>currentBatch){
+        throw new Error('Penambahan qty retur batch '+info.bn+' ('+info.delta+') melebihi stok batch yang tersedia ('+currentBatch+').');
+      }
+      if(noFaktur&&invoiceQtyByKey[k]!==undefined){
+        const invQty=invoiceQtyByKey[k],afterRet=totalReturnedAfterByKey[k]||0;
+        if(afterRet>invQty){
+          throw new Error('Total qty retur batch '+info.bn+' ('+afterRet+') melebihi qty pada faktur '+noFaktur+' ('+invQty+').');
+        }
+      }
+    });
+
+    const stockTotals=Object.create(null);
+    batchCtx.rows.forEach(b=>{const pid=String(b.ProdukID||'');if(pid)stockTotals[pid]=(stockTotals[pid]||0)+num_(b.Qty);});
+
+    const qtyUpdates=Object.create(null);
+    const totalUpdates=Object.create(null);
+    const stockRows=[];
+    const stockChanges=[];
+    const tanggal=today_();
+
+    activeEdits.forEach(e=>{
+      qtyUpdates[e.row.__rowNumber]=e.nextQty;
+      totalUpdates[e.row.__rowNumber]=e.newTotal;
+      const stockDelta=-e.delta;
+      changeBatchQtyInContext_(batchCtx,e.batch.ID,stockDelta);
+      stockTotals[e.pid]=(stockTotals[e.pid]||0)+stockDelta;
+      stockRows.push({
+        ID:uid_(),
+        Tanggal:tanggal,
+        Waktu:now_(),
+        ProdukID:e.pid,
+        NoBatch:e.bn,
+        Jenis:'RETUR PEMBELIAN',
+        Ref:noRetur,
+        QtyMasuk:stockDelta>0?stockDelta:0,
+        QtyKeluar:stockDelta<0?-stockDelta:0,
+        Saldo:stockTotals[e.pid],
+        Keterangan:'Penyesuaian Qty retur pembelian '+noRetur+' ('+e.oldQty+' -> '+e.nextQty+')',
+        User:s.username
+      });
+      stockChanges.push({ProdukID:e.pid,NoBatch:e.bn,delta:stockDelta});
+    });
+
+    const newGrandTotal=targetDocRows.reduce((sum,r)=>{
+      const edited=editByRowNumber.get(r.__rowNumber);
+      return sum+(edited?edited.newTotal:(num_(r.Total)||num_(r.Qty)*num_(r.HargaBeli)));
+    },0);
+
+    flushBatchWriteContext_(batchCtx);
+    writeSparseColumnUpdates_(returnTable.sheet,qtyCol+1,qtyUpdates);
+    writeSparseColumnUpdates_(returnTable.sheet,totalCol+1,totalUpdates);
+    if(stockRows.length){
+      appendObjectsByHeadersFast_(db_().getSheetByName(APP.SHEETS.KARTU_STOK),stockRows,HEADERS.KARTU_STOK);
+    }
+    invalidateTransactionCache_('purchaseReturn');
+    invalidateTransactionCache_('purchase');
+    invalidateDashboardAggregate_();
+
+    const result={ok:true,noRetur,noFaktur,total:newGrandTotal,updatedItems:activeEdits.length,stockChanges};
+    txCommit_(txJournalId,result);
+    txJournalId='';
+    log_(s,'EDIT','RETUR_PEMBELIAN',JSON.stringify({NoRetur:noRetur,changes:activeEdits.map(e=>({ProdukID:e.pid,NoBatch:e.bn,oldQty:e.oldQty,nextQty:e.nextQty}))}));
+    return result;
   }catch(e){if(txJournalId)txFail_(txJournalId,e);throw e;}finally{lock.releaseLock();}
 }
 /* Penjualan dioptimalkan: baca data inti sekali, rencanakan FEFO di memori,
@@ -10715,6 +10901,7 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "setTenantStatus",
   "updateBatchLocation",
   "updatePurchasePlanQty",
+  "updatePurchaseReturnQty",
   "uploadProductTemplate",
   "validateBackupDryRun",
   "validateBackupFile",
