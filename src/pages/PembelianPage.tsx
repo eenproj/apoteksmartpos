@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
+  AlertTriangle,
   Ban,
   Check,
   Edit3,
@@ -63,6 +64,30 @@ interface GroupedPo {
   Status: string;
   Total: number;
   items: PoOptionRow[];
+}
+
+interface OpenPoItem {
+  ProdukID: string;
+  KodeProduk: string;
+  NamaProduk: string;
+  SatuanID?: string | number;
+  HargaBeli: number;
+  orderedQty: number;
+  postedQty: number;
+  remainingQty: number;
+}
+
+interface OpenPoGroup {
+  NoPesanan: string;
+  Tanggal: string;
+  SupplierID: string;
+  SupplierNama: string;
+  Status: string;
+  items: OpenPoItem[];
+  totalOrderedQty: number;
+  totalPostedQty: number;
+  totalRemainingQty: number;
+  hasPartialPosted: boolean;
 }
 
 interface InvoiceReturnOption {
@@ -195,6 +220,163 @@ function isNewerPurchaseRow(
   return false;
 }
 
+function computeOpenPoList(
+  orders: PoOptionRow[],
+  purchaseRows: Array<Record<string, unknown>>,
+): OpenPoGroup[] {
+  const postedByPoAndProd = new Map<string, number>();
+  const postedByPoAndCode = new Map<string, number>();
+  const poHasPostedTx = new Set<string>();
+
+  purchaseRows.forEach((r) => {
+    const status = String(r.Status || '').toUpperCase();
+    if (status === 'DIBATALKAN' || status === 'BATAL' || status === 'VOID') {
+      return;
+    }
+    const noPo = String(r.NoPesanan || '')
+      .trim()
+      .toUpperCase();
+    if (!noPo) return;
+    poHasPostedTx.add(noPo);
+
+    const qty = Number(r.Qty || 0);
+    if (!Number.isFinite(qty) || qty <= 0) return;
+
+    const pid = String(r.ProdukID || '').trim();
+    if (pid) {
+      const k = `${noPo}|${pid}`;
+      postedByPoAndProd.set(k, (postedByPoAndProd.get(k) || 0) + qty);
+    } else {
+      const code = String(r.KodeProduk || '')
+        .trim()
+        .toLowerCase();
+      if (code) {
+        const ck = `${noPo}|${code}`;
+        postedByPoAndCode.set(ck, (postedByPoAndCode.get(ck) || 0) + qty);
+      }
+    }
+  });
+
+  const poMap = new Map<
+    string,
+    {
+      NoPesanan: string;
+      Tanggal: string;
+      SupplierID: string;
+      SupplierNama: string;
+      Status: string;
+      itemMap: Map<
+        string,
+        {
+          ProdukID: string;
+          KodeProduk: string;
+          NamaProduk: string;
+          SatuanID?: string | number;
+          HargaBeli: number;
+          orderedQty: number;
+        }
+      >;
+    }
+  >();
+
+  orders.forEach((r) => {
+    const rawNo = String(r.NoPesanan || '').trim();
+    if (!rawNo) return;
+    const status = String(r.Status || '').trim().toUpperCase();
+    const isEligibleStatus =
+      status === 'SELESAI' ||
+      status === 'PARSIAL' ||
+      status === 'POSTED' ||
+      status === 'TERFAKTUR' ||
+      status === 'POSTED (MASUK STOK)';
+    if (!isEligibleStatus) return;
+
+    const noUpper = rawNo.toUpperCase();
+    if (!poMap.has(noUpper)) {
+      poMap.set(noUpper, {
+        NoPesanan: rawNo,
+        Tanggal: String(r.Tanggal || ''),
+        SupplierID: String(r.SupplierID || ''),
+        SupplierNama: String(r.SupplierNama || r.SupplierID || '-'),
+        Status: status,
+        itemMap: new Map(),
+      });
+    }
+    const group = poMap.get(noUpper)!;
+    const pid = String(r.ProdukID || '').trim();
+    if (!pid) return;
+
+    const existing = group.itemMap.get(pid);
+    const orderedQty = Number(r.Qty || 0);
+    if (!existing) {
+      group.itemMap.set(pid, {
+        ProdukID: pid,
+        KodeProduk: String(r.KodeProduk || ''),
+        NamaProduk: String(r.NamaProduk || pid),
+        SatuanID: r.SatuanID,
+        HargaBeli: Number(r.HargaBeli || 0),
+        orderedQty,
+      });
+    } else {
+      existing.orderedQty += orderedQty;
+    }
+  });
+
+  const result: OpenPoGroup[] = [];
+  poMap.forEach((group, noUpper) => {
+    const isReadyStatus = group.Status === 'SELESAI' || group.Status === 'PARSIAL';
+    const hasPostedLink = poHasPostedTx.has(noUpper);
+    if (!isReadyStatus && !hasPostedLink) return;
+
+    const unpostedItems: OpenPoItem[] = [];
+    let totalOrderedQty = 0;
+    let totalPostedQty = 0;
+    let totalRemainingQty = 0;
+
+    group.itemMap.forEach((it) => {
+      const codeLower = it.KodeProduk.trim().toLowerCase();
+      const postedQty =
+        (postedByPoAndProd.get(`${noUpper}|${it.ProdukID}`) || 0) +
+        (codeLower ? postedByPoAndCode.get(`${noUpper}|${codeLower}`) || 0 : 0);
+      const remainingQty = Math.max(0, it.orderedQty - postedQty);
+
+      totalOrderedQty += it.orderedQty;
+      totalPostedQty += postedQty;
+      totalRemainingQty += remainingQty;
+
+      if (remainingQty > 0) {
+        unpostedItems.push({
+          ProdukID: it.ProdukID,
+          KodeProduk: it.KodeProduk,
+          NamaProduk: it.NamaProduk,
+          SatuanID: it.SatuanID,
+          HargaBeli: it.HargaBeli,
+          orderedQty: it.orderedQty,
+          postedQty,
+          remainingQty,
+        });
+      }
+    });
+
+    if (unpostedItems.length === 0) return;
+
+    result.push({
+      NoPesanan: group.NoPesanan,
+      Tanggal: group.Tanggal,
+      SupplierID: group.SupplierID,
+      SupplierNama: group.SupplierNama,
+      Status: group.Status,
+      items: unpostedItems,
+      totalOrderedQty,
+      totalPostedQty,
+      totalRemainingQty,
+      hasPartialPosted: totalPostedQty > 0,
+    });
+  });
+
+  return result;
+}
+
 export const PembelianPage: React.FC<{
   mode: 'rencana' | 'pesanan' | 'pembelian' | 'returBeli';
 }> = ({mode}) => {
@@ -256,7 +438,8 @@ export const PembelianPage: React.FC<{
   const [invLinePrice, setInvLinePrice] = useState('0');
   const [invCart, setInvCart] = useState<PurchaseCartRow[]>([]);
   const [invBusy, setInvBusy] = useState(false);
-  const [selesaiPoList, setSelesaiPoList] = useState<GroupedPo[]>([]);
+  const [invOverLimitWarning, setInvOverLimitWarning] = useState('');
+  const [selesaiPoList, setSelesaiPoList] = useState<OpenPoGroup[]>([]);
   const [txRows, setTxRows] = useState<Array<Record<string, unknown>>>([]);
   const [detailDoc, setDetailDoc] = useState<GroupedDoc | null>(null);
 
@@ -293,6 +476,38 @@ export const PembelianPage: React.FC<{
     }
   }, [mode, purchaseReturnPresetInvoice, clearPurchaseReturnPreset]);
 
+  const fetchAllPurchaseTransactions = useCallback(async (): Promise<
+    Array<Record<string, unknown>>
+  > => {
+    try {
+      const raw = await apotekApi.call<unknown>('getTransactions', 'purchase');
+      if (Array.isArray(raw)) {
+        return raw as Array<Record<string, unknown>>;
+      }
+      if (raw && Array.isArray((raw as {rows?: unknown[]}).rows)) {
+        return (raw as {rows: Array<Record<string, unknown>>}).rows;
+      }
+    } catch {
+      // Fallback to paginated calls below
+    }
+
+    const collected: Array<Record<string, unknown>> = [];
+    for (let pg = 1; pg <= 20; pg += 1) {
+      const res = await apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+        'getTransactionsPage',
+        'purchase',
+        pg,
+        100,
+        {},
+      );
+      const chunk = Array.isArray(res?.rows) ? res.rows : [];
+      collected.push(...chunk);
+      const maxPages = Math.max(1, Number(res?.totalPages || 1));
+      if (pg >= maxPages || chunk.length === 0) break;
+    }
+    return collected;
+  }, []);
+
   const loadList = useCallback(async () => {
     setLoading(true);
     try {
@@ -307,7 +522,7 @@ export const PembelianPage: React.FC<{
         setOpenPlanOptions(Array.isArray(plans) ? plans : []);
         setPoRows(Array.isArray(orders) ? orders : []);
       } else if (mode === 'pembelian') {
-        const [orders, tx] = await Promise.all([
+        const [orders, tx, allPurchases] = await Promise.all([
           apotekApi.call<PoOptionRow[]>('getPurchaseOrderOptions'),
           apotekApi.call<PaginatedResult<Record<string, unknown>>>(
             'getTransactionsPage',
@@ -316,30 +531,13 @@ export const PembelianPage: React.FC<{
             30,
             {},
           ),
+          fetchAllPurchaseTransactions(),
         ]);
-        const poMap = new Map<string, GroupedPo>();
-        (Array.isArray(orders) ? orders : [])
-          .filter((x) => String(x.Status || '').toUpperCase() === 'SELESAI')
-          .forEach((r) => {
-            const key = String(r.NoPesanan || '');
-            if (!key) return;
-            if (!poMap.has(key)) {
-              poMap.set(key, {
-                NoPesanan: key,
-                Tanggal: String(r.Tanggal || ''),
-                SupplierID: String(r.SupplierID || ''),
-                SupplierNama: String(r.SupplierNama || r.SupplierID || '-'),
-                Status: String(r.Status || ''),
-                Total: 0,
-                items: [],
-              });
-            }
-            const g = poMap.get(key)!;
-            g.Total += Number(r.Qty || 0) * Number(r.HargaBeli || 0);
-            g.items.push(r);
-          });
-        setSelesaiPoList(Array.from(poMap.values()));
+        const safeOrders = Array.isArray(orders) ? orders : [];
+        setSelesaiPoList(computeOpenPoList(safeOrders, allPurchases));
         setTxRows(Array.isArray(tx?.rows) ? tx.rows : []);
+        setPurchaseHistoryRows(allPurchases);
+        setPurchaseHistoryLoaded(true);
       } else if (mode === 'returBeli') {
         const [opts, tx] = await Promise.all([
           apotekApi.call<InvoiceReturnOption[]>('getPurchaseInvoiceOptions'),
@@ -359,7 +557,7 @@ export const PembelianPage: React.FC<{
     } finally {
       setLoading(false);
     }
-  }, [mode, showToast]);
+  }, [fetchAllPurchaseTransactions, mode, showToast]);
 
   useEffect(() => {
     void loadList();
@@ -369,36 +567,7 @@ export const PembelianPage: React.FC<{
     setPurchaseHistoryLoading(true);
     setPurchaseHistoryError('');
     try {
-      let rows: Array<Record<string, unknown>> | null = null;
-      try {
-        const raw = await apotekApi.call<unknown>('getTransactions', 'purchase');
-        if (Array.isArray(raw)) {
-          rows = raw as Array<Record<string, unknown>>;
-        } else if (raw && Array.isArray((raw as {rows?: unknown[]}).rows)) {
-          rows = (raw as {rows: Array<Record<string, unknown>>}).rows;
-        }
-      } catch {
-        rows = null;
-      }
-
-      if (!rows) {
-        const collected: Array<Record<string, unknown>> = [];
-        for (let pg = 1; pg <= 20; pg += 1) {
-          const res = await apotekApi.call<PaginatedResult<Record<string, unknown>>>(
-            'getTransactionsPage',
-            'purchase',
-            pg,
-            100,
-            {},
-          );
-          const chunk = Array.isArray(res?.rows) ? res.rows : [];
-          collected.push(...chunk);
-          const maxPages = Math.max(1, Number(res?.totalPages || 1));
-          if (pg >= maxPages || chunk.length === 0) break;
-        }
-        rows = collected;
-      }
-
+      const rows = await fetchAllPurchaseTransactions();
       setPurchaseHistoryRows(rows);
       setPurchaseHistoryLoaded(true);
     } catch (err) {
@@ -408,7 +577,7 @@ export const PembelianPage: React.FC<{
     } finally {
       setPurchaseHistoryLoading(false);
     }
-  }, []);
+  }, [fetchAllPurchaseTransactions]);
 
   useEffect(() => {
     if (mode === 'rencana' && !purchaseHistoryLoaded && !purchaseHistoryLoading) {
@@ -883,21 +1052,78 @@ export const PembelianPage: React.FC<{
     [selesaiPoList, invNoPesanan],
   );
 
+  const invCartQtyByProd = useMemo(() => {
+    const map = new Map<string, number>();
+    invCart.forEach((row) => {
+      const pid = String(row.ProdukID || '').trim();
+      if (!pid) return;
+      map.set(pid, (map.get(pid) || 0) + Number(row.Qty || 0));
+    });
+    return map;
+  }, [invCart]);
+
+  const validateCartAgainstPo = useCallback(
+    (cartItems: PurchaseCartRow[], noPo: string, poList: OpenPoGroup[]): string | null => {
+      if (!noPo) return null;
+      const po = poList.find(
+        (x) => x.NoPesanan.trim().toUpperCase() === noPo.trim().toUpperCase(),
+      );
+      if (!po) {
+        return `Surat Pesanan ${noPo} sudah seluruhnya diposting atau tidak tersedia. Harap tinjau kembali referensi dan jumlah yang diposting.`;
+      }
+
+      const poItemMap = new Map(po.items.map((it) => [it.ProdukID, it]));
+      const summedCart = new Map<string, {qty: number; nama: string}>();
+      cartItems.forEach((row) => {
+        const pid = String(row.ProdukID || '').trim();
+        if (!pid) return;
+        const prev = summedCart.get(pid);
+        summedCart.set(pid, {
+          qty: (prev?.qty || 0) + Number(row.Qty || 0),
+          nama: prev?.nama || row.NamaProduk || pid,
+        });
+      });
+
+      for (const [pid, entry] of summedCart.entries()) {
+        const poItem = poItemMap.get(pid);
+        if (!poItem) {
+          return `Produk "${entry.nama}" tidak termasuk dalam sisa pesanan PO ${po.NoPesanan} yang belum diposting. Harap tinjau kembali daftar faktur Anda.`;
+        }
+        if (entry.qty > poItem.remainingQty) {
+          return `Jumlah "${poItem.NamaProduk}" yang akan diposting (${entry.qty} unit dari total semua batch) melebihi sisa jumlah pesanan PO ${po.NoPesanan} (sisa belum diposting: ${poItem.remainingQty} dari total pesanan ${poItem.orderedQty}). Harap tinjau kembali jumlah yang diposting.`;
+        }
+      }
+
+      return null;
+    },
+    [],
+  );
+
   const onSelectInvPo = (noPo: string) => {
     setInvNoPesanan(noPo);
+    setInvOverLimitWarning('');
     const po = selesaiPoList.find((x) => x.NoPesanan === noPo);
     if (po) {
       setInvSupplierId(po.SupplierID);
       if (po.items.length) {
         const first = po.items[0];
-        setInvLineProdId(String(first.ProdukID));
-        setInvLineQty(String(first.Qty));
+        const staged = invCartQtyByProd.get(first.ProdukID) || 0;
+        const remAfterCart = Math.max(0, first.remainingQty - staged);
+        setInvLineProdId(first.ProdukID);
+        setInvLineQty(String(remAfterCart > 0 ? remAfterCart : first.remainingQty));
         setInvLinePrice(String(first.HargaBeli));
+      } else {
+        setInvLineProdId('');
+        setInvLineQty('1');
       }
+    } else {
+      setInvLineProdId('');
+      setInvLineQty('1');
     }
   };
 
   const addInvoiceItemToCart = () => {
+    setInvOverLimitWarning('');
     if (!invSupplierId || !invLineProdId) {
       showToast('Supplier dan Produk wajib dipilih.', 'warning');
       return;
@@ -912,6 +1138,28 @@ export const PembelianPage: React.FC<{
       showToast('Qty harus > 0 dan Harga Beli tidak valid.', 'warning');
       return;
     }
+
+    if (selectedSelesaiPo) {
+      const poItem = selectedSelesaiPo.items.find((it) => it.ProdukID === invLineProdId);
+      if (!poItem) {
+        const prodName = productById.get(invLineProdId)?.NamaProduk || invLineProdId;
+        const msg = `Produk "${prodName}" tidak ada pada sisa pesanan PO ${selectedSelesaiPo.NoPesanan} yang belum diposting. Harap tinjau kembali pilihan produk.`;
+        setInvOverLimitWarning(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+      const existingCartQty = invCartQtyByProd.get(invLineProdId) || 0;
+      const projectedTotal = existingCartQty + qty;
+      if (projectedTotal > poItem.remainingQty) {
+        const msg = `Jumlah "${poItem.NamaProduk}" yang akan diposting (${projectedTotal} unit${
+          existingCartQty > 0 ? ` = ${existingCartQty} di daftar + ${qty} batch ini` : ''
+        }) melebihi sisa jumlah pesanan PO ${selectedSelesaiPo.NoPesanan} (${poItem.remainingQty} unit dari pesanan ${poItem.orderedQty}). Harap tinjau kembali jumlah yang diposting.`;
+        setInvOverLimitWarning(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+    }
+
     const prod = productById.get(invLineProdId);
     const sup = supplierById.get(invSupplierId);
     setInvCart((prev) => [
@@ -939,12 +1187,42 @@ export const PembelianPage: React.FC<{
 
   const submitPurchaseInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
+    setInvOverLimitWarning('');
     if (!invNo.trim() || !invCart.length) {
       showToast('Isi Nomor Faktur dan tambahkan minimal 1 item batch ke daftar.', 'warning');
       return;
     }
+
+    if (invNoPesanan) {
+      const localErr = validateCartAgainstPo(invCart, invNoPesanan, selesaiPoList);
+      if (localErr) {
+        setInvOverLimitWarning(localErr);
+        showToast(localErr, 'warning');
+        return;
+      }
+    }
+
     setInvBusy(true);
     try {
+      if (invNoPesanan) {
+        const [freshOrders, freshPurchases] = await Promise.all([
+          apotekApi.call<PoOptionRow[]>('getPurchaseOrderOptions'),
+          fetchAllPurchaseTransactions(),
+        ]);
+        const freshPoList = computeOpenPoList(
+          Array.isArray(freshOrders) ? freshOrders : [],
+          freshPurchases,
+        );
+        setSelesaiPoList(freshPoList);
+        const serverCheckErr = validateCartAgainstPo(invCart, invNoPesanan, freshPoList);
+        if (serverCheckErr) {
+          setInvOverLimitWarning(serverCheckErr);
+          showToast(serverCheckErr, 'warning');
+          setInvBusy(false);
+          return;
+        }
+      }
+
       await apotekApi.call('savePurchase', {
         tanggal: invDate,
         noFaktur: invNo.trim(),
@@ -965,7 +1243,12 @@ export const PembelianPage: React.FC<{
       showToast('Faktur pembelian berhasil diposting dan stok bertambah.');
       setInvNo('');
       setInvNoPesanan('');
+      setInvSupplierId('');
+      setInvLineProdId('');
+      setInvLineQty('1');
+      setInvLinePrice('0');
       setInvCart([]);
+      setInvOverLimitWarning('');
       setPurchaseHistoryLoaded(false);
       await refreshBootstrap();
       void refreshSidebarCounts();
@@ -1879,7 +2162,7 @@ export const PembelianPage: React.FC<{
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    Referensi Surat Pesanan (SELESAI)
+                    Referensi Surat Pesanan (PO)
                   </label>
                   <select
                     value={invNoPesanan}
@@ -1889,7 +2172,8 @@ export const PembelianPage: React.FC<{
                     <option value="">Pembelian Langsung (Tanpa PO)</option>
                     {selesaiPoList.map((po) => (
                       <option key={po.NoPesanan} value={po.NoPesanan}>
-                        {po.NoPesanan} — {po.SupplierNama} ({po.items.length} item)
+                        {po.NoPesanan} — {po.SupplierNama} ({po.items.length} produk · sisa{' '}
+                        {po.totalRemainingQty} unit{po.hasPartialPosted ? ' · Parsial' : ''})
                       </option>
                     ))}
                   </select>
@@ -1915,85 +2199,200 @@ export const PembelianPage: React.FC<{
               </div>
 
               {selectedSelesaiPo && (
-                <div className="rounded-xl border border-cyan-200 bg-cyan-50/40 p-3 text-xs dark:border-cyan-900 dark:bg-cyan-950/20">
-                  <div className="font-bold text-slate-800 dark:text-slate-200">
-                    Item pada PO {selectedSelesaiPo.NoPesanan} (klik untuk muat ke formulir batch):
+                <div className="rounded-xl border border-cyan-200 bg-cyan-50/40 p-3.5 text-xs dark:border-cyan-900 dark:bg-cyan-950/20">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="font-bold text-slate-800 dark:text-slate-200">
+                      Item Belum Diposting pada PO {selectedSelesaiPo.NoPesanan} (klik untuk muat ke
+                      formulir batch):
+                    </div>
+                    <div className="text-[11px] text-slate-600 tabular-nums dark:text-slate-400">
+                      {selectedSelesaiPo.items.length} jenis produk · Sisa belum diposting:{' '}
+                      <strong className="font-mono text-cyan-800 dark:text-cyan-300">
+                        {selectedSelesaiPo.totalRemainingQty} unit
+                      </strong>
+                      {selectedSelesaiPo.hasPartialPosted && (
+                        <span>
+                          {' '}
+                          · Sudah diposting sebelumnya: {selectedSelesaiPo.totalPostedQty} dari{' '}
+                          {selectedSelesaiPo.totalOrderedQty} unit
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {selectedSelesaiPo.items.map((it, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => {
-                          setInvLineProdId(String(it.ProdukID));
-                          setInvLineQty(String(it.Qty));
-                          setInvLinePrice(String(it.HargaBeli));
-                        }}
-                        className="rounded-lg border border-cyan-300 bg-white px-2.5 py-1 font-semibold text-cyan-800 hover:bg-cyan-50 dark:border-cyan-800 dark:bg-slate-900 dark:text-cyan-300"
-                      >
-                        {it.NamaProduk} ({it.Qty})
-                      </button>
-                    ))}
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {selectedSelesaiPo.items.map((it) => {
+                      const stagedQty = invCartQtyByProd.get(it.ProdukID) || 0;
+                      const remainingToStage = Math.max(0, it.remainingQty - stagedQty);
+                      const isActive = invLineProdId === it.ProdukID;
+                      const isFulfilledInDraft = remainingToStage === 0;
+                      return (
+                        <button
+                          key={it.ProdukID}
+                          type="button"
+                          onClick={() => {
+                            setInvOverLimitWarning('');
+                            setInvLineProdId(it.ProdukID);
+                            setInvLineQty(
+                              String(remainingToStage > 0 ? remainingToStage : it.remainingQty),
+                            );
+                            setInvLinePrice(String(it.HargaBeli));
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors tabular-nums ${
+                            isActive
+                              ? 'border-cyan-700 bg-cyan-700 text-white'
+                              : isFulfilledInDraft
+                                ? 'border-emerald-300 bg-emerald-50/70 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                : 'border-cyan-300 bg-white text-cyan-800 hover:bg-cyan-50 dark:border-cyan-800 dark:bg-slate-900 dark:text-cyan-300'
+                          }`}
+                        >
+                          {isFulfilledInDraft && <Check className="h-3 w-3 shrink-0" />}
+                          <span>
+                            {it.NamaProduk} (Sisa {it.remainingQty}
+                            {it.postedQty > 0 ? `/${it.orderedQty}` : ''}
+                            {stagedQty > 0 ? ` · Di daftar ${stagedQty}` : ''})
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 p-3 sm:grid-cols-2 lg:grid-cols-6 dark:border-slate-800">
-                <select
-                  value={invLineProdId}
-                  onChange={(e) => {
-                    const pid = e.target.value;
-                    setInvLineProdId(pid);
-                    const p = productById.get(pid);
-                    if (p) setInvLinePrice(String(p.HargaBeli || 0));
-                  }}
-                  className="lg:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+              {invOverLimitWarning && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
                 >
-                  <option value="">Pilih Produk...</option>
-                  {(data?.master?.produk || []).map((p) => (
-                    <option key={String(p.ID)} value={String(p.ID)}>
-                      {p.NamaProduk} ({p.KodeProduk})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={invLineBatch}
-                  onChange={(e) => setInvLineBatch(e.target.value)}
-                  placeholder="No. Batch (wajib)"
-                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-                <input
-                  type="date"
-                  value={invLineExp}
-                  onChange={(e) => setInvLineExp(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-                <input
-                  type="text"
-                  value={invLineLoc}
-                  onChange={(e) => setInvLineLoc(e.target.value)}
-                  placeholder="Lokasi Rak / Kotak"
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min={1}
-                    value={invLineQty}
-                    onChange={(e) => setInvLineQty(e.target.value)}
-                    placeholder="Qty"
-                    className="w-20 rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    value={invLinePrice}
-                    onChange={(e) => setInvLinePrice(e.target.value)}
-                    placeholder="Harga"
-                    className="min-w-0 flex-1 rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div className="flex-1 leading-relaxed">{invOverLimitWarning}</div>
+                  <button
+                    type="button"
+                    onClick={() => setInvOverLimitWarning('')}
+                    aria-label="Tutup peringatan"
+                    className="shrink-0 text-amber-700 hover:text-amber-900 dark:text-amber-300"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
+              )}
+
+              <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+                  <select
+                    value={invLineProdId}
+                    onChange={(e) => {
+                      const pid = e.target.value;
+                      setInvOverLimitWarning('');
+                      setInvLineProdId(pid);
+                      if (selectedSelesaiPo) {
+                        const poItem = selectedSelesaiPo.items.find((it) => it.ProdukID === pid);
+                        if (poItem) {
+                          const staged = invCartQtyByProd.get(pid) || 0;
+                          const remAfterCart = Math.max(0, poItem.remainingQty - staged);
+                          setInvLineQty(String(remAfterCart > 0 ? remAfterCart : poItem.remainingQty));
+                          setInvLinePrice(String(poItem.HargaBeli || 0));
+                          return;
+                        }
+                      }
+                      const p = productById.get(pid);
+                      if (p) setInvLinePrice(String(p.HargaBeli || 0));
+                    }}
+                    className="lg:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">
+                      {selectedSelesaiPo
+                        ? 'Pilih Produk Belum Diposting dari PO...'
+                        : 'Pilih Produk...'}
+                    </option>
+                    {selectedSelesaiPo
+                      ? selectedSelesaiPo.items.map((it) => (
+                          <option key={it.ProdukID} value={it.ProdukID}>
+                            {it.NamaProduk} ({it.KodeProduk}) — Sisa belum diposting:{' '}
+                            {it.remainingQty}
+                          </option>
+                        ))
+                      : (data?.master?.produk || []).map((p) => (
+                          <option key={String(p.ID)} value={String(p.ID)}>
+                            {p.NamaProduk} ({p.KodeProduk})
+                          </option>
+                        ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={invLineBatch}
+                    onChange={(e) => setInvLineBatch(e.target.value)}
+                    placeholder="No. Batch (wajib)"
+                    className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <input
+                    type="date"
+                    value={invLineExp}
+                    onChange={(e) => setInvLineExp(e.target.value)}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <input
+                    type="text"
+                    value={invLineLoc}
+                    onChange={(e) => setInvLineLoc(e.target.value)}
+                    placeholder="Lokasi Rak / Kotak"
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      value={invLineQty}
+                      onChange={(e) => {
+                        setInvOverLimitWarning('');
+                        setInvLineQty(e.target.value);
+                      }}
+                      placeholder="Qty"
+                      className="w-20 rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={invLinePrice}
+                      onChange={(e) => setInvLinePrice(e.target.value)}
+                      placeholder="Harga"
+                      className="min-w-0 flex-1 rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </div>
+                </div>
+                {selectedSelesaiPo && invLineProdId && (() => {
+                  const poItem = selectedSelesaiPo.items.find(
+                    (it) => it.ProdukID === invLineProdId,
+                  );
+                  if (!poItem) return null;
+                  const staged = invCartQtyByProd.get(invLineProdId) || 0;
+                  const inputQty = Number(invLineQty || 0);
+                  const projected = staged + (Number.isFinite(inputQty) ? inputQty : 0);
+                  const isOver = projected > poItem.remainingQty;
+                  return (
+                    <div
+                      className={`mt-2 text-[11px] tabular-nums ${
+                        isOver
+                          ? 'font-semibold text-rose-600 dark:text-rose-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Sisa pesanan PO: <strong className="font-mono">{poItem.remainingQty}</strong>{' '}
+                      unit
+                      {staged > 0 && (
+                        <>
+                          {' · '}Sudah di daftar faktur (semua batch):{' '}
+                          <strong className="font-mono">{staged}</strong> unit
+                        </>
+                      )}
+                      {isOver && (
+                        <>
+                          {' · '}Total akan menjadi{' '}
+                          <strong className="font-mono">{projected}</strong> unit (melebihi sisa PO)
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2050,7 +2449,10 @@ export const PembelianPage: React.FC<{
                           <td className="px-3 py-2 text-right">
                             <button
                               type="button"
-                              onClick={() => setInvCart((prev) => prev.filter((_, i) => i !== idx))}
+                              onClick={() => {
+                                setInvOverLimitWarning('');
+                                setInvCart((prev) => prev.filter((_, i) => i !== idx));
+                              }}
                               className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
