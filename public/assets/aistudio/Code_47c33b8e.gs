@@ -4033,7 +4033,65 @@ function maskResetEmail_(email){
   const local=p[0];return (local.length<3?local.charAt(0)+'*':local.slice(0,2)+'***')+'@'+p[1];
 }
 
-function requestPasswordReset(emailInput){
+var APOTEK_PWA_RESET_URL_PROP_ = 'APOTEK_PWA_RESET_BASE_URL_V1';
+
+function sanitizePwaResetBaseUrl_(rawUrl) {
+  var raw = String(rawUrl || '').trim();
+  var match = raw.match(/^https:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::([0-9]{1,5}))?(\/[^\s?#]*)?$/i);
+  if (!match) return null;
+  var host = match[1].toLowerCase();
+  var port = match[2] || '';
+  var labels = host.split('.');
+  var validHost = labels.every(function(label) {
+    return label.length > 0 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label);
+  });
+  if (!validHost || host.length > 253) return null;
+  if (port) {
+    var portNumber = Number(port);
+    if (!isFinite(portNumber) || portNumber < 1 || portNumber > 65535) return null;
+  }
+  var pathPart = match[3] || '/';
+  if (pathPart.indexOf('..') >= 0 || pathPart.indexOf('//') >= 0) return null;
+  var origin = 'https://' + host + (port ? ':' + String(Number(port)) : '');
+  return { origin: origin, url: origin + pathPart };
+}
+
+// Opsional: jalankan sekali di editor GAS jika ingin mengunci path lengkap GitHub Pages
+function configurePwaResetUrl(url) {
+  var parsed = sanitizePwaResetBaseUrl_(url);
+  if (!parsed) {
+    throw new Error('URL harus berupa HTTPS yang valid tanpa query/fragment, mis. https://eenproj.github.io/nama-repo/');
+  }
+  var allowed = getPwaGatewayOrigins_();
+  if (allowed.indexOf(parsed.origin) < 0) {
+    throw new Error('Origin ' + parsed.origin + ' belum terdaftar di configurePwaGatewayOrigins().');
+  }
+  PropertiesService.getScriptProperties().setProperty(APOTEK_PWA_RESET_URL_PROP_, parsed.url);
+  return { ok: true, resetBaseUrl: parsed.url };
+}
+
+function resolvePasswordResetBaseUrl_(clientBaseUrlInput) {
+  var props = PropertiesService.getScriptProperties();
+  var allowed = getPwaGatewayOrigins_();
+
+  var configured = sanitizePwaResetBaseUrl_(props.getProperty(APOTEK_PWA_RESET_URL_PROP_) || '');
+  if (configured && allowed.indexOf(configured.origin) >= 0) {
+    return configured.url;
+  }
+
+  var fromClient = sanitizePwaResetBaseUrl_(clientBaseUrlInput || '');
+  if (fromClient && allowed.indexOf(fromClient.origin) >= 0) {
+    return fromClient.url;
+  }
+
+  if (allowed.length > 0) {
+    return allowed[0] + '/';
+  }
+
+  return ScriptApp.getService().getUrl();
+}
+
+function requestPasswordReset(emailInput, clientBaseUrlInput){
   const email=normalizeLicenseEmail_(emailInput);
   const generic={ok:true,message:'Jika email terdaftar, tautan reset password akan dikirim. Periksa Inbox dan folder Spam.'};
   if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
@@ -4079,7 +4137,7 @@ function requestPasswordReset(emailInput){
     throw err;
   }finally{lock.releaseLock();}
   if(!target||!rawToken)return generic;
-  const baseUrl=ScriptApp.getService().getUrl();
+  const baseUrl=resolvePasswordResetBaseUrl_(clientBaseUrlInput);
   if(!baseUrl){
     passwordResetDiag_('WEBAPP_URL_MISSING','ScriptApp.getService().getUrl() kosong; deployment Web App belum tersedia.',email,target.tenant.code);
     revokePasswordResetToken_(target,row);
