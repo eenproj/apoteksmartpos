@@ -9,6 +9,7 @@ import {
   KeyRound,
   Plus,
   Power,
+  RefreshCw,
   Search,
   Shield,
   Trash2,
@@ -79,6 +80,32 @@ const DEFAULT_ROLE_FEATURES: Record<'KASIR' | 'PEMBELIAN' | 'GUDANG', string[]> 
   ],
 };
 
+function normalizeMasterDate(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return '';
+}
+
+function addDaysInputDate(daysOffset: number): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + daysOffset);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export const MasterDataPage: React.FC<{
   mode: 'produk' | 'kategori' | 'satuan' | 'rak' | 'supplier' | 'users';
 }> = ({mode}) => {
@@ -129,9 +156,17 @@ export const MasterDataPage: React.FC<{
     Status: string;
   } | null>(null);
 
-  // Supplier modal + filter
+  // Supplier modal + filter + detail modal
   const [supSearch, setSupSearch] = useState('');
   const [supModal, setSupModal] = useState<Partial<Supplier> | null>(null);
+  const [supDetailModal, setSupDetailModal] = useState<Supplier | null>(null);
+  const [supDetailTab, setSupDetailTab] = useState<'products' | 'invoices'>('products');
+  const [supDetailFrom, setSupDetailFrom] = useState('');
+  const [supDetailTo, setSupDetailTo] = useState('');
+  const [supDetailProdSearch, setSupDetailProdSearch] = useState('');
+  const [supPurchaseRows, setSupPurchaseRows] = useState<Array<Record<string, unknown>>>([]);
+  const [supDetailLoading, setSupDetailLoading] = useState(false);
+  const [supDetailError, setSupDetailError] = useState('');
 
   // Users + RBAC + Non-owner License state
   const [users, setUsers] = useState<ManagedUser[]>([]);
@@ -226,6 +261,278 @@ export const MasterDataPage: React.FC<{
   }, []);
 
   useEffect(() => () => stopScanCamera(), [stopScanCamera]);
+
+  const loadSupplierPurchaseHistory = useCallback(async () => {
+    setSupDetailLoading(true);
+    setSupDetailError('');
+    try {
+      let rows: Array<Record<string, unknown>> | null = null;
+      try {
+        const raw = await apotekApi.call<unknown>('getTransactions', 'purchase');
+        if (Array.isArray(raw)) {
+          rows = raw as Array<Record<string, unknown>>;
+        } else if (raw && Array.isArray((raw as {rows?: unknown[]}).rows)) {
+          rows = (raw as {rows: Array<Record<string, unknown>>}).rows;
+        }
+      } catch {
+        rows = null;
+      }
+
+      if (!rows) {
+        const collected: Array<Record<string, unknown>> = [];
+        for (let pg = 1; pg <= 20; pg += 1) {
+          const res = await apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+            'getTransactionsPage',
+            'purchase',
+            pg,
+            100,
+            {},
+          );
+          const chunk = Array.isArray(res?.rows) ? res.rows : [];
+          collected.push(...chunk);
+          const maxPages = Math.max(1, Number(res?.totalPages || 1));
+          if (pg >= maxPages || chunk.length === 0) break;
+        }
+        rows = collected;
+      }
+
+      setSupPurchaseRows(rows);
+    } catch (err) {
+      setSupDetailError(
+        err instanceof Error ? err.message : 'Gagal memuat riwayat pembelian supplier.',
+      );
+    } finally {
+      setSupDetailLoading(false);
+    }
+  }, []);
+
+  const openSupplierDetail = useCallback(
+    (supplier: Supplier) => {
+      setSupDetailModal(supplier);
+      setSupDetailTab('products');
+      setSupDetailFrom('');
+      setSupDetailTo('');
+      setSupDetailProdSearch('');
+      void loadSupplierPurchaseHistory();
+    },
+    [loadSupplierPurchaseHistory],
+  );
+
+  const supDetailComputed = useMemo(() => {
+    if (!supDetailModal) {
+      return {
+        totalPurchase: 0,
+        invoiceCount: 0,
+        totalQty: 0,
+        productRows: [] as Array<{
+          key: string;
+          kode: string;
+          nama: string;
+          satuan: string;
+          lastPrice: number;
+          minPrice: number;
+          maxPrice: number;
+          avgPrice: number;
+          totalQty: number;
+          totalSpend: number;
+          lastDate: string;
+          lastInvoice: string;
+          txCount: number;
+        }>,
+        invoiceRows: [] as Array<{
+          noFaktur: string;
+          noPesanan: string;
+          tanggal: string;
+          dateKey: string;
+          itemCount: number;
+          totalQty: number;
+          total: number;
+        }>,
+      };
+    }
+
+    const prodMap = new Map((data?.master?.produk || []).map((p) => [String(p.ID), p]));
+    const unitLookup = new Map(
+      (data?.master?.satuan || []).map((u) => [String(u.ID), u.Nama]),
+    );
+
+    const targetId = String(supDetailModal.ID || '').trim();
+    const targetCode = String(supDetailModal.IDSupplier || '')
+      .trim()
+      .toLowerCase();
+    const targetName = String(supDetailModal.Nama || '')
+      .trim()
+      .toLowerCase();
+
+    const matchedRows = supPurchaseRows.filter((r) => {
+      const status = String(r.Status || '').toUpperCase();
+      if (status === 'DIBATALKAN' || status === 'BATAL' || status === 'VOID') {
+        return false;
+      }
+
+      const rowSupId = String(r.SupplierID || '').trim();
+      const rowSupName = String(r.SupplierNama || '')
+        .trim()
+        .toLowerCase();
+      const isSupplierMatch =
+        (targetId && rowSupId === targetId) ||
+        (targetCode && rowSupId.toLowerCase() === targetCode) ||
+        (targetName && rowSupName === targetName);
+      if (!isSupplierMatch) return false;
+
+      if (supDetailFrom || supDetailTo) {
+        const dateKey = normalizeMasterDate(r.Tanggal);
+        if (!dateKey) return false;
+        if (supDetailFrom && dateKey < supDetailFrom) return false;
+        if (supDetailTo && dateKey > supDetailTo) return false;
+      }
+      return true;
+    });
+
+    let totalPurchase = 0;
+    let totalQty = 0;
+    const invoiceGroupMap = new Map<
+      string,
+      {
+        noFaktur: string;
+        noPesanan: string;
+        tanggal: string;
+        dateKey: string;
+        itemCount: number;
+        totalQty: number;
+        total: number;
+      }
+    >();
+    const prodGroupMap = new Map<
+      string,
+      {
+        key: string;
+        kode: string;
+        nama: string;
+        satuan: string;
+        lastPrice: number;
+        minPrice: number;
+        maxPrice: number;
+        totalQty: number;
+        totalSpend: number;
+        lastDate: string;
+        lastDateKey: string;
+        lastInvoice: string;
+        invoices: Set<string>;
+      }
+    >();
+
+    matchedRows.forEach((r, idx) => {
+      const pid = String(r.ProdukID || '').trim();
+      const masterProd = prodMap.get(pid);
+      const nama = String(masterProd?.NamaProduk || r.NamaProduk || pid || 'Produk');
+      const kode = String(masterProd?.KodeProduk || r.KodeProduk || '-');
+      const satuan = String(
+        masterProd?.Satuan ||
+          (masterProd?.SatuanID ? unitLookup.get(String(masterProd.SatuanID)) : '') ||
+          r.Satuan ||
+          'unit',
+      );
+      const qty = Number(r.Qty || 0);
+      const hargaBeli = Number(r.HargaBeli || 0);
+      const lineTotal = Number(r.Total ?? qty * hargaBeli);
+      const dateRaw = String(r.Tanggal || '');
+      const dateKey = normalizeMasterDate(dateRaw);
+      const noFaktur = String(r.NoFaktur || r.ID || `FAK-${idx + 1}`);
+      const noPesanan = String(r.NoPesanan || '-');
+
+      totalPurchase += lineTotal;
+      totalQty += qty;
+
+      const invKey = `${noFaktur}|${dateKey}`;
+      if (!invoiceGroupMap.has(invKey)) {
+        invoiceGroupMap.set(invKey, {
+          noFaktur,
+          noPesanan,
+          tanggal: dateRaw,
+          dateKey,
+          itemCount: 0,
+          totalQty: 0,
+          total: 0,
+        });
+      }
+      const invEntry = invoiceGroupMap.get(invKey)!;
+      invEntry.itemCount += 1;
+      invEntry.totalQty += qty;
+      invEntry.total += lineTotal;
+
+      const pKey = pid || nama.toLowerCase();
+      if (!prodGroupMap.has(pKey)) {
+        prodGroupMap.set(pKey, {
+          key: pKey,
+          kode,
+          nama,
+          satuan,
+          lastPrice: hargaBeli,
+          minPrice: hargaBeli,
+          maxPrice: hargaBeli,
+          totalQty: 0,
+          totalSpend: 0,
+          lastDate: dateRaw,
+          lastDateKey: dateKey,
+          lastInvoice: noFaktur,
+          invoices: new Set<string>(),
+        });
+      }
+      const entry = prodGroupMap.get(pKey)!;
+      entry.totalQty += qty;
+      entry.totalSpend += lineTotal;
+      if (hargaBeli > 0) {
+        entry.minPrice = entry.minPrice === 0 ? hargaBeli : Math.min(entry.minPrice, hargaBeli);
+        entry.maxPrice = Math.max(entry.maxPrice, hargaBeli);
+      }
+      if (!entry.lastDateKey || (dateKey && dateKey >= entry.lastDateKey)) {
+        entry.lastDateKey = dateKey;
+        entry.lastDate = dateRaw;
+        entry.lastPrice = hargaBeli;
+        entry.lastInvoice = noFaktur;
+      }
+      entry.invoices.add(noFaktur);
+    });
+
+    const pq = supDetailProdSearch.trim().toLowerCase();
+    const productRows = Array.from(prodGroupMap.values())
+      .map((item) => ({
+        key: item.key,
+        kode: item.kode,
+        nama: item.nama,
+        satuan: item.satuan,
+        lastPrice: item.lastPrice,
+        minPrice: item.minPrice,
+        maxPrice: item.maxPrice,
+        avgPrice: item.totalQty > 0 ? item.totalSpend / item.totalQty : item.lastPrice,
+        totalQty: item.totalQty,
+        totalSpend: item.totalSpend,
+        lastDate: item.lastDate,
+        lastInvoice: item.lastInvoice,
+        txCount: item.invoices.size,
+      }))
+      .filter((item) =>
+        pq
+          ? [item.nama, item.kode, item.lastInvoice].some((v) =>
+              v.toLowerCase().includes(pq),
+            )
+          : true,
+      )
+      .sort((a, b) => b.totalSpend - a.totalSpend);
+
+    const invoiceRows = Array.from(invoiceGroupMap.values()).sort((a, b) =>
+      b.dateKey.localeCompare(a.dateKey),
+    );
+
+    return {
+      totalPurchase,
+      invoiceCount: invoiceGroupMap.size,
+      totalQty,
+      productRows,
+      invoiceRows,
+    };
+  }, [supDetailModal, supPurchaseRows, supDetailFrom, supDetailTo, supDetailProdSearch, data]);
 
   const startBarcodeScanForProduct = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -1671,18 +1978,32 @@ export const MasterDataPage: React.FC<{
                   <td className="py-2.5 pr-3 text-slate-500">{s.Alamat || '-'}</td>
                   <td className="py-2.5 pr-3 font-semibold">{s.Status || 'AKTIF'}</td>
                   <td className="py-2.5 text-right">
-                    <div className="inline-flex gap-1">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openSupplierDetail(s)}
+                        title="Detail Produk & Total Pembelian"
+                        aria-label={`Detail ${s.Nama}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-800 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Detail</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setSupModal({...s})}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
+                        title="Edit Supplier"
+                        aria-label={`Edit ${s.Nama}`}
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => void toggleSimpleStatus('supplier', s.ID, s.Nama, s.Status)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
+                        title={s.Status === 'NONAKTIF' ? 'Aktifkan Supplier' : 'Nonaktifkan Supplier'}
+                        aria-label={`Ubah status ${s.Nama}`}
+                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                       >
                         <Power className="h-3.5 w-3.5" />
                       </button>
@@ -1790,6 +2111,437 @@ export const MasterDataPage: React.FC<{
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {supDetailModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Detail Supplier ${supDetailModal.Nama}`}
+          >
+            <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+              {/* Header */}
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-400">
+                      {supDetailModal.IDSupplier || supDetailModal.ID}
+                    </span>
+                    <span>·</span>
+                    <span>{supDetailModal.Status || 'AKTIF'}</span>
+                  </div>
+                  <h3 className="mt-0.5 truncate text-base font-bold text-slate-900 sm:text-lg dark:text-white">
+                    Detail Supplier · {supDetailModal.Nama}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {[
+                      supDetailModal.Kontak ? `Kontak: ${supDetailModal.Kontak}` : '',
+                      supDetailModal.Telepon || '',
+                      supDetailModal.Email || '',
+                      supDetailModal.Alamat || '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'Data kontak belum dilengkapi'}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void loadSupplierPurchaseHistory()}
+                    disabled={supDetailLoading}
+                    title="Muat ulang data pembelian"
+                    className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${supDetailLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSupDetailModal(null)}
+                    aria-label="Tutup detail supplier"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Body */}
+              <div className="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6">
+                {/* Filter Periode */}
+                <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+                      Periode Pembelian
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSupDetailFrom('');
+                          setSupDetailTo('');
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                          !supDetailFrom && !supDetailTo
+                            ? 'border-cyan-700 bg-cyan-700 text-white'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        Semua
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const today = todayInputDate();
+                          setSupDetailFrom(`${today.slice(0, 7)}-01`);
+                          setSupDetailTo(today);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                          supDetailFrom === `${todayInputDate().slice(0, 7)}-01` &&
+                          supDetailTo === todayInputDate()
+                            ? 'border-cyan-700 bg-cyan-700 text-white'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        Bulan Ini
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const today = todayInputDate();
+                          setSupDetailFrom(addDaysInputDate(-29));
+                          setSupDetailTo(today);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                          supDetailFrom === addDaysInputDate(-29) &&
+                          supDetailTo === todayInputDate()
+                            ? 'border-cyan-700 bg-cyan-700 text-white'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        30 Hari
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const today = todayInputDate();
+                          setSupDetailFrom(`${today.slice(0, 4)}-01-01`);
+                          setSupDetailTo(today);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                          supDetailFrom === `${todayInputDate().slice(0, 4)}-01-01` &&
+                          supDetailTo === todayInputDate()
+                            ? 'border-cyan-700 bg-cyan-700 text-white'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        Tahun Ini
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500">
+                        Dari Tanggal
+                      </label>
+                      <input
+                        type="date"
+                        value={supDetailFrom}
+                        max={supDetailTo || undefined}
+                        onChange={(e) => setSupDetailFrom(e.target.value)}
+                        className="mt-0.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-500">
+                        Sampai Tanggal
+                      </label>
+                      <input
+                        type="date"
+                        value={supDetailTo}
+                        min={supDetailFrom || undefined}
+                        onChange={(e) => setSupDetailTo(e.target.value)}
+                        className="mt-0.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Summary Cards */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-cyan-200 bg-cyan-50/50 p-3.5 dark:border-cyan-900/60 dark:bg-cyan-950/25">
+                    <div className="text-[11px] font-semibold text-cyan-800 dark:text-cyan-300">
+                      Total Pembelian (
+                      {supDetailFrom || supDetailTo
+                        ? `${supDetailFrom ? formatDateID(supDetailFrom) : '...'} – ${
+                            supDetailTo ? formatDateID(supDetailTo) : '...'
+                          }`
+                        : 'Semua Periode'}
+                      )
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-extrabold text-cyan-900 tabular-nums dark:text-cyan-200">
+                      {formatRupiah(supDetailComputed.totalPurchase)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      Jumlah Faktur Pembelian
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-extrabold text-slate-900 tabular-nums dark:text-white">
+                      {supDetailComputed.invoiceCount.toLocaleString('id-ID')} faktur
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      Produk &amp; Total Unit Dibeli
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-extrabold text-slate-900 tabular-nums dark:text-white">
+                      {supDetailComputed.productRows.length} jenis ·{' '}
+                      {supDetailComputed.totalQty.toLocaleString('id-ID')} unit
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tab & Product Search */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setSupDetailTab('products')}
+                      className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                        supDetailTab === 'products'
+                          ? 'bg-cyan-700 text-white'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      Produk &amp; Harga Beli ({supDetailComputed.productRows.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSupDetailTab('invoices')}
+                      className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                        supDetailTab === 'invoices'
+                          ? 'bg-cyan-700 text-white'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      Riwayat Faktur ({supDetailComputed.invoiceRows.length})
+                    </button>
+                  </div>
+
+                  {supDetailTab === 'products' && (
+                    <div className="relative w-full sm:w-60">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="search"
+                        value={supDetailProdSearch}
+                        onChange={(e) => setSupDetailProdSearch(e.target.value)}
+                        placeholder="Cari produk atau faktur..."
+                        className="w-full rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {supDetailError && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                    {supDetailError}
+                  </div>
+                )}
+
+                {supDetailLoading ? (
+                  <div className="rounded-xl border border-slate-200 py-10 text-center text-xs text-slate-500 dark:border-slate-800">
+                    Memuat data produk dan pembelian supplier...
+                  </div>
+                ) : supDetailTab === 'products' ? (
+                  <>
+                    {/* Mobile Cards (< md) */}
+                    <div className="space-y-2.5 md:hidden">
+                      {supDetailComputed.productRows.length === 0 ? (
+                        <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                          Belum ada transaksi pembelian untuk supplier ini pada periode terpilih.
+                        </div>
+                      ) : (
+                        supDetailComputed.productRows.map((item) => (
+                          <div
+                            key={item.key}
+                            className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 dark:text-white">
+                                  {item.nama}
+                                </div>
+                                <div className="font-mono text-[11px] text-slate-500">
+                                  {item.kode} · {item.txCount} faktur
+                                </div>
+                              </div>
+                              <div className="text-right font-mono font-bold text-cyan-700 tabular-nums dark:text-cyan-400">
+                                {formatRupiah(item.totalSpend)}
+                              </div>
+                            </div>
+                            <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                              <div>
+                                <div className="text-[11px] text-slate-500">Harga Beli Terakhir</div>
+                                <div className="font-mono font-semibold tabular-nums">
+                                  {formatRupiah(item.lastPrice)}
+                                </div>
+                                {item.minPrice > 0 && item.minPrice !== item.maxPrice && (
+                                  <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                                    Rentang: {formatRupiah(item.minPrice)} –{' '}
+                                    {formatRupiah(item.maxPrice)}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="text-right">
+                                <div className="text-[11px] text-slate-500">Total Qty Dibeli</div>
+                                <div className="font-mono font-semibold tabular-nums">
+                                  {item.totalQty.toLocaleString('id-ID')} {item.satuan}
+                                </div>
+                                <div className="font-mono text-[10px] text-slate-400">
+                                  Terakhir: {formatDateID(item.lastDate)}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* Desktop Table (>= md) */}
+                    <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                          <tr>
+                            <th className="px-3.5 py-2.5 font-semibold">Produk</th>
+                            <th className="px-3.5 py-2.5 text-right font-semibold">
+                              Harga Beli Terakhir
+                            </th>
+                            <th className="px-3.5 py-2.5 text-right font-semibold">Rata-rata</th>
+                            <th className="px-3.5 py-2.5 text-right font-semibold">Qty Dibeli</th>
+                            <th className="px-3.5 py-2.5 text-right font-semibold">
+                              Total Pembelian
+                            </th>
+                            <th className="px-3.5 py-2.5 font-semibold">Pembelian Terakhir</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {supDetailComputed.productRows.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} className="py-8 text-center text-slate-500">
+                                Belum ada transaksi pembelian untuk supplier ini pada periode terpilih.
+                              </td>
+                            </tr>
+                          ) : (
+                            supDetailComputed.productRows.map((item) => (
+                              <tr
+                                key={item.key}
+                                className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                              >
+                                <td className="px-3.5 py-2.5">
+                                  <div className="font-semibold text-slate-900 dark:text-white">
+                                    {item.nama}
+                                  </div>
+                                  <div className="font-mono text-[11px] text-slate-500">
+                                    {item.kode} · {item.txCount} faktur
+                                  </div>
+                                </td>
+                                <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                                  <div className="font-semibold text-slate-900 dark:text-white">
+                                    {formatRupiah(item.lastPrice)}
+                                  </div>
+                                  {item.minPrice > 0 && item.minPrice !== item.maxPrice && (
+                                    <div className="text-[10px] text-slate-400">
+                                      {formatRupiah(item.minPrice)} – {formatRupiah(item.maxPrice)}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-3.5 py-2.5 text-right font-mono text-slate-600 tabular-nums dark:text-slate-300">
+                                  {formatRupiah(item.avgPrice)}
+                                </td>
+                                <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums">
+                                  {item.totalQty.toLocaleString('id-ID')} {item.satuan}
+                                </td>
+                                <td className="px-3.5 py-2.5 text-right font-mono font-bold text-cyan-700 tabular-nums dark:text-cyan-400">
+                                  {formatRupiah(item.totalSpend)}
+                                </td>
+                                <td className="px-3.5 py-2.5">
+                                  <div className="font-mono text-slate-700 dark:text-slate-300">
+                                    {formatDateID(item.lastDate)}
+                                  </div>
+                                  <div className="font-mono text-[10px] text-slate-400">
+                                    {item.lastInvoice}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                        <tr>
+                          <th className="px-3.5 py-2.5 font-semibold">Tanggal</th>
+                          <th className="px-3.5 py-2.5 font-semibold">No. Faktur</th>
+                          <th className="px-3.5 py-2.5 font-semibold">No. PO</th>
+                          <th className="px-3.5 py-2.5 text-right font-semibold">Item / Qty</th>
+                          <th className="px-3.5 py-2.5 text-right font-semibold">Total Faktur</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {supDetailComputed.invoiceRows.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-8 text-center text-slate-500">
+                              Belum ada faktur pembelian untuk supplier ini pada periode terpilih.
+                            </td>
+                          </tr>
+                        ) : (
+                          supDetailComputed.invoiceRows.map((inv) => (
+                            <tr
+                              key={`${inv.noFaktur}-${inv.dateKey}`}
+                              className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                            >
+                              <td className="px-3.5 py-2.5 font-mono">
+                                {formatDateID(inv.tanggal)}
+                              </td>
+                              <td className="px-3.5 py-2.5 font-mono font-semibold text-slate-900 dark:text-white">
+                                {inv.noFaktur}
+                              </td>
+                              <td className="px-3.5 py-2.5 font-mono text-slate-500">
+                                {inv.noPesanan}
+                              </td>
+                              <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                                {inv.itemCount} item ({inv.totalQty.toLocaleString('id-ID')})
+                              </td>
+                              <td className="px-3.5 py-2.5 text-right font-mono font-bold text-cyan-700 tabular-nums dark:text-cyan-400">
+                                {formatRupiah(inv.total)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="flex items-center justify-end border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/40">
+                <button
+                  type="button"
+                  onClick={() => setSupDetailModal(null)}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 dark:bg-cyan-700 dark:hover:bg-cyan-800"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </section>
