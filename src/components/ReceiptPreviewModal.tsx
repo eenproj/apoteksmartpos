@@ -1,53 +1,105 @@
 import React from 'react';
-import {Printer, X} from 'lucide-react';
+import {Bluetooth, Cable, Printer, Usb, X} from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
-import {formatRupiah} from '../services/security';
-import type {SaleReceipt} from '../types/apotek';
+import {formatRupiah, sanitizeImageSrc} from '../services/security';
+import {
+  resolveReceiptAddress,
+  resolveReceiptLicenseLines,
+} from '../services/thermalPrinter';
+import type {ApotekProfile, ReceiptPrefs, SaleReceipt} from '../types/apotek';
 import {PrintPortal} from './PrintPortal';
 
-export const ReceiptPreviewModal: React.FC<{
-  receipt: SaleReceipt | null;
-  onClose: () => void;
-}> = ({receipt, onClose}) => {
-  const {profile, receiptPrefs} = useApotek();
-  if (!receipt) return null;
+export const ThermalReceiptSheet: React.FC<{
+  receipt: SaleReceipt;
+  profile: ApotekProfile;
+  prefs: ReceiptPrefs;
+  cashierName?: string;
+  forPrint?: boolean;
+}> = ({receipt, profile, prefs, cashierName, forPrint = false}) => {
+  const is58 = prefs.receiptWidth === '58';
+  const fontSizePx = Number(prefs.fontSize) || 11;
+  const safeLogo = prefs.showLogo ? sanitizeImageSrc(profile.logoData) : '';
+  const address = resolveReceiptAddress(profile);
+  const licenseLines = prefs.showLicenseInfo ? resolveReceiptLicenseLines(profile) : [];
+  const headerTitle = (prefs.headerTitle || '').trim() || profile.namaApotek || 'APOTEK SMART POS';
+  const headerSubtitle = (prefs.headerSubtitle || '').trim();
+  const extraHeaderLines = (prefs.headerExtraLines || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const footerMainLines = (prefs.footerText || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const footerNoteLines = (prefs.footerNote || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const effectiveCashier = (receipt.kasir || cashierName || '').trim();
 
-  const is58 = receiptPrefs.receiptWidth === '58';
-  const fontSizePx = Number(receiptPrefs.fontSize) || 11;
-  const pageCss = is58
-    ? '@page { size: 58mm auto; margin: 2mm; }'
-    : '@page { size: 80mm auto; margin: 3mm; }';
-
-  const address = [
-    profile.alamat,
-    profile.kelurahan,
-    profile.kecamatan,
-    profile.kabupaten,
-    profile.provinsi,
-  ]
-    .filter(Boolean)
-    .join(', ');
-
-  const renderReceiptSheet = (forPrint: boolean) => (
+  return (
     <div
       className={
         forPrint
           ? `mx-auto bg-white p-0 font-mono leading-snug text-black ${
               is58 ? 'w-[54mm] max-w-full' : 'w-[74mm] max-w-full'
             }`
-          : `mx-auto rounded-lg border border-slate-300 bg-white p-4 font-mono text-slate-900 shadow-xs ${
-              is58 ? 'max-w-[240px]' : 'max-w-[320px]'
+          : `mx-auto rounded-lg border border-slate-300 bg-white p-4 font-mono text-slate-900 ${
+              is58 ? 'max-w-[244px]' : 'max-w-[330px]'
             }`
       }
       style={{fontSize: `${fontSizePx}px`}}
     >
-      <div className={receiptPrefs.headerAlign === 'left' ? 'text-left' : 'text-center'}>
-        <div className="text-sm font-extrabold uppercase">
-          {profile.namaApotek || 'APOTEK · SMART POS'}
-        </div>
-        {receiptPrefs.showAddress && address && (
-          <div className={`mt-0.5 text-[10px] leading-snug ${forPrint ? 'text-black' : 'text-slate-600'}`}>
+      <div className={prefs.headerAlign === 'left' ? 'text-left' : 'text-center'}>
+        {safeLogo && (
+          <img
+            src={safeLogo}
+            alt={headerTitle}
+            referrerPolicy="no-referrer"
+            className={`mb-1.5 max-h-12 w-auto object-contain grayscale ${
+              prefs.headerAlign === 'left' ? '' : 'mx-auto'
+            }`}
+          />
+        )}
+        <div className="text-sm font-extrabold uppercase">{headerTitle}</div>
+        {headerSubtitle && (
+          <div
+            className={`mt-0.5 text-[10px] font-medium leading-snug ${
+              forPrint ? 'text-black' : 'text-slate-700'
+            }`}
+          >
+            {headerSubtitle}
+          </div>
+        )}
+        {prefs.showAddress && address && (
+          <div
+            className={`mt-0.5 text-[10px] leading-snug ${
+              forPrint ? 'text-black' : 'text-slate-600'
+            }`}
+          >
             {address}
+          </div>
+        )}
+        {licenseLines.length > 0 && (
+          <div
+            className={`mt-1 space-y-0.5 text-[10px] leading-tight ${
+              forPrint ? 'text-black' : 'text-slate-600'
+            }`}
+          >
+            {licenseLines.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+        )}
+        {extraHeaderLines.length > 0 && (
+          <div
+            className={`mt-1 space-y-0.5 text-[10px] leading-tight ${
+              forPrint ? 'text-black' : 'text-slate-600'
+            }`}
+          >
+            {extraHeaderLines.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
           </div>
         )}
       </div>
@@ -67,11 +119,12 @@ export const ReceiptPreviewModal: React.FC<{
           forPrint ? 'border-black' : 'border-slate-400'
         }`}
       >
-        {receiptPrefs.showReceiptNo && <div>No. Struk: {receipt.noStruk || '-'}</div>}
+        {prefs.showReceiptNo && <div>No. Struk: {receipt.noStruk || '-'}</div>}
         <div>Tanggal: {receipt.tanggal || '-'}</div>
+        {prefs.showCashier && effectiveCashier && <div>Kasir: {effectiveCashier}</div>}
         <div>Pelanggan: {receipt.customer || 'Umum'}</div>
-        {receiptPrefs.showPayment && <div>Bayar: {receipt.metodePembayaran}</div>}
-        {receiptPrefs.showTransactionType && (
+        {prefs.showPayment && <div>Bayar: {receipt.metodePembayaran}</div>}
+        {prefs.showTransactionType && (
           <div>
             Jenis: {receipt.jenisTransaksi}
             {receipt.noResep ? ` (Resep: ${receipt.noResep})` : ''}
@@ -93,6 +146,13 @@ export const ReceiptPreviewModal: React.FC<{
               </span>
               <span className="font-bold">{formatRupiah(item.subtotal)}</span>
             </div>
+            {prefs.showBatchInfo && (item.batch || item.expired) && (
+              <div className={`text-[10px] ${forPrint ? 'text-black' : 'text-slate-500'}`}>
+                {item.batch ? `Batch: ${item.batch}` : ''}
+                {item.batch && item.expired ? ' · ' : ''}
+                {item.expired ? `Exp: ${item.expired}` : ''}
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -102,19 +162,19 @@ export const ReceiptPreviewModal: React.FC<{
           forPrint ? 'border-black' : 'border-slate-400'
         }`}
       >
-        {receiptPrefs.showSubtotal && (
+        {prefs.showSubtotal && (
           <div className="flex justify-between">
             <span>Subtotal</span>
             <span>{formatRupiah(receipt.gross)}</span>
           </div>
         )}
-        {receiptPrefs.showDiscount && receipt.discount > 0 && (
+        {prefs.showDiscount && receipt.discount > 0 && (
           <div className="flex justify-between">
             <span>Diskon</span>
             <span>-{formatRupiah(receipt.discount)}</span>
           </div>
         )}
-        {receiptPrefs.showTax && receipt.tax > 0 && (
+        {prefs.showTax && receipt.tax > 0 && (
           <div className="flex justify-between">
             <span>Pajak</span>
             <span>{formatRupiah(receipt.tax)}</span>
@@ -129,7 +189,7 @@ export const ReceiptPreviewModal: React.FC<{
           <span>{formatRupiah(receipt.total)}</span>
         </div>
 
-        {receiptPrefs.showCashInfo &&
+        {prefs.showCashInfo &&
           receipt.metodePembayaran === 'Cash' &&
           receipt.uangDiterima != null && (
             <>
@@ -145,17 +205,49 @@ export const ReceiptPreviewModal: React.FC<{
           )}
       </div>
 
-      {receiptPrefs.showThankYou && receiptPrefs.footerText && (
+      {prefs.showThankYou && (footerMainLines.length > 0 || footerNoteLines.length > 0) && (
         <div
-          className={`mt-3 border-t border-dashed pt-2 text-center text-[10px] break-inside-avoid ${
+          className={`mt-3 space-y-1 border-t border-dashed pt-2 text-center text-[10px] leading-snug break-inside-avoid ${
             forPrint ? 'border-black text-black' : 'border-slate-400 text-slate-600'
           }`}
         >
-          {receiptPrefs.footerText}
+          {footerMainLines.map((line, i) => (
+            <div key={`fm_${i}`} className="font-medium">
+              {line}
+            </div>
+          ))}
+          {footerNoteLines.map((line, i) => (
+            <div key={`fn_${i}`} className="text-[9.5px] opacity-90">
+              {line}
+            </div>
+          ))}
         </div>
       )}
     </div>
   );
+};
+
+export const ReceiptPreviewModal: React.FC<{
+  receipt: SaleReceipt | null;
+  onClose: () => void;
+}> = ({receipt, onClose}) => {
+  const {
+    user,
+    profile,
+    receiptPrefs,
+    printerState,
+    connectThermalPrinter,
+    printReceiptThermal,
+  } = useApotek();
+
+  if (!receipt) return null;
+
+  const is58 = receiptPrefs.receiptWidth === '58';
+  const pageCss = is58
+    ? '@page { size: 58mm auto; margin: 2mm; }'
+    : '@page { size: 80mm auto; margin: 3mm; }';
+
+  const cashierName = user?.nama || user?.username || '';
 
   return (
     <>
@@ -164,11 +256,18 @@ export const ReceiptPreviewModal: React.FC<{
         role="dialog"
         aria-modal="true"
       >
-        <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Pratinjau Struk Transaksi
-            </h3>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Pratinjau Struk Transaksi
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                {printerState.connected
+                  ? `Printer siap: ${printerState.deviceName} (${String(printerState.transport).toUpperCase()})`
+                  : `Kertas ${receiptPrefs.receiptWidth} mm · Printer thermal belum terhubung`}
+              </p>
+            </div>
             <button
               type="button"
               onClick={onClose}
@@ -180,30 +279,124 @@ export const ReceiptPreviewModal: React.FC<{
           </div>
 
           <div className="overflow-y-auto bg-slate-100 p-5 dark:bg-slate-950">
-            {renderReceiptSheet(false)}
+            <ThermalReceiptSheet
+              receipt={receipt}
+              profile={profile}
+              prefs={receiptPrefs}
+              cashierName={cashierName}
+            />
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3.5 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
-            >
-              Tutup
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              <span>Cetak Struk</span>
-            </button>
+          <div className="space-y-2.5 border-t border-slate-200 px-5 py-3.5 dark:border-slate-800">
+            {!printerState.connected && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                <span>Hubungkan printer langsung:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={printerState.connecting || !printerState.supported.bluetooth}
+                    onClick={() => void connectThermalPrinter('bluetooth')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Bluetooth className="h-3 w-3" />
+                    <span>Bluetooth</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={printerState.connecting || !printerState.supported.usb}
+                    onClick={() => void connectThermalPrinter('usb')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Usb className="h-3 w-3" />
+                    <span>USB</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={printerState.connecting || !printerState.supported.serial}
+                    onClick={() => void connectThermalPrinter('serial')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Cable className="h-3 w-3" />
+                    <span>Serial COM</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-300"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Cetak Browser</span>
+              </button>
+              {printerState.connected ? (
+                <button
+                  type="button"
+                  disabled={printerState.printing}
+                  onClick={() => void printReceiptThermal(receipt)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>{printerState.printing ? 'Mencetak...' : 'Cetak Thermal'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={
+                    printerState.connecting ||
+                    (!printerState.supported.bluetooth &&
+                      !printerState.supported.usb &&
+                      !printerState.supported.serial)
+                  }
+                  onClick={async () => {
+                    const target =
+                      receiptPrefs.preferredTransport === 'usb' && printerState.supported.usb
+                        ? 'usb'
+                        : receiptPrefs.preferredTransport === 'serial' &&
+                            printerState.supported.serial
+                          ? 'serial'
+                          : printerState.supported.bluetooth
+                            ? 'bluetooth'
+                            : printerState.supported.usb
+                              ? 'usb'
+                              : 'serial';
+                    const ok = await connectThermalPrinter(target);
+                    if (ok) {
+                      await printReceiptThermal(receipt);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>
+                    {printerState.connecting ? 'Menghubungkan...' : 'Hubungkan & Cetak'}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
-      <PrintPortal pageCss={pageCss}>{renderReceiptSheet(true)}</PrintPortal>
+      <PrintPortal pageCss={pageCss}>
+        <ThermalReceiptSheet
+          receipt={receipt}
+          profile={profile}
+          prefs={receiptPrefs}
+          cashierName={cashierName}
+          forPrint
+        />
+      </PrintPortal>
     </>
   );
 };

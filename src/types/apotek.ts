@@ -55,6 +55,7 @@ export interface ApotekProfile {
   apotekerHP?: string;
   apotekerEmail?: string;
   nomorSIPA?: string;
+  teleponSarana?: string;
   logoData?: string;
   logoName?: string;
 }
@@ -244,6 +245,7 @@ export interface SaleReceipt {
   total: number;
   uangDiterima?: number | null;
   kembalian?: number | null;
+  kasir?: string;
   offlinePending?: boolean;
   createdAt?: string;
 }
@@ -284,21 +286,52 @@ export interface ReportPreviewResponse {
   returnSalesProducts?: number;
 }
 
+export type ThermalTransportType = 'bluetooth' | 'usb' | 'serial' | 'browser';
+
 export interface ReceiptPrefs {
   printerName: string;
+  preferredTransport: ThermalTransportType;
+  serialBaudRate: number;
   receiptWidth: '58' | '80';
+  charsPerLine: number;
   fontSize: string;
   headerAlign: 'center' | 'left';
+  headerTitle: string;
+  headerSubtitle: string;
+  headerExtraLines: string;
+  showLogo: boolean;
   showAddress: boolean;
+  showLicenseInfo: boolean;
   showReceiptNo: boolean;
+  showCashier: boolean;
   showPayment: boolean;
   showTransactionType: boolean;
   showSubtotal: boolean;
   showDiscount: boolean;
   showTax: boolean;
   showCashInfo: boolean;
+  showBatchInfo: boolean;
   showThankYou: boolean;
   footerText: string;
+  footerNote: string;
+  autoCut: boolean;
+  autoPrintThermal: boolean;
+  updatedAt?: number;
+}
+
+export interface ThermalPrinterState {
+  supported: {
+    bluetooth: boolean;
+    usb: boolean;
+    serial: boolean;
+    secureContext: boolean;
+  };
+  connected: boolean;
+  transport: 'bluetooth' | 'usb' | 'serial' | null;
+  deviceName: string;
+  connecting: boolean;
+  printing: boolean;
+  lastError: string;
 }
 
 export interface MyFeatureAccessResponse {

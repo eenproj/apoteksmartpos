@@ -1,5 +1,6 @@
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {apotekApi} from '../services/apotekApi';
+import {buildSampleReceipt, thermalPrinter} from '../services/thermalPrinter';
 import type {
   ApotekProfile,
   ApotekProfileStatus,
@@ -14,7 +15,9 @@ import type {
   Product,
   ReceiptPrefs,
   SaleNotificationFeedItem,
+  SaleReceipt,
   Supplier,
+  ThermalPrinterState,
   UserSession,
 } from '../types/apotek';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
@@ -84,6 +87,12 @@ interface ApotekContextValue {
   isSyncingOffline: boolean;
   receiptPrefs: ReceiptPrefs;
   saveReceiptPrefs: (next: ReceiptPrefs) => void;
+  resetReceiptPrefs: () => void;
+  printerState: ThermalPrinterState;
+  connectThermalPrinter: (transport: 'bluetooth' | 'usb' | 'serial') => Promise<boolean>;
+  disconnectThermalPrinter: () => Promise<void>;
+  printReceiptThermal: (receipt: SaleReceipt, prefsOverride?: ReceiptPrefs) => Promise<boolean>;
+  testPrintThermal: (prefsOverride?: ReceiptPrefs) => Promise<boolean>;
   toasts: ToastMessage[];
   showToast: (message: string, kind?: ToastKind) => void;
   dismissToast: (id: string) => void;
@@ -99,21 +108,34 @@ interface ApotekContextValue {
   resetGasEndpoint: () => void;
 }
 
-const DEFAULT_RECEIPT_PREFS: ReceiptPrefs = {
+export const DEFAULT_RECEIPT_PREFS: ReceiptPrefs = {
   printerName: '',
+  preferredTransport: 'bluetooth',
+  serialBaudRate: 9600,
   receiptWidth: '80',
+  charsPerLine: 48,
   fontSize: '11',
   headerAlign: 'center',
+  headerTitle: '',
+  headerSubtitle: '',
+  headerExtraLines: '',
+  showLogo: false,
   showAddress: true,
+  showLicenseInfo: false,
   showReceiptNo: true,
+  showCashier: true,
   showPayment: true,
   showTransactionType: true,
   showSubtotal: true,
   showDiscount: true,
   showTax: true,
   showCashInfo: true,
+  showBatchInfo: false,
   showThankYou: true,
-  footerText: 'Terima kasih telah berbelanja. Semoga lekas sehat.',
+  footerText: 'Terima kasih telah berbelanja.\nSemoga lekas sehat.',
+  footerNote: '',
+  autoCut: true,
+  autoPrintThermal: false,
 };
 
 const OFFLINE_QUEUE_KEY = 'apotek_react_offline_queue_v1';
@@ -213,6 +235,13 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       return DEFAULT_RECEIPT_PREFS;
     }
   });
+  const receiptPrefsRef = useRef<ReceiptPrefs>(receiptPrefs);
+  receiptPrefsRef.current = receiptPrefs;
+  const [printerState, setPrinterState] = useState<ThermalPrinterState>(() =>
+    thermalPrinter.getState(),
+  );
+
+  useEffect(() => thermalPrinter.subscribe(setPrinterState), []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -309,15 +338,102 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
 
   const saveReceiptPrefs = useCallback(
     (next: ReceiptPrefs) => {
-      setReceiptPrefs(next);
+      const stamped: ReceiptPrefs = {...DEFAULT_RECEIPT_PREFS, ...next, updatedAt: Date.now()};
+      setReceiptPrefs(stamped);
       try {
-        localStorage.setItem(RECEIPT_PREFS_KEY, JSON.stringify(next));
+        localStorage.setItem(RECEIPT_PREFS_KEY, JSON.stringify(stamped));
       } catch {
         // Ignore storage failures
       }
-      showToast('Pengaturan tampilan struk berhasil disimpan.');
+      const role = String(user?.role || '').toUpperCase();
+      if (role === 'ADMIN' && isOnline && apotekApi.isAuthenticated()) {
+        void apotekApi
+          .call('saveConfig', {receiptPrefs: stamped})
+          .catch(() => {});
+      }
+      showToast('Pengaturan tampilan & header/footer struk berhasil disimpan.');
+    },
+    [isOnline, showToast, user?.role],
+  );
+
+  const resetReceiptPrefs = useCallback(() => {
+    const current = receiptPrefsRef.current;
+    const resetValue: ReceiptPrefs = {
+      ...DEFAULT_RECEIPT_PREFS,
+      printerName: current.printerName,
+      preferredTransport: current.preferredTransport,
+      serialBaudRate: current.serialBaudRate,
+      autoPrintThermal: current.autoPrintThermal,
+      updatedAt: Date.now(),
+    };
+    saveReceiptPrefs(resetValue);
+  }, [saveReceiptPrefs]);
+
+  const connectThermalPrinter = useCallback(
+    async (transport: 'bluetooth' | 'usb' | 'serial'): Promise<boolean> => {
+      try {
+        const res =
+          transport === 'bluetooth'
+            ? await thermalPrinter.connectBluetooth()
+            : transport === 'usb'
+              ? await thermalPrinter.connectUsb()
+              : await thermalPrinter.connectSerial(receiptPrefsRef.current.serialBaudRate || 9600);
+        const updated: ReceiptPrefs = {
+          ...receiptPrefsRef.current,
+          preferredTransport: transport,
+          printerName: res.deviceName,
+        };
+        setReceiptPrefs(updated);
+        try {
+          localStorage.setItem(RECEIPT_PREFS_KEY, JSON.stringify(updated));
+        } catch {
+          // Ignore storage failures
+        }
+        showToast(`Printer thermal terhubung: ${res.deviceName}`);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal menghubungkan printer thermal.';
+        showToast(msg, msg.includes('dibatalkan') ? 'info' : 'error');
+        return false;
+      }
     },
     [showToast],
+  );
+
+  const disconnectThermalPrinter = useCallback(async () => {
+    await thermalPrinter.disconnect();
+    showToast('Koneksi printer thermal diputuskan.', 'info');
+  }, [showToast]);
+
+  const printReceiptThermal = useCallback(
+    async (receipt: SaleReceipt, prefsOverride?: ReceiptPrefs): Promise<boolean> => {
+      const effectivePrefs = prefsOverride || receiptPrefsRef.current;
+      try {
+        await thermalPrinter.printReceipt(
+          receipt,
+          profile,
+          effectivePrefs,
+          user?.nama || user?.username || '',
+        );
+        showToast(`Struk ${receipt.noStruk || ''} dikirim ke printer thermal.`);
+        return true;
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Gagal mencetak struk ke printer thermal.',
+          'error',
+        );
+        return false;
+      }
+    },
+    [profile, showToast, user?.nama, user?.username],
+  );
+
+  const testPrintThermal = useCallback(
+    async (prefsOverride?: ReceiptPrefs): Promise<boolean> => {
+      const sample = buildSampleReceipt(user?.nama || user?.username || 'Kasir Apotek');
+      return printReceiptThermal(sample, prefsOverride);
+    },
+    [printReceiptThermal, user?.nama, user?.username],
   );
 
   const persistOfflineQueue = useCallback((next: OfflineSaleQueueItem[]) => {
@@ -353,6 +469,45 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     }
   }, []);
 
+  const refreshBranding = useCallback(async () => {
+    if (!apotekApi.isAuthenticated()) return;
+    try {
+      const branding = await apotekApi.call<
+        ApotekProfile & {receiptPrefs?: Partial<ReceiptPrefs> | null}
+      >('getApotekBranding');
+      if (branding && typeof branding === 'object') {
+        const {receiptPrefs: serverReceiptPrefs, ...apotekFields} = branding;
+        setProfile((prev) => ({...prev, ...apotekFields}));
+        if (serverReceiptPrefs && typeof serverReceiptPrefs === 'object') {
+          const serverTs = Number(serverReceiptPrefs.updatedAt || 0);
+          const localTs = Number(receiptPrefsRef.current.updatedAt || 0);
+          if (serverTs > localTs) {
+            setReceiptPrefs((prev) => {
+              const merged: ReceiptPrefs = {
+                ...DEFAULT_RECEIPT_PREFS,
+                ...prev,
+                ...serverReceiptPrefs,
+                // Keep device-local printer hardware preferences intact
+                printerName: prev.printerName,
+                preferredTransport: prev.preferredTransport,
+                serialBaudRate: prev.serialBaudRate,
+                autoPrintThermal: prev.autoPrintThermal,
+              };
+              try {
+                localStorage.setItem(RECEIPT_PREFS_KEY, JSON.stringify(merged));
+              } catch {
+                // Ignore storage failures
+              }
+              return merged;
+            });
+          }
+        }
+      }
+    } catch {
+      // Non-blocking branding sync
+    }
+  }, []);
+
   const applyBootstrapPayload = useCallback((boot: BootstrapData) => {
     setData(boot);
     if (boot.dataRevision) {
@@ -360,7 +515,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       apotekApi.syncRevision(boot.dataRevision);
     }
     if (boot.user) setUser(boot.user);
-    if (boot.apotek) setProfile(boot.apotek);
+    if (boot.apotek) setProfile((prev) => ({...prev, ...boot.apotek}));
   }, []);
 
   const refreshBootstrap = useCallback(
@@ -374,6 +529,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         if (gen !== bootstrapGenRef.current) return;
         applyBootstrapPayload(boot);
         void refreshNotifications();
+        void refreshBranding();
         void refreshSidebarCounts();
         if (!featureAccessReadyRef.current) {
           void refreshFeatureAccess();
@@ -388,6 +544,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     [
       applyBootstrapPayload,
       refreshNotifications,
+      refreshBranding,
       refreshSidebarCounts,
       refreshFeatureAccess,
       refreshProfileStatus,
@@ -507,6 +664,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             );
           }),
           refreshNotifications().then(() => true),
+          refreshBranding().then(() => true),
           refreshFeatureAccess().then(() => true),
           refreshProfileStatus().then(() => true),
           refreshSidebarCounts().then(() => true),
@@ -532,6 +690,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   }, [
     applyBootstrapPayload,
     refreshNotifications,
+    refreshBranding,
     refreshFeatureAccess,
     refreshProfileStatus,
     refreshSidebarCounts,
@@ -822,6 +981,12 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         isSyncingOffline,
         receiptPrefs,
         saveReceiptPrefs,
+        resetReceiptPrefs,
+        printerState,
+        connectThermalPrinter,
+        disconnectThermalPrinter,
+        printReceiptThermal,
+        testPrintThermal,
         toasts,
         showToast,
         dismissToast,

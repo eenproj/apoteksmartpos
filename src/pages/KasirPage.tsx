@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   Barcode,
+  Bluetooth,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   Search,
   ShoppingCart,
   Trash2,
+  Usb,
   X,
   Zap,
 } from 'lucide-react';
@@ -121,6 +123,13 @@ export const KasirPage: React.FC = () => {
     askConfirm,
     enqueueOfflineSale,
     refreshBootstrap,
+    receiptPrefs,
+    saveReceiptPrefs,
+    printerState,
+    connectThermalPrinter,
+    disconnectThermalPrinter,
+    printReceiptThermal,
+    setActivePage,
   } = useApotek();
 
   const role = String(user?.role || '').toUpperCase();
@@ -897,6 +906,7 @@ export const KasirPage: React.FC = () => {
       total: totals.total,
       uangDiterima: receivedCash ?? null,
       kembalian: receivedCash != null ? Math.max(0, receivedCash - totals.total) : null,
+      kasir: user?.nama || user?.username || '',
     };
 
     const payload = {
@@ -941,7 +951,11 @@ export const KasirPage: React.FC = () => {
       } catch {
         // Ignore
       }
-      setActiveReceipt({...receiptBase, offlinePending: true});
+      const offlineReceipt: SaleReceipt = {...receiptBase, offlinePending: true};
+      setActiveReceipt(offlineReceipt);
+      if (receiptPrefs.autoPrintThermal && printerState.connected) {
+        void printReceiptThermal(offlineReceipt);
+      }
       return;
     }
 
@@ -972,7 +986,7 @@ export const KasirPage: React.FC = () => {
       } catch {
         // Ignore
       }
-      setActiveReceipt({
+      const finalReceipt: SaleReceipt = {
         ...receiptBase,
         ...result,
         noStruk: result?.noStruk || result?.NoStruk || receiptBase.noStruk,
@@ -981,7 +995,11 @@ export const KasirPage: React.FC = () => {
           receivedCash != null
             ? Math.max(0, receivedCash - Number(result?.total ?? receiptBase.total))
             : null,
-      });
+      };
+      setActiveReceipt(finalReceipt);
+      if (receiptPrefs.autoPrintThermal && printerState.connected) {
+        void printReceiptThermal(finalReceipt);
+      }
       showToast('Transaksi penjualan berhasil disimpan.');
       void refreshBootstrap();
       void loadRecent();
@@ -1634,6 +1652,71 @@ export const KasirPage: React.FC = () => {
                   {formatRupiah(totals.total)}
                 </span>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-[11px] dark:border-slate-800">
+              {printerState.connected ? (
+                <>
+                  <div className="flex min-w-0 items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{printerState.deviceName}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(receiptPrefs.autoPrintThermal)}
+                        onChange={(e) =>
+                          saveReceiptPrefs({...receiptPrefs, autoPrintThermal: e.target.checked})
+                        }
+                      />
+                      <span>Auto-cetak</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void disconnectThermalPrinter()}
+                      className="font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                    >
+                      Putus
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Printer thermal: Belum terhubung
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={printerState.connecting || !printerState.supported.bluetooth}
+                      onClick={() => void connectThermalPrinter('bluetooth')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Bluetooth className="h-3 w-3" />
+                      <span>BT</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={printerState.connecting || !printerState.supported.usb}
+                      onClick={() => void connectThermalPrinter('usb')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Usb className="h-3 w-3" />
+                      <span>USB</span>
+                    </button>
+                    {hasFeature('printerStruk') && (
+                      <button
+                        type="button"
+                        onClick={() => setActivePage('printerStruk')}
+                        className="px-1.5 py-1 font-semibold text-cyan-700 hover:underline whitespace-nowrap shrink-0 dark:text-cyan-400"
+                      >
+                        Atur
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
             <button

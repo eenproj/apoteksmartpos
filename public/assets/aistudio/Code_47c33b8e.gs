@@ -5885,11 +5885,56 @@ function getNotifications(token){
   return out;
 }
 
+function parseReceiptPrefsSetting_(){
+  const raw=getSetting_('RECEIPT_PREFS_JSON')||'';
+  if(!raw)return null;
+  try{
+    const parsed=JSON.parse(raw);
+    return parsed&&typeof parsed==='object'?parsed:null;
+  }catch(e){return null;}
+}
+function sanitizeReceiptPrefsInput_(input){
+  if(!input||typeof input!=='object')return null;
+  const clip=(v,max)=>String(v===undefined||v===null?'':v).trim().slice(0,max);
+  const width=String(input.receiptWidth)==='58'?'58':'80';
+  const defaultChars=width==='58'?32:48;
+  const rawChars=Math.floor(num_(input.charsPerLine));
+  const charsPerLine=(rawChars>=24&&rawChars<=64)?rawChars:defaultChars;
+  const align=String(input.headerAlign)==='left'?'left':'center';
+  const fontSize=['9','10','11','12','13'].includes(String(input.fontSize))?String(input.fontSize):'11';
+  const bool=(k,def)=>input[k]===undefined?def:Boolean(input[k]);
+  return {
+    receiptWidth:width,
+    charsPerLine:charsPerLine,
+    fontSize:fontSize,
+    headerAlign:align,
+    headerTitle:clip(input.headerTitle,80),
+    headerSubtitle:clip(input.headerSubtitle,120),
+    headerExtraLines:clip(input.headerExtraLines,240),
+    showLogo:bool('showLogo',false),
+    showAddress:bool('showAddress',true),
+    showLicenseInfo:bool('showLicenseInfo',false),
+    showReceiptNo:bool('showReceiptNo',true),
+    showCashier:bool('showCashier',true),
+    showPayment:bool('showPayment',true),
+    showTransactionType:bool('showTransactionType',true),
+    showSubtotal:bool('showSubtotal',true),
+    showDiscount:bool('showDiscount',true),
+    showTax:bool('showTax',true),
+    showCashInfo:bool('showCashInfo',true),
+    showBatchInfo:bool('showBatchInfo',false),
+    showThankYou:bool('showThankYou',true),
+    footerText:clip(input.footerText,200),
+    footerNote:clip(input.footerNote,240),
+    autoCut:bool('autoCut',true),
+    updatedAt:Date.now()
+  };
+}
 function getApotekBranding(token){
   // Branding tetap dapat dibaca saat proses setup profil.
   requireSessionRaw_(token);
   const cache=tenantCache_(),rev=String(tenantPropGet_('DATA_GLOBAL_REV')||'1');
-  const cKey='BRANDING_V1_'+rev;
+  const cKey='BRANDING_V2_'+rev;
   const hit=cache.get(cKey);
   if(hit){try{return JSON.parse(hit);}catch(e){}}
 
@@ -5909,7 +5954,12 @@ function getApotekBranding(token){
     kabupaten:getSetting_('KABUPATEN_APOTEK')||'',
     kecamatan:getSetting_('KECAMATAN_APOTEK')||'',
     kelurahan:getSetting_('KELURAHAN_APOTEK')||'',
-    logoData:logoData
+    nomorSIA:getSetting_('NOMOR_SIA')||'',
+    nomorSIPA:getSetting_('NOMOR_SIPA')||'',
+    apotekerNama:getSetting_('APOTEKER_NAMA')||'',
+    teleponSarana:getSetting_('TELEPON_SARANA')||getSetting_('APOTEKER_HP')||'',
+    logoData:logoData,
+    receiptPrefs:parseReceiptPrefsSetting_()
   };
   try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,600);}catch(e){}
   return out;
@@ -5980,7 +6030,8 @@ function saveApotekProfile(token,data){
 
 function getConfig(token){
   const s=requireSession_(token);
-  const base={taxPercent:num_(getSetting_('TAX_PERCENT')),defaultDiscount:num_(getSetting_('DEFAULT_DISCOUNT')),appName:getSetting_('APP_NAME')||'APOTEK TRANSACTION SYSTEM'};
+  const receiptPrefs=parseReceiptPrefsSetting_();
+  const base={taxPercent:num_(getSetting_('TAX_PERCENT')),defaultDiscount:num_(getSetting_('DEFAULT_DISCOUNT')),appName:getSetting_('APP_NAME')||'APOTEK TRANSACTION SYSTEM',receiptPrefs:receiptPrefs};
   if(s.role!=='ADMIN') return base;
   return {
     taxPercent:num_(getSetting_('TAX_PERCENT')),
@@ -5997,24 +6048,40 @@ function getConfig(token){
     alamatApotek:getSetting_('ALAMAT_APOTEK')||getSetting_('ALAMAT_SARANA')||'',
     provinsi:getSetting_('PROVINSI_APOTEK')||'', kabupaten:getSetting_('KABUPATEN_APOTEK')||'',
     kecamatan:getSetting_('KECAMATAN_APOTEK')||'', kelurahan:getSetting_('KELURAHAN_APOTEK')||'',
-    masaBerlakuSIA:getSetting_('MASA_BERLAKU_SIA')||'', apotekerHP:getSetting_('APOTEKER_HP')||'', apotekerEmail:getSetting_('APOTEKER_EMAIL')||''
+    masaBerlakuSIA:getSetting_('MASA_BERLAKU_SIA')||'', apotekerHP:getSetting_('APOTEKER_HP')||'', apotekerEmail:getSetting_('APOTEKER_EMAIL')||'',
+    receiptPrefs:receiptPrefs
   };
 }
 function saveConfig(token,data){
   const s=requireSession_(token);
   if(s.role!=='ADMIN')throw new Error('Hanya ADMIN yang dapat mengubah konfigurasi.');
-  const tax=Math.max(0,Math.min(100,num_(data.taxPercent))),disc=Math.max(0,Math.min(100,num_(data.defaultDiscount)));
+  const payload=data||{};
+  if(payload.receiptPrefs!==undefined&&payload.taxPercent===undefined&&payload.defaultDiscount===undefined){
+    const sanitizedOnly=sanitizeReceiptPrefsInput_(payload.receiptPrefs);
+    if(sanitizedOnly){
+      setSetting_('RECEIPT_PREFS_JSON',JSON.stringify(sanitizedOnly));
+      log_(s,'EDIT','STRUK_THERMAL','Pengaturan header/footer dan tata letak struk diperbarui');
+      nextDataRevision_();
+    }
+    return {ok:true,receiptPrefs:sanitizedOnly};
+  }
+  const tax=Math.max(0,Math.min(100,num_(payload.taxPercent))),disc=Math.max(0,Math.min(100,num_(payload.defaultDiscount)));
   setSetting_('TAX_PERCENT',String(tax));
   setSetting_('DEFAULT_DISCOUNT',String(disc));
-  if(data.appName!==undefined)setSetting_('APP_NAME',String(data.appName||'').trim());
-  if(data.apotekerNama!==undefined)setSetting_('APOTEKER_NAMA',String(data.apotekerNama||'').trim());
-  if(data.namaSarana!==undefined)setSetting_('NAMA_SARANA',String(data.namaSarana||'').trim());
-  if(data.alamatSarana!==undefined)setSetting_('ALAMAT_SARANA',String(data.alamatSarana||'').trim());
-  if(data.nomorSIA!==undefined)setSetting_('NOMOR_SIA',String(data.nomorSIA||'').trim());
-  if(data.nomorSIPA!==undefined)setSetting_('NOMOR_SIPA',String(data.nomorSIPA||'').trim());
-  if(data.teleponSarana!==undefined)setSetting_('TELEPON_SARANA',String(data.teleponSarana||'').trim());
-  if(data.kotaSurat!==undefined)setSetting_('KOTA_SURAT',String(data.kotaSurat||'Rantauprapat').trim());
-  log_(s,'EDIT','PENGATURAN','Pajak '+tax+'%; Diskon '+disc+'%; Data surat pesanan diperbarui');
+  if(payload.appName!==undefined)setSetting_('APP_NAME',String(payload.appName||'').trim());
+  if(payload.apotekerNama!==undefined)setSetting_('APOTEKER_NAMA',String(payload.apotekerNama||'').trim());
+  if(payload.namaSarana!==undefined)setSetting_('NAMA_SARANA',String(payload.namaSarana||'').trim());
+  if(payload.alamatSarana!==undefined)setSetting_('ALAMAT_SARANA',String(payload.alamatSarana||'').trim());
+  if(payload.nomorSIA!==undefined)setSetting_('NOMOR_SIA',String(payload.nomorSIA||'').trim());
+  if(payload.nomorSIPA!==undefined)setSetting_('NOMOR_SIPA',String(payload.nomorSIPA||'').trim());
+  if(payload.teleponSarana!==undefined)setSetting_('TELEPON_SARANA',String(payload.teleponSarana||'').trim());
+  if(payload.kotaSurat!==undefined)setSetting_('KOTA_SURAT',String(payload.kotaSurat||'Rantauprapat').trim());
+  if(payload.receiptPrefs!==undefined){
+    const sanitized=sanitizeReceiptPrefsInput_(payload.receiptPrefs);
+    if(sanitized)setSetting_('RECEIPT_PREFS_JSON',JSON.stringify(sanitized));
+  }
+  log_(s,'EDIT','PENGATURAN','Pajak '+tax+'%; Diskon '+disc+'%; Konfigurasi apotek diperbarui');
+  nextDataRevision_();
   return {ok:true};
 }
 
