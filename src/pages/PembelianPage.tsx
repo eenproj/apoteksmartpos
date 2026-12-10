@@ -1,11 +1,13 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Ban,
+  Check,
   Edit3,
   Eye,
   FileText,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -118,6 +120,81 @@ interface GroupedDoc {
   items: Array<Record<string, unknown>>;
 }
 
+interface SupplierLastPriceOption {
+  key: string;
+  masterSupplierId: string;
+  supplierCode: string;
+  supplierName: string;
+  contactInfo: string;
+  isActive: boolean;
+  lastPrice: number;
+  minPrice: number;
+  maxPrice: number;
+  lastDate: string;
+  lastDateKey: string;
+  lastNoFaktur: string;
+  lastQty: number;
+  satuan: string;
+  txCount: number;
+  isBestPrice: boolean;
+}
+
+function normalizePurchaseDate(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return '';
+}
+
+function parsePurchaseTimestamp(row: Record<string, unknown>): number {
+  const candidates = [row.UpdatedAt, row.CreatedAt, row.Timestamp, row.Tanggal];
+  for (const val of candidates) {
+    const raw = String(val ?? '').trim();
+    if (!raw || /^\d{4}-\d{2}-\d{2}$/.test(raw)) continue;
+    const ms = new Date(raw).getTime();
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  return 0;
+}
+
+function parseNumericPurchaseId(value: unknown): number | null {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function isNewerPurchaseRow(
+  candidate: {dateKey: string; timestampMs: number; numericId: number | null},
+  current: {dateKey: string; timestampMs: number; numericId: number | null},
+): boolean {
+  if (candidate.dateKey !== current.dateKey) {
+    if (!current.dateKey) return true;
+    if (!candidate.dateKey) return false;
+    return candidate.dateKey > current.dateKey;
+  }
+  if (candidate.timestampMs !== current.timestampMs) {
+    return candidate.timestampMs > current.timestampMs;
+  }
+  if (candidate.numericId !== null && current.numericId !== null) {
+    return candidate.numericId > current.numericId;
+  }
+  return false;
+}
+
 export const PembelianPage: React.FC<{
   mode: 'rencana' | 'pesanan' | 'pembelian' | 'returBeli';
 }> = ({mode}) => {
@@ -148,6 +225,12 @@ export const PembelianPage: React.FC<{
   const [editPlanModal, setEditPlanModal] = useState<{id: string; nama: string; qty: string} | null>(
     null,
   );
+  const [purchaseHistoryRows, setPurchaseHistoryRows] = useState<Array<Record<string, unknown>>>(
+    [],
+  );
+  const [purchaseHistoryLoading, setPurchaseHistoryLoading] = useState(false);
+  const [purchaseHistoryLoaded, setPurchaseHistoryLoaded] = useState(false);
+  const [purchaseHistoryError, setPurchaseHistoryError] = useState('');
 
   // Pesanan Pembelian (PO) state
   const [poTab, setPoTab] = useState<'create' | 'history'>('create');
@@ -282,13 +365,320 @@ export const PembelianPage: React.FC<{
     void loadList();
   }, [loadList]);
 
+  const loadPurchaseHistory = useCallback(async () => {
+    setPurchaseHistoryLoading(true);
+    setPurchaseHistoryError('');
+    try {
+      let rows: Array<Record<string, unknown>> | null = null;
+      try {
+        const raw = await apotekApi.call<unknown>('getTransactions', 'purchase');
+        if (Array.isArray(raw)) {
+          rows = raw as Array<Record<string, unknown>>;
+        } else if (raw && Array.isArray((raw as {rows?: unknown[]}).rows)) {
+          rows = (raw as {rows: Array<Record<string, unknown>>}).rows;
+        }
+      } catch {
+        rows = null;
+      }
+
+      if (!rows) {
+        const collected: Array<Record<string, unknown>> = [];
+        for (let pg = 1; pg <= 20; pg += 1) {
+          const res = await apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+            'getTransactionsPage',
+            'purchase',
+            pg,
+            100,
+            {},
+          );
+          const chunk = Array.isArray(res?.rows) ? res.rows : [];
+          collected.push(...chunk);
+          const maxPages = Math.max(1, Number(res?.totalPages || 1));
+          if (pg >= maxPages || chunk.length === 0) break;
+        }
+        rows = collected;
+      }
+
+      setPurchaseHistoryRows(rows);
+      setPurchaseHistoryLoaded(true);
+    } catch (err) {
+      setPurchaseHistoryError(
+        err instanceof Error ? err.message : 'Gagal memuat riwayat harga beli supplier.',
+      );
+    } finally {
+      setPurchaseHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'rencana' && !purchaseHistoryLoaded && !purchaseHistoryLoading) {
+      void loadPurchaseHistory();
+    }
+  }, [mode, purchaseHistoryLoaded, purchaseHistoryLoading, loadPurchaseHistory]);
+
+  const selectedPlanProduct = useMemo(
+    () => (planProdId ? productById.get(planProdId) || null : null),
+    [planProdId, productById],
+  );
+
+  const supplierPriceOptions = useMemo<SupplierLastPriceOption[]>(() => {
+    if (!planProdId || !selectedPlanProduct) return [];
+
+    const suppliers = data?.master?.supplier || [];
+    const supById = new Map(suppliers.map((s) => [String(s.ID || '').trim(), s]));
+    const supByCode = new Map(
+      suppliers
+        .filter((s) => String(s.IDSupplier || '').trim())
+        .map((s) => [String(s.IDSupplier || '').trim().toLowerCase(), s]),
+    );
+    const supByName = new Map(
+      suppliers
+        .filter((s) => String(s.Nama || '').trim())
+        .map((s) => [String(s.Nama || '').trim().toLowerCase(), s]),
+    );
+    const unitLookup = new Map(
+      (data?.master?.satuan || []).map((u) => [String(u.ID), u.Nama]),
+    );
+
+    const targetPid = String(selectedPlanProduct.ID || '').trim();
+    const targetCode = String(selectedPlanProduct.KodeProduk || '')
+      .trim()
+      .toLowerCase();
+    const targetName = String(selectedPlanProduct.NamaProduk || '')
+      .trim()
+      .toLowerCase();
+    const defaultSatuan = String(
+      selectedPlanProduct.Satuan ||
+        (selectedPlanProduct.SatuanID
+          ? unitLookup.get(String(selectedPlanProduct.SatuanID))
+          : '') ||
+        'unit',
+    );
+
+    const grouped = new Map<
+      string,
+      SupplierLastPriceOption & {
+        lastTimestampMs: number;
+        lastNumericId: number | null;
+      }
+    >();
+
+    purchaseHistoryRows.forEach((r, idx) => {
+      const status = String(r.Status || '').toUpperCase();
+      if (status === 'DIBATALKAN' || status === 'BATAL' || status === 'VOID') {
+        return;
+      }
+
+      const rowPid = String(r.ProdukID || '').trim();
+      const rowCode = String(r.KodeProduk || '')
+        .trim()
+        .toLowerCase();
+      const rowName = String(r.NamaProduk || '')
+        .trim()
+        .toLowerCase();
+
+      const isProductMatch =
+        (targetPid && rowPid === targetPid) ||
+        (targetCode && rowCode === targetCode) ||
+        (!rowPid && targetName && rowName === targetName);
+      if (!isProductMatch) return;
+
+      const rowSupId = String(r.SupplierID || '').trim();
+      const rowSupName = String(r.SupplierNama || '').trim();
+      if (!rowSupId && !rowSupName) return;
+
+      const matchedSup =
+        (rowSupId ? supById.get(rowSupId) : undefined) ||
+        (rowSupId ? supByCode.get(rowSupId.toLowerCase()) : undefined) ||
+        (rowSupName ? supByName.get(rowSupName.toLowerCase()) : undefined);
+
+      const masterSupplierId = matchedSup ? String(matchedSup.ID) : '';
+      const key = masterSupplierId
+        ? `id:${masterSupplierId}`
+        : `raw:${(rowSupId || rowSupName).toLowerCase()}`;
+      const supplierName = String(
+        matchedSup?.Nama || rowSupName || rowSupId || 'Supplier',
+      );
+      const supplierCode = String(matchedSup?.IDSupplier || '');
+      const contactInfo = String(matchedSup?.Telepon || matchedSup?.Kontak || '');
+      const isActive =
+        !matchedSup || String(matchedSup.Status || 'AKTIF').toUpperCase() === 'AKTIF';
+
+      const hargaBeli = Number(r.HargaBeli || 0);
+      const qty = Number(r.Qty || 0);
+      const dateRaw = String(r.Tanggal || '');
+      const dateKey = normalizePurchaseDate(dateRaw);
+      const timestampMs = parsePurchaseTimestamp(r);
+      const numericId = parseNumericPurchaseId(r.ID);
+      const noFaktur = String(r.NoFaktur || r.ID || `FAK-${idx + 1}`);
+      const satuan = String(r.Satuan || defaultSatuan);
+
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          key,
+          masterSupplierId,
+          supplierCode,
+          supplierName,
+          contactInfo,
+          isActive,
+          lastPrice: hargaBeli,
+          minPrice: hargaBeli,
+          maxPrice: hargaBeli,
+          lastDate: dateRaw,
+          lastDateKey: dateKey,
+          lastTimestampMs: timestampMs,
+          lastNumericId: numericId,
+          lastNoFaktur: noFaktur,
+          lastQty: qty,
+          satuan,
+          txCount: 1,
+          isBestPrice: false,
+        });
+        return;
+      }
+
+      const entry = grouped.get(key)!;
+      entry.txCount += 1;
+      if (hargaBeli > 0) {
+        entry.minPrice = entry.minPrice === 0 ? hargaBeli : Math.min(entry.minPrice, hargaBeli);
+        entry.maxPrice = Math.max(entry.maxPrice, hargaBeli);
+      }
+      if (
+        isNewerPurchaseRow(
+          {dateKey, timestampMs, numericId},
+          {
+            dateKey: entry.lastDateKey,
+            timestampMs: entry.lastTimestampMs,
+            numericId: entry.lastNumericId,
+          },
+        )
+      ) {
+        entry.lastDateKey = dateKey;
+        entry.lastTimestampMs = timestampMs;
+        entry.lastNumericId = numericId;
+        entry.lastDate = dateRaw;
+        entry.lastPrice = hargaBeli;
+        entry.lastNoFaktur = noFaktur;
+        entry.lastQty = qty;
+        entry.satuan = satuan;
+      }
+    });
+
+    const list = Array.from(grouped.values()).map(
+      ({lastTimestampMs: _ts, lastNumericId: _nid, ...rest}) => rest,
+    );
+
+    const activePositivePrices = list
+      .filter((item) => item.isActive && item.lastPrice > 0)
+      .map((item) => item.lastPrice);
+    const fallbackPositivePrices = list
+      .filter((item) => item.lastPrice > 0)
+      .map((item) => item.lastPrice);
+    const bestPriceThreshold = activePositivePrices.length
+      ? Math.min(...activePositivePrices)
+      : fallbackPositivePrices.length
+        ? Math.min(...fallbackPositivePrices)
+        : null;
+
+    list.forEach((item) => {
+      item.isBestPrice =
+        bestPriceThreshold !== null && item.isActive && item.lastPrice === bestPriceThreshold;
+    });
+
+    return list.sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      const aPositive = a.lastPrice > 0;
+      const bPositive = b.lastPrice > 0;
+      if (aPositive !== bPositive) return aPositive ? -1 : 1;
+      if (a.lastPrice !== b.lastPrice) return a.lastPrice - b.lastPrice;
+      if (b.lastDateKey !== a.lastDateKey) return b.lastDateKey.localeCompare(a.lastDateKey);
+      return a.supplierName.localeCompare(b.supplierName, 'id-ID');
+    });
+  }, [planProdId, selectedPlanProduct, data, purchaseHistoryRows]);
+
+  const supplierPriceByMasterId = useMemo(() => {
+    const map = new Map<string, SupplierLastPriceOption>();
+    supplierPriceOptions.forEach((opt) => {
+      if (opt.masterSupplierId) {
+        map.set(opt.masterSupplierId, opt);
+      }
+    });
+    return map;
+  }, [supplierPriceOptions]);
+
   const handlePlanProductChange = async (pid: string) => {
     setPlanProdId(pid);
     const prod = productById.get(pid);
     if (prod) {
-      setPlanPrice(String(prod.HargaBeli || 0));
+      let resolvedPrice = Number(prod.HargaBeli || 0);
+      if (planSupplierId) {
+        const targetSup = supplierById.get(planSupplierId);
+        const targetSupCode = String(targetSup?.IDSupplier || '')
+          .trim()
+          .toLowerCase();
+        const targetSupName = String(targetSup?.Nama || '')
+          .trim()
+          .toLowerCase();
+        const targetCode = String(prod.KodeProduk || '')
+          .trim()
+          .toLowerCase();
+        const targetName = String(prod.NamaProduk || '')
+          .trim()
+          .toLowerCase();
+
+        let latestMatch: {
+          dateKey: string;
+          timestampMs: number;
+          numericId: number | null;
+          price: number;
+        } | null = null;
+
+        purchaseHistoryRows.forEach((r) => {
+          const st = String(r.Status || '').toUpperCase();
+          if (st === 'DIBATALKAN' || st === 'BATAL' || st === 'VOID') return;
+          const rPid = String(r.ProdukID || '').trim();
+          const rCode = String(r.KodeProduk || '')
+            .trim()
+            .toLowerCase();
+          const rName = String(r.NamaProduk || '')
+            .trim()
+            .toLowerCase();
+          const prodMatch =
+            rPid === String(prod.ID).trim() ||
+            (targetCode && rCode === targetCode) ||
+            (!rPid && targetName && rName === targetName);
+          if (!prodMatch) return;
+
+          const rSid = String(r.SupplierID || '').trim();
+          const rSname = String(r.SupplierNama || '')
+            .trim()
+            .toLowerCase();
+          const supMatch =
+            rSid === planSupplierId ||
+            (targetSupCode && rSid.toLowerCase() === targetSupCode) ||
+            (targetSupName && rSname === targetSupName);
+          if (!supMatch) return;
+
+          const cand = {
+            dateKey: normalizePurchaseDate(r.Tanggal),
+            timestampMs: parsePurchaseTimestamp(r),
+            numericId: parseNumericPurchaseId(r.ID),
+            price: Number(r.HargaBeli || 0),
+          };
+          if (!latestMatch || isNewerPurchaseRow(cand, latestMatch)) {
+            latestMatch = cand;
+          }
+        });
+
+        if (latestMatch) {
+          resolvedPrice = (latestMatch as {price: number}).price;
+        }
+      }
+
+      setPlanPrice(String(resolvedPrice));
       setPlanCurrentStock(prod.Stok ?? null);
     } else {
+      setPlanPrice('0');
       setPlanCurrentStock(null);
     }
     if (pid) {
@@ -301,6 +691,28 @@ export const PembelianPage: React.FC<{
         // Keep cached value
       }
     }
+  };
+
+  const handlePlanSupplierChange = (sid: string) => {
+    setPlanSupplierId(sid);
+    if (!sid) {
+      if (selectedPlanProduct) {
+        setPlanPrice(String(selectedPlanProduct.HargaBeli || 0));
+      }
+      return;
+    }
+    const hist = supplierPriceByMasterId.get(sid);
+    if (hist) {
+      setPlanPrice(String(hist.lastPrice));
+    } else if (selectedPlanProduct) {
+      setPlanPrice(String(selectedPlanProduct.HargaBeli || 0));
+    }
+  };
+
+  const handleSelectSupplierFromComparison = (opt: SupplierLastPriceOption) => {
+    if (!opt.masterSupplierId || !opt.isActive) return;
+    setPlanSupplierId(opt.masterSupplierId);
+    setPlanPrice(String(opt.lastPrice));
   };
 
   const submitPlan = async (e: React.FormEvent) => {
@@ -320,8 +732,10 @@ export const PembelianPage: React.FC<{
       });
       showToast('Rencana pembelian berhasil disimpan.');
       setPlanProdId('');
+      setPlanSupplierId('');
       setPlanCurrentStock(null);
       setPlanQty('1');
+      setPlanPrice('0');
       void loadList();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan rencana.', 'error');
@@ -552,6 +966,7 @@ export const PembelianPage: React.FC<{
       setInvNo('');
       setInvNoPesanan('');
       setInvCart([]);
+      setPurchaseHistoryLoaded(false);
       await refreshBootstrap();
       void refreshSidebarCounts();
       void loadList();
@@ -702,13 +1117,21 @@ export const PembelianPage: React.FC<{
               onSubmit={submitPlan}
               className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
             >
-              <input
-                type="date"
-                value={planDate}
-                onChange={(e) => setPlanDate(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-              />
               <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Tanggal Rencana
+                </label>
+                <input
+                  type="date"
+                  value={planDate}
+                  onChange={(e) => setPlanDate(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Produk
+                </label>
                 <select
                   value={planProdId}
                   onChange={(e) => void handlePlanProductChange(e.target.value)}
@@ -722,49 +1145,314 @@ export const PembelianPage: React.FC<{
                   ))}
                 </select>
                 {planProdId && (
-                  <div className="mt-1 text-[11px] font-semibold text-cyan-700 dark:text-cyan-400">
-                    Sisa Stok Saat Ini: {planCurrentStock ?? 0} unit
+                  <div className="mt-1 text-[11px] font-semibold text-cyan-700 tabular-nums dark:text-cyan-400">
+                    Sisa Stok Saat Ini: {planCurrentStock ?? 0} {selectedPlanProduct?.Satuan || 'unit'}
                   </div>
                 )}
               </div>
-              <select
-                value={planSupplierId}
-                onChange={(e) => setPlanSupplierId(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-              >
-                <option value="">Pilih Supplier...</option>
-                {(data?.master?.supplier || []).map((s) => (
-                  <option key={String(s.ID)} value={String(s.ID)}>
-                    {s.Nama}
-                  </option>
-                ))}
-              </select>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  value={planQty}
-                  onChange={(e) => setPlanQty(e.target.value)}
-                  placeholder="Qty"
-                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  value={planPrice}
-                  onChange={(e) => setPlanPrice(e.target.value)}
-                  placeholder="Harga"
-                  className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Supplier
+                </label>
+                <select
+                  value={planSupplierId}
+                  onChange={(e) => handlePlanSupplierChange(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="">Pilih Supplier...</option>
+                  {(data?.master?.supplier || []).map((s) => {
+                    const sid = String(s.ID);
+                    const lastInfo = planProdId ? supplierPriceByMasterId.get(sid) : undefined;
+                    return (
+                      <option key={sid} value={sid}>
+                        {s.Nama}
+                        {lastInfo ? ` — Terakhir ${formatRupiah(lastInfo.lastPrice)}` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+                {planProdId && planSupplierId && (
+                  <div className="mt-1 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                    {supplierPriceByMasterId.has(planSupplierId)
+                      ? `Harga beli terakhir: ${formatRupiah(supplierPriceByMasterId.get(planSupplierId)?.lastPrice || 0)}`
+                      : 'Belum ada riwayat pembelian dari supplier ini'}
+                  </div>
+                )}
               </div>
-              <button
-                type="submit"
-                disabled={planBusy}
-                className="h-fit rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
-              >
-                {planBusy ? 'Menyimpan...' : 'Simpan Rencana'}
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    Qty
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={planQty}
+                    onChange={(e) => setPlanQty(e.target.value)}
+                    placeholder="Qty"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    Harga Beli
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={planPrice}
+                    onChange={(e) => setPlanPrice(e.target.value)}
+                    placeholder="Harga"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+              <div className="flex items-end">
+                <button
+                  type="submit"
+                  disabled={planBusy}
+                  className="w-full rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-cyan-800 disabled:opacity-50 lg:w-auto"
+                >
+                  {planBusy ? 'Menyimpan...' : 'Simpan Rencana'}
+                </button>
+              </div>
             </form>
+
+            {planProdId && selectedPlanProduct && (
+              <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                      Informasi Supplier &amp; Harga Beli Terakhir · {selectedPlanProduct.NamaProduk}
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                      Harga Beli Master: {formatRupiah(selectedPlanProduct.HargaBeli || 0)}
+                      {' · '}
+                      {supplierPriceOptions.length > 0
+                        ? `${supplierPriceOptions.length} supplier memiliki riwayat pembelian (diurutkan dari harga terendah)`
+                        : 'Belum ada riwayat pembelian tercatat'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadPurchaseHistory()}
+                    disabled={purchaseHistoryLoading}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${purchaseHistoryLoading ? 'animate-spin' : ''}`}
+                    />
+                    <span>Muat Ulang Harga</span>
+                  </button>
+                </div>
+
+                {purchaseHistoryLoading && !purchaseHistoryLoaded ? (
+                  <div className="mt-3 space-y-2">
+                    <div className="h-9 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800/70" />
+                    <div className="h-9 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800/70" />
+                  </div>
+                ) : purchaseHistoryError ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-rose-200 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:text-rose-400">
+                    <span>{purchaseHistoryError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void loadPurchaseHistory()}
+                      className="font-semibold underline underline-offset-2"
+                    >
+                      Coba Lagi
+                    </button>
+                  </div>
+                ) : supplierPriceOptions.length === 0 ? (
+                  <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+                    Produk ini belum memiliki riwayat faktur pembelian. Pilih supplier secara manual di
+                    atas dengan acuan Harga Beli Master sebesar{' '}
+                    <span className="font-mono font-semibold text-slate-700 tabular-nums dark:text-slate-200">
+                      {formatRupiah(selectedPlanProduct.HargaBeli || 0)}
+                    </span>
+                    .
+                  </p>
+                ) : (
+                  <>
+                    <div className="mt-3 hidden overflow-x-auto md:block">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                          <tr>
+                            <th className="py-2 pr-3 font-semibold">Supplier</th>
+                            <th className="py-2 pr-3 text-right font-semibold">
+                              Harga Beli Terakhir
+                            </th>
+                            <th className="py-2 pr-3 font-semibold">Pembelian Terakhir</th>
+                            <th className="py-2 pr-3 text-right font-semibold">Rentang Harga</th>
+                            <th className="py-2 text-right font-semibold">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {supplierPriceOptions.map((opt) => {
+                            const isSelected =
+                              Boolean(opt.masterSupplierId) &&
+                              planSupplierId === opt.masterSupplierId;
+                            const canSelect = Boolean(opt.masterSupplierId) && opt.isActive;
+                            return (
+                              <tr
+                                key={opt.key}
+                                className={
+                                  isSelected
+                                    ? 'bg-cyan-50/70 dark:bg-cyan-950/30'
+                                    : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+                                }
+                              >
+                                <td className="py-2.5 pr-3">
+                                  <div className="flex flex-wrap items-baseline gap-x-2">
+                                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                      {opt.supplierName}
+                                    </span>
+                                    {opt.isBestPrice && (
+                                      <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                        · Harga Terendah
+                                      </span>
+                                    )}
+                                    {!opt.isActive && (
+                                      <span className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                                        · Nonaktif
+                                      </span>
+                                    )}
+                                  </div>
+                                  {(opt.supplierCode || opt.contactInfo) && (
+                                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                      {[opt.supplierCode, opt.contactInfo]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </div>
+                                  )}
+                                </td>
+                                <td
+                                  className={`py-2.5 pr-3 text-right font-mono font-bold tabular-nums ${
+                                    opt.isBestPrice
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-slate-900 dark:text-slate-100'
+                                  }`}
+                                >
+                                  {formatRupiah(opt.lastPrice)}
+                                </td>
+                                <td className="py-2.5 pr-3 text-slate-600 tabular-nums dark:text-slate-300">
+                                  {opt.lastDate ? formatDateID(opt.lastDate) : '-'}
+                                  {' · '}
+                                  <span className="font-mono">{opt.lastNoFaktur}</span>
+                                  {' · '}
+                                  <span>
+                                    {opt.lastQty} {opt.satuan}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 pr-3 text-right font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                                  {opt.txCount > 1 && opt.minPrice !== opt.maxPrice
+                                    ? `${formatRupiah(opt.minPrice)} – ${formatRupiah(opt.maxPrice)} (${opt.txCount}x)`
+                                    : `${opt.txCount}x transaksi`}
+                                </td>
+                                <td className="py-2.5 text-right">
+                                  <button
+                                    type="button"
+                                    disabled={!canSelect}
+                                    onClick={() => handleSelectSupplierFromComparison(opt)}
+                                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                      isSelected
+                                        ? 'bg-cyan-700 text-white'
+                                        : canSelect
+                                          ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                                          : 'cursor-not-allowed border border-slate-200 text-slate-400 dark:border-slate-800 dark:text-slate-600'
+                                    }`}
+                                  >
+                                    {isSelected && <Check className="h-3 w-3" />}
+                                    <span>
+                                      {isSelected
+                                        ? 'Terpilih'
+                                        : canSelect
+                                          ? 'Pilih Supplier'
+                                          : 'Tidak Aktif'}
+                                    </span>
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="mt-3 divide-y divide-slate-200 md:hidden dark:divide-slate-800">
+                      {supplierPriceOptions.map((opt) => {
+                        const isSelected =
+                          Boolean(opt.masterSupplierId) &&
+                          planSupplierId === opt.masterSupplierId;
+                        const canSelect = Boolean(opt.masterSupplierId) && opt.isActive;
+                        return (
+                          <div
+                            key={opt.key}
+                            className={`flex items-center justify-between gap-3 py-3 ${
+                              isSelected ? 'bg-cyan-50/60 px-2 dark:bg-cyan-950/30' : ''
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline gap-x-1.5">
+                                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                  {opt.supplierName}
+                                </span>
+                                {opt.isBestPrice && (
+                                  <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                    · Harga Terendah
+                                  </span>
+                                )}
+                                {!opt.isActive && (
+                                  <span className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                                    · Nonaktif
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className={`mt-0.5 font-mono text-xs font-bold tabular-nums ${
+                                  opt.isBestPrice
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-slate-900 dark:text-slate-100'
+                                }`}
+                              >
+                                {formatRupiah(opt.lastPrice)}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                                {opt.lastDate ? formatDateID(opt.lastDate) : '-'}
+                                {' · '}
+                                <span className="font-mono">{opt.lastNoFaktur}</span>
+                                {' · '}
+                                {opt.txCount}x beli
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!canSelect}
+                              onClick={() => handleSelectSupplierFromComparison(opt)}
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-3 py-2 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                                isSelected
+                                  ? 'bg-cyan-700 text-white'
+                                  : canSelect
+                                    ? 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                                    : 'cursor-not-allowed border border-slate-200 text-slate-400 dark:border-slate-800 dark:text-slate-600'
+                              }`}
+                            >
+                              {isSelected && <Check className="h-3 w-3" />}
+                              <span>
+                                {isSelected
+                                  ? 'Terpilih'
+                                  : canSelect
+                                    ? 'Pilih'
+                                    : 'Nonaktif'}
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
