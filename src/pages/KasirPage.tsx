@@ -319,14 +319,20 @@ export const KasirPage: React.FC = () => {
     return {subtotal, discount, tax, total};
   }, [cart, discountPercent, taxPercent]);
 
-  const loadRecent = useCallback(async () => {
-    if (!isOnline) return;
-    setRecentLoading(true);
-    try {
-      const rows = await apotekApi.call<Array<Record<string, unknown>>>(
-        'getKasirRecentTransactions',
-        10,
-      );
+  const loadRecent = useCallback(
+    async (forceFresh = false) => {
+      if (!isOnline) return;
+      setRecentLoading(true);
+      try {
+        const rows = forceFresh
+          ? await apotekApi.callFresh<Array<Record<string, unknown>>>(
+              'getKasirRecentTransactions',
+              10,
+            )
+          : await apotekApi.call<Array<Record<string, unknown>>>(
+              'getKasirRecentTransactions',
+              10,
+            );
       const groups = new Map<string, RecentSaleGroup>();
       const allProducts = new Map(
         (data?.master?.produk || []).map((p) => [String(p.ID), p]),
@@ -356,10 +362,12 @@ export const KasirPage: React.FC = () => {
       setRecentGroups(Array.from(groups.values()).slice(0, 10));
     } catch {
       // Non-blocking recent list
-    } finally {
-      setRecentLoading(false);
-    }
-  }, [isOnline, data]);
+      } finally {
+        setRecentLoading(false);
+      }
+    },
+    [isOnline, data],
+  );
 
   useEffect(() => {
     void loadRecent();
@@ -1046,7 +1054,7 @@ export const KasirPage: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => void loadRecent()}
+              onClick={() => void loadRecent(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${recentLoading ? 'animate-spin' : ''}`} />
@@ -1674,7 +1682,7 @@ export const KasirPage: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => void loadRecent()}
+            onClick={() => void loadRecent(true)}
             className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
           >
             <RefreshCw className={`h-3 w-3 ${recentLoading ? 'animate-spin' : ''}`} />

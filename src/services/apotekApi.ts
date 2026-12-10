@@ -41,6 +41,42 @@ interface AuthMemoryState {
   tenant: Record<string, unknown> | null;
 }
 
+type CacheDomain =
+  | 'master'
+  | 'product'
+  | 'masterProduct'
+  | 'kategori'
+  | 'satuan'
+  | 'rak'
+  | 'supplier'
+  | 'stock'
+  | 'sales'
+  | 'purchase'
+  | 'salesReturn'
+  | 'purchaseReturn'
+  | 'plan'
+  | 'stockCard'
+  | 'dashboard'
+  | 'priceHistory'
+  | 'archive'
+  | 'global'
+  | 'auth';
+
+interface ReadCachePolicy {
+  domains: CacheDomain[];
+  ttlMs: number;
+}
+
+interface ReadCacheEntry {
+  data: unknown;
+  expiresAt: number;
+  domains: CacheDomain[];
+  epochSnapshot: Record<string, number>;
+  revisionSnapshot: Record<string, string>;
+}
+
+const MAX_READ_CACHE_ENTRIES = 100;
+
 const READ_METHODS = new Set([
   'bootstrap',
   'bootstrapShell',
@@ -106,6 +142,203 @@ const READ_METHODS = new Set([
   'verifyTransactionWalSnapshot',
 ]);
 
+const STATIC_CACHE_POLICIES: Record<string, ReadCachePolicy> = {
+  getDashboard: {domains: ['dashboard', 'sales', 'purchase', 'stock', 'global'], ttlMs: 45_000},
+  getDashboardChart: {domains: ['dashboard', 'sales', 'purchase', 'global'], ttlMs: 90_000},
+  getNotifications: {domains: ['stock', 'product', 'global'], ttlMs: 45_000},
+  getBootstrapProducts: {domains: ['product', 'masterProduct', 'stock', 'global'], ttlMs: 90_000},
+  getBootstrapProductsPage: {
+    domains: ['product', 'masterProduct', 'stock', 'global'],
+    ttlMs: 90_000,
+  },
+  getPurchaseOrderOptions: {domains: ['plan', 'purchase', 'global'], ttlMs: 60_000},
+  getPurchasePlanOptions: {domains: ['plan', 'global'], ttlMs: 60_000},
+  getPurchaseInvoiceOptions: {
+    domains: ['purchase', 'purchaseReturn', 'stock', 'global'],
+    ttlMs: 60_000,
+  },
+  getPurchaseInvoicePlanOptions: {domains: ['plan', 'purchase', 'global'], ttlMs: 60_000},
+  getPurchaseOrderPrintData: {domains: ['plan', 'global'], ttlMs: 120_000},
+  getPurchaseReturnPrintData: {domains: ['purchaseReturn', 'global'], ttlMs: 120_000},
+  getApotekBranding: {domains: ['global'], ttlMs: 300_000},
+  getApotekProfile: {domains: ['global'], ttlMs: 300_000},
+  getApotekProfileStatus: {domains: ['global'], ttlMs: 300_000},
+  getConfig: {domains: ['global'], ttlMs: 300_000},
+  getKasirRecentTransactions: {domains: ['sales', 'global'], ttlMs: 30_000},
+  getStockCard: {domains: ['stockCard', 'stock', 'global'], ttlMs: 60_000},
+  getStockHistory: {domains: ['stock', 'stockCard', 'global'], ttlMs: 60_000},
+  getReportPreview: {
+    domains: ['sales', 'purchase', 'salesReturn', 'purchaseReturn', 'stock', 'stockCard', 'global'],
+    ttlMs: 60_000,
+  },
+  getInventory: {domains: ['stock', 'product', 'global'], ttlMs: 60_000},
+  getInventoryPage: {domains: ['stock', 'product', 'global'], ttlMs: 60_000},
+  getProductDetail: {domains: ['product', 'stock', 'global'], ttlMs: 60_000},
+  getSoldProductIds: {domains: ['sales', 'salesReturn', 'global'], ttlMs: 90_000},
+  getAuditLogs: {domains: ['global'], ttlMs: 30_000},
+  getAuditLogRetentionSettings: {domains: ['global'], ttlMs: 120_000},
+  listAuditLogBackups: {domains: ['global'], ttlMs: 120_000},
+  getUsersPage: {domains: ['auth', 'global'], ttlMs: 60_000},
+  getMyFeatureAccess: {domains: ['auth', 'global'], ttlMs: 180_000},
+  getFeatureAccess: {domains: ['auth', 'global'], ttlMs: 120_000},
+  getMyLicenseInfo: {domains: ['auth', 'global'], ttlMs: 180_000},
+  listMyDelegatedUsers: {domains: ['auth', 'global'], ttlMs: 180_000},
+  listLicenses: {domains: ['global'], ttlMs: 60_000},
+  listTenants: {domains: ['global'], ttlMs: 60_000},
+  getTenantLicenseDetails: {domains: ['global'], ttlMs: 60_000},
+  getBackupStatus: {domains: ['global'], ttlMs: 60_000},
+  getDataArchiveStatus: {domains: ['archive', 'global'], ttlMs: 60_000},
+};
+
+const MUTATION_DOMAIN_MAP: Record<string, CacheDomain[]> = {
+  saveSale: ['sales', 'stock', 'dashboard', 'stockCard', 'product'],
+  cancelSaleTransaction: ['sales', 'stock', 'dashboard', 'stockCard', 'product'],
+  saveSaleReturn: ['salesReturn', 'sales', 'stock', 'dashboard', 'stockCard', 'product'],
+  savePurchase: ['purchase', 'plan', 'stock', 'dashboard', 'stockCard', 'priceHistory', 'product'],
+  savePurchaseReturn: [
+    'purchaseReturn',
+    'purchase',
+    'stock',
+    'dashboard',
+    'stockCard',
+    'product',
+  ],
+  updatePurchaseReturnQty: [
+    'purchaseReturn',
+    'purchase',
+    'stock',
+    'dashboard',
+    'stockCard',
+    'product',
+  ],
+  savePurchasePlan: ['plan'],
+  updatePurchasePlanQty: ['plan'],
+  deletePurchasePlan: ['plan'],
+  createPurchaseOrders: ['plan'],
+  setPurchaseOrderStatus: ['plan'],
+  saveStockOpname: ['stock', 'dashboard', 'stockCard', 'product'],
+  saveStockOpnameBatch: ['stock', 'dashboard', 'stockCard', 'product'],
+  updateBatchLocation: ['stock', 'product'],
+  saveMaster: [
+    'master',
+    'product',
+    'masterProduct',
+    'kategori',
+    'satuan',
+    'rak',
+    'supplier',
+    'stock',
+    'dashboard',
+  ],
+  deleteMaster: [
+    'master',
+    'product',
+    'masterProduct',
+    'kategori',
+    'satuan',
+    'rak',
+    'supplier',
+    'stock',
+    'dashboard',
+  ],
+  saveSupplier: ['master', 'supplier'],
+  deleteSupplier: ['master', 'supplier'],
+  uploadProductTemplate: ['master', 'product', 'masterProduct', 'stock', 'dashboard'],
+  saveConfig: ['global', 'dashboard'],
+  saveApotekProfile: ['global'],
+  saveUser: ['auth'],
+  deleteUser: ['auth'],
+  deleteManagedUser: ['auth'],
+  saveFeatureAccess: ['auth'],
+  updateDelegatedUserFeatureAccess: ['auth'],
+  setDelegatedLicenseStatus: ['auth', 'global'],
+  issueOrRenewLicense: ['global', 'auth'],
+  setLicenseStatus: ['global', 'auth'],
+  deleteLicenseRecord: ['global', 'auth'],
+  saveLicense: ['global', 'auth'],
+  deleteLicense: ['global', 'auth'],
+  createTenant: ['global'],
+  setTenantStatus: ['global'],
+  updateTenantStatus: ['global'],
+  deleteTenant: ['global'],
+  saveAuditLogRetentionSettings: ['global'],
+  createAuditLogBackup: ['global'],
+  confirmDeleteAuditLogBackup: ['global'],
+  deleteAuditLogBackup: ['global'],
+  restoreAuditLogBackup: ['global'],
+  processAuditLogRetentionNow: ['global'],
+  runDataArchiveNow: [
+    'archive',
+    'sales',
+    'purchase',
+    'salesReturn',
+    'purchaseReturn',
+    'stockCard',
+    'dashboard',
+  ],
+  restoreDataArchive: [
+    'archive',
+    'sales',
+    'purchase',
+    'salesReturn',
+    'purchaseReturn',
+    'stockCard',
+    'dashboard',
+  ],
+  changeMyPassword: ['auth'],
+};
+
+function resolveCachePolicy(method: string, args: unknown[]): ReadCachePolicy | null {
+  if (method === 'getBootstrapMaster') {
+    const masterType = String(args[0] || '');
+    if (
+      masterType === 'kategori' ||
+      masterType === 'satuan' ||
+      masterType === 'rak' ||
+      masterType === 'supplier'
+    ) {
+      return {domains: [masterType, 'master', 'global'], ttlMs: 120_000};
+    }
+    return {domains: ['master', 'global'], ttlMs: 120_000};
+  }
+  if (method === 'getTransactions' || method === 'getTransactionsPage') {
+    const txType = String(args[0] || '');
+    const domainByType: Record<string, CacheDomain> = {
+      purchase: 'purchase',
+      purchaseReturn: 'purchaseReturn',
+      sales: 'sales',
+      salesReturn: 'salesReturn',
+      plan: 'plan',
+    };
+    const domain = domainByType[txType];
+    if (domain) {
+      return {
+        domains: [domain, 'archive', 'global'],
+        ttlMs: method === 'getTransactions' ? 90_000 : 60_000,
+      };
+    }
+  }
+  return STATIC_CACHE_POLICIES[method] || null;
+}
+
+function cloneCachedValue<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  try {
+    if (typeof structuredClone === 'function') {
+      return structuredClone(value);
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    return JSON.parse(JSON.stringify(value)) as T;
+  } catch {
+    return value;
+  }
+}
+
 const PUBLIC_AUTH_METHODS = new Set([
   'requestPasswordReset',
   'validatePasswordResetToken',
@@ -139,11 +372,105 @@ class ApotekSecureClient {
   private completed = new Map<string, {expiresAt: number; frame: HTMLIFrameElement}>();
   private lateWatches = new Map<string, {expiresAt: number; frame: HTMLIFrameElement; cleanupTimer: number}>();
   private inflightReads = new Map<string, Promise<unknown>>();
+  private readCache = new Map<string, ReadCacheEntry>();
+  private domainEpochs: Record<string, number> = {};
+  private currentRevision: Record<string, string> = {};
   private refreshPromise: Promise<string> | null = null;
   private listenerAttached = false;
 
   constructor() {
     this.ensureMessageListener();
+  }
+
+  private clearAllReadCaches(): void {
+    this.readCache.clear();
+    this.inflightReads.clear();
+    this.domainEpochs = {};
+    this.currentRevision = {};
+  }
+
+  public invalidateCache(domains?: CacheDomain[]): void {
+    if (!domains || domains.length === 0) {
+      this.readCache.clear();
+      return;
+    }
+    const targetSet = new Set<CacheDomain>(domains);
+    domains.forEach((domain) => {
+      this.domainEpochs[domain] = (this.domainEpochs[domain] || 0) + 1;
+    });
+    for (const [key, entry] of this.readCache.entries()) {
+      if (entry.domains.some((d) => targetSet.has(d))) {
+        this.readCache.delete(key);
+      }
+    }
+  }
+
+  public syncRevision(revision: Record<string, unknown> | null | undefined): CacheDomain[] {
+    if (!revision || typeof revision !== 'object') return [];
+    const changed: CacheDomain[] = [];
+    Object.entries(revision).forEach(([key, rawVal]) => {
+      const nextVal = String(rawVal ?? '');
+      const prevVal = this.currentRevision[key];
+      if (prevVal !== undefined && prevVal !== nextVal) {
+        changed.push(key as CacheDomain);
+      }
+      this.currentRevision[key] = nextVal;
+    });
+    if (changed.length > 0) {
+      this.invalidateCache(changed);
+    }
+    return changed;
+  }
+
+  private buildReadCacheEntry(policy: ReadCachePolicy, data: unknown): ReadCacheEntry {
+    const epochSnapshot: Record<string, number> = {};
+    const revisionSnapshot: Record<string, string> = {};
+    policy.domains.forEach((domain) => {
+      epochSnapshot[domain] = this.domainEpochs[domain] || 0;
+      revisionSnapshot[domain] = this.currentRevision[domain] || '';
+    });
+    return {
+      data: cloneCachedValue(data),
+      expiresAt: Date.now() + policy.ttlMs,
+      domains: policy.domains,
+      epochSnapshot,
+      revisionSnapshot,
+    };
+  }
+
+  private getValidCachedRead<T>(cacheKey: string, policy: ReadCachePolicy): T | undefined {
+    const entry = this.readCache.get(cacheKey);
+    if (!entry) return undefined;
+    if (Date.now() >= entry.expiresAt) {
+      this.readCache.delete(cacheKey);
+      return undefined;
+    }
+    for (const domain of entry.domains) {
+      if ((this.domainEpochs[domain] || 0) !== (entry.epochSnapshot[domain] || 0)) {
+        this.readCache.delete(cacheKey);
+        return undefined;
+      }
+      if ((this.currentRevision[domain] || '') !== (entry.revisionSnapshot[domain] || '')) {
+        this.readCache.delete(cacheKey);
+        return undefined;
+      }
+    }
+    // Refresh insertion order for lightweight LRU eviction
+    this.readCache.delete(cacheKey);
+    this.readCache.set(cacheKey, entry);
+    return cloneCachedValue(entry.data) as T;
+  }
+
+  private setCachedRead(cacheKey: string, policy: ReadCachePolicy, data: unknown): void {
+    if (this.readCache.has(cacheKey)) {
+      this.readCache.delete(cacheKey);
+    }
+    while (this.readCache.size >= MAX_READ_CACHE_ENTRIES) {
+      const oldestKey = this.readCache.keys().next().value;
+      if (!oldestKey) break;
+      this.readCache.delete(oldestKey);
+    }
+    this.readCache.set(cacheKey, this.buildReadCacheEntry(policy, data));
   }
 
   public isGasHosted(): boolean {
@@ -167,6 +494,7 @@ class ApotekSecureClient {
       );
     }
     this.endpoint = trimmed;
+    this.clearAllReadCaches();
     try {
       localStorage.setItem('apotek_gas_endpoint_v1', trimmed);
     } catch {
@@ -176,6 +504,7 @@ class ApotekSecureClient {
 
   public resetEndpoint(): void {
     this.endpoint = DEFAULT_GAS_ENDPOINT;
+    this.clearAllReadCaches();
     try {
       localStorage.removeItem('apotek_gas_endpoint_v1');
     } catch {
@@ -539,6 +868,7 @@ class ApotekSecureClient {
     if (!cleanEmail || !cleanPass) {
       throw new Error('Email dan password wajib diisi.');
     }
+    this.clearAllReadCaches();
     const res = await this.rawPost('pwaLoginV12', [cleanEmail, cleanPass]);
     return this.applyAuthResponse(res);
   }
@@ -546,6 +876,7 @@ class ApotekSecureClient {
   public async logout(): Promise<void> {
     const access = this.auth.accessToken;
     const refresh = this.auth.refreshToken;
+    this.clearAllReadCaches();
     this.auth = {
       accessToken: '',
       refreshToken: '',
@@ -562,26 +893,64 @@ class ApotekSecureClient {
     }
   }
 
-  public async call<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
+  private executeCall<T = unknown>(
+    method: string,
+    args: unknown[],
+    options?: {bypassCache?: boolean},
+  ): Promise<T> {
     if (PUBLIC_AUTH_METHODS.has(method)) {
       return this.rawPost<T>(method, args);
     }
 
-    const canDedupe = READ_METHODS.has(method);
+    const isRead = READ_METHODS.has(method);
     const cacheKey = `${method}|${JSON.stringify(args)}`;
-    if (canDedupe && this.inflightReads.has(cacheKey)) {
+    const policy = isRead ? resolveCachePolicy(method, args) : null;
+
+    if (options?.bypassCache) {
+      this.readCache.delete(cacheKey);
+    } else if (isRead && policy) {
+      const cached = this.getValidCachedRead<T>(cacheKey, policy);
+      if (cached !== undefined) {
+        return Promise.resolve(cached);
+      }
+    }
+
+    if (isRead && !options?.bypassCache && this.inflightReads.has(cacheKey)) {
       return this.inflightReads.get(cacheKey) as Promise<T>;
     }
 
     const task = (async () => {
       const accessToken = await this.ensureAccessToken();
-      if (method === 'validateSession') {
-        return this.rawPost<T>('validateSession', [accessToken]);
+      const result =
+        method === 'validateSession'
+          ? await this.rawPost<T>('validateSession', [accessToken])
+          : await this.rawPost<T>(method, [accessToken, ...args]);
+
+      if (isRead) {
+        if (method === 'getDataRevision' && result && typeof result === 'object') {
+          this.syncRevision(result as Record<string, unknown>);
+        } else if (
+          (method === 'bootstrap' || method === 'bootstrapShell') &&
+          result &&
+          typeof result === 'object' &&
+          'dataRevision' in (result as Record<string, unknown>)
+        ) {
+          this.syncRevision(
+            (result as {dataRevision?: Record<string, unknown>}).dataRevision,
+          );
+        }
+        if (policy) {
+          this.setCachedRead(cacheKey, policy, result);
+        }
+      } else {
+        const affectedDomains = MUTATION_DOMAIN_MAP[method];
+        this.invalidateCache(affectedDomains);
       }
-      return this.rawPost<T>(method, [accessToken, ...args]);
+
+      return result;
     })();
 
-    if (canDedupe) {
+    if (isRead) {
       this.inflightReads.set(cacheKey, task);
       task.finally(() => {
         if (this.inflightReads.get(cacheKey) === task) {
@@ -591,6 +960,14 @@ class ApotekSecureClient {
     }
 
     return task;
+  }
+
+  public call<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
+    return this.executeCall<T>(method, args);
+  }
+
+  public callFresh<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
+    return this.executeCall<T>(method, args, {bypassCache: true});
   }
 }
 

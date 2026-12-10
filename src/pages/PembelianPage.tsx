@@ -498,37 +498,40 @@ export const PembelianPage: React.FC<{
     }
   }, [mode, purchaseReturnPresetInvoice, clearPurchaseReturnPreset]);
 
-  const fetchAllPurchaseTransactions = useCallback(async (): Promise<
-    Array<Record<string, unknown>>
-  > => {
-    try {
-      const raw = await apotekApi.call<unknown>('getTransactions', 'purchase');
-      if (Array.isArray(raw)) {
-        return raw as Array<Record<string, unknown>>;
+  const fetchAllPurchaseTransactions = useCallback(
+    async (forceFresh = false): Promise<Array<Record<string, unknown>>> => {
+      const invoke = <T,>(method: string, ...args: unknown[]) =>
+        forceFresh ? apotekApi.callFresh<T>(method, ...args) : apotekApi.call<T>(method, ...args);
+      try {
+        const raw = await invoke<unknown>('getTransactions', 'purchase');
+        if (Array.isArray(raw)) {
+          return raw as Array<Record<string, unknown>>;
+        }
+        if (raw && Array.isArray((raw as {rows?: unknown[]}).rows)) {
+          return (raw as {rows: Array<Record<string, unknown>>}).rows;
+        }
+      } catch {
+        // Fallback to paginated calls below
       }
-      if (raw && Array.isArray((raw as {rows?: unknown[]}).rows)) {
-        return (raw as {rows: Array<Record<string, unknown>>}).rows;
-      }
-    } catch {
-      // Fallback to paginated calls below
-    }
 
-    const collected: Array<Record<string, unknown>> = [];
-    for (let pg = 1; pg <= 20; pg += 1) {
-      const res = await apotekApi.call<PaginatedResult<Record<string, unknown>>>(
-        'getTransactionsPage',
-        'purchase',
-        pg,
-        100,
-        {},
-      );
-      const chunk = Array.isArray(res?.rows) ? res.rows : [];
-      collected.push(...chunk);
-      const maxPages = Math.max(1, Number(res?.totalPages || 1));
-      if (pg >= maxPages || chunk.length === 0) break;
-    }
-    return collected;
-  }, []);
+      const collected: Array<Record<string, unknown>> = [];
+      for (let pg = 1; pg <= 20; pg += 1) {
+        const res = await invoke<PaginatedResult<Record<string, unknown>>>(
+          'getTransactionsPage',
+          'purchase',
+          pg,
+          100,
+          {},
+        );
+        const chunk = Array.isArray(res?.rows) ? res.rows : [];
+        collected.push(...chunk);
+        const maxPages = Math.max(1, Number(res?.totalPages || 1));
+        if (pg >= maxPages || chunk.length === 0) break;
+      }
+      return collected;
+    },
+    [],
+  );
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -544,20 +547,24 @@ export const PembelianPage: React.FC<{
         setOpenPlanOptions(Array.isArray(plans) ? plans : []);
         setPoRows(Array.isArray(orders) ? orders : []);
       } else if (mode === 'pembelian') {
-        const [orders, tx, allPurchases] = await Promise.all([
+        const [orders, allPurchases] = await Promise.all([
           apotekApi.call<PoOptionRow[]>('getPurchaseOrderOptions'),
-          apotekApi.call<PaginatedResult<Record<string, unknown>>>(
-            'getTransactionsPage',
-            'purchase',
-            1,
-            30,
-            {},
-          ),
           fetchAllPurchaseTransactions(),
         ]);
         const safeOrders = Array.isArray(orders) ? orders : [];
         setSelesaiPoList(computeOpenPoList(safeOrders, allPurchases));
-        setTxRows(Array.isArray(tx?.rows) ? tx.rows : []);
+        // Derive 30 newest invoice groups directly from allPurchases (eliminates duplicate getTransactionsPage call)
+        const recentGroups = new Set<string>();
+        const recentTxRows: Array<Record<string, unknown>> = [];
+        for (const row of allPurchases) {
+          const docNo = String(row.NoFaktur || row.ID || '-');
+          if (!recentGroups.has(docNo)) {
+            if (recentGroups.size >= 30) continue;
+            recentGroups.add(docNo);
+          }
+          recentTxRows.push(row);
+        }
+        setTxRows(recentTxRows);
         setPurchaseHistoryRows(allPurchases);
         setPurchaseHistoryLoaded(true);
       } else if (mode === 'returBeli') {
@@ -585,25 +592,28 @@ export const PembelianPage: React.FC<{
     void loadList();
   }, [loadList]);
 
-  const loadPurchaseHistory = useCallback(async () => {
-    setPurchaseHistoryLoading(true);
-    setPurchaseHistoryError('');
-    try {
-      const rows = await fetchAllPurchaseTransactions();
-      setPurchaseHistoryRows(rows);
-      setPurchaseHistoryLoaded(true);
-    } catch (err) {
-      setPurchaseHistoryError(
-        err instanceof Error ? err.message : 'Gagal memuat riwayat harga beli supplier.',
-      );
-    } finally {
-      setPurchaseHistoryLoading(false);
-    }
-  }, [fetchAllPurchaseTransactions]);
+  const loadPurchaseHistory = useCallback(
+    async (forceFresh = false) => {
+      setPurchaseHistoryLoading(true);
+      setPurchaseHistoryError('');
+      try {
+        const rows = await fetchAllPurchaseTransactions(forceFresh);
+        setPurchaseHistoryRows(rows);
+        setPurchaseHistoryLoaded(true);
+      } catch (err) {
+        setPurchaseHistoryError(
+          err instanceof Error ? err.message : 'Gagal memuat riwayat harga beli supplier.',
+        );
+      } finally {
+        setPurchaseHistoryLoading(false);
+      }
+    },
+    [fetchAllPurchaseTransactions],
+  );
 
   useEffect(() => {
     if (mode === 'rencana' && !purchaseHistoryLoaded && !purchaseHistoryLoading) {
-      void loadPurchaseHistory();
+      void loadPurchaseHistory(false);
     }
   }, [mode, purchaseHistoryLoaded, purchaseHistoryLoading, loadPurchaseHistory]);
 
@@ -1641,7 +1651,7 @@ export const PembelianPage: React.FC<{
                   </div>
                   <button
                     type="button"
-                    onClick={() => void loadPurchaseHistory()}
+                    onClick={() => void loadPurchaseHistory(true)}
                     disabled={purchaseHistoryLoading}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
@@ -1662,7 +1672,7 @@ export const PembelianPage: React.FC<{
                     <span>{purchaseHistoryError}</span>
                     <button
                       type="button"
-                      onClick={() => void loadPurchaseHistory()}
+                      onClick={() => void loadPurchaseHistory(true)}
                       className="font-semibold underline underline-offset-2"
                     >
                       Coba Lagi

@@ -262,13 +262,15 @@ export const MasterDataPage: React.FC<{
 
   useEffect(() => () => stopScanCamera(), [stopScanCamera]);
 
-  const loadSupplierPurchaseHistory = useCallback(async () => {
+  const loadSupplierPurchaseHistory = useCallback(async (forceFresh = false) => {
     setSupDetailLoading(true);
     setSupDetailError('');
     try {
+      const invoke = <T,>(method: string, ...args: unknown[]) =>
+        forceFresh ? apotekApi.callFresh<T>(method, ...args) : apotekApi.call<T>(method, ...args);
       let rows: Array<Record<string, unknown>> | null = null;
       try {
-        const raw = await apotekApi.call<unknown>('getTransactions', 'purchase');
+        const raw = await invoke<unknown>('getTransactions', 'purchase');
         if (Array.isArray(raw)) {
           rows = raw as Array<Record<string, unknown>>;
         } else if (raw && Array.isArray((raw as {rows?: unknown[]}).rows)) {
@@ -281,7 +283,7 @@ export const MasterDataPage: React.FC<{
       if (!rows) {
         const collected: Array<Record<string, unknown>> = [];
         for (let pg = 1; pg <= 20; pg += 1) {
-          const res = await apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+          const res = await invoke<PaginatedResult<Record<string, unknown>>>(
             'getTransactionsPage',
             'purchase',
             pg,
@@ -2258,7 +2260,7 @@ export const MasterDataPage: React.FC<{
                 <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => void loadSupplierPurchaseHistory()}
+                    onClick={() => void loadSupplierPurchaseHistory(true)}
                     disabled={supDetailLoading}
                     title="Muat ulang data pembelian"
                     className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"

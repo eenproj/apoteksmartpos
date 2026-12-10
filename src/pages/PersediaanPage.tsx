@@ -315,18 +315,23 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
     if (mode === 'stok') void loadInventory(1);
   }, [mode, loadInventory]);
 
-  const loadOpnameInventory = useCallback(async () => {
-    if (mode !== 'opname') return;
-    setOpInvLoading(true);
-    try {
-      const res = await apotekApi.call<StockBatch[]>('getInventory');
-      setOpInventory(Array.isArray(res) ? res : []);
-    } catch {
-      // Fall back to master product totals when offline or restricted
-    } finally {
-      setOpInvLoading(false);
-    }
-  }, [mode]);
+  const loadOpnameInventory = useCallback(
+    async (forceFresh = false) => {
+      if (mode !== 'opname') return;
+      setOpInvLoading(true);
+      try {
+        const res = forceFresh
+          ? await apotekApi.callFresh<StockBatch[]>('getInventory')
+          : await apotekApi.call<StockBatch[]>('getInventory');
+        setOpInventory(Array.isArray(res) ? res : []);
+      } catch {
+        // Fall back to master product totals when offline or restricted
+      } finally {
+        setOpInvLoading(false);
+      }
+    },
+    [mode],
+  );
 
   const loadOpnameHistory = useCallback(async () => {
     if (mode !== 'opname') return;
@@ -1439,7 +1444,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
               </button>
               <button
                 type="button"
-                onClick={() => void loadOpnameInventory()}
+                onClick={() => void loadOpnameInventory(true)}
                 disabled={opInvLoading}
                 title="Sinkronkan ulang stok sistem per batch"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"

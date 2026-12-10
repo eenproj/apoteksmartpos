@@ -6,11 +6,15 @@ import type {
   AppPageId,
   BootstrapData,
   CartItem,
+  DashboardPayload,
+  MasterItem,
   MyFeatureAccessResponse,
   NotificationSummary,
   OfflineSaleQueueItem,
+  Product,
   ReceiptPrefs,
   SaleNotificationFeedItem,
+  Supplier,
   UserSession,
 } from '../types/apotek';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
@@ -88,7 +92,7 @@ interface ApotekContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   changeMyPassword: (oldPassword: string, newPassword: string) => Promise<void>;
-  refreshBootstrap: () => Promise<void>;
+  refreshBootstrap: (options?: {silent?: boolean}) => Promise<void>;
   refreshNotifications: () => Promise<void>;
   gasEndpoint: string;
   updateGasEndpoint: (url: string) => void;
@@ -177,6 +181,12 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const lastRevisionRef = useRef<string>('');
   const saleNotifyCursorRef = useRef<string>('');
   const lastActivityRef = useRef<number>(Date.now());
+  const bootstrapGenRef = useRef<number>(0);
+  const featureAccessReadyRef = useRef<boolean>(false);
+  const profileStatusLoadedRef = useRef<boolean>(false);
+  const lastRevisionCheckRef = useRef<number>(0);
+  const dataRef = useRef<BootstrapData | null>(null);
+  dataRef.current = data;
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -260,6 +270,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       const mine = await apotekApi.call<MyFeatureAccessResponse>('getMyFeatureAccess');
       setFeatureAccess(Array.isArray(mine?.features) ? mine.features : []);
       setFeatureAccessReady(true);
+      featureAccessReadyRef.current = true;
     } catch {
       // Non-blocking fallback
     }
@@ -272,6 +283,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       if (status) {
         setProfileComplete(status.complete !== false);
         setProfileMissing(Array.isArray(status.missing) ? status.missing : []);
+        profileStatusLoadedRef.current = true;
       }
     } catch {
       // Non-blocking
@@ -341,25 +353,189 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     }
   }, []);
 
-  const refreshBootstrap = useCallback(async () => {
+  const applyBootstrapPayload = useCallback((boot: BootstrapData) => {
+    setData(boot);
+    if (boot.dataRevision) {
+      lastRevisionRef.current = JSON.stringify(boot.dataRevision);
+      apotekApi.syncRevision(boot.dataRevision);
+    }
+    if (boot.user) setUser(boot.user);
+    if (boot.apotek) setProfile(boot.apotek);
+  }, []);
+
+  const refreshBootstrap = useCallback(
+    async (options?: {silent?: boolean}) => {
+      if (!apotekApi.isAuthenticated()) return;
+      const gen = (bootstrapGenRef.current += 1);
+      const showSpinner = !options?.silent || !dataRef.current;
+      if (showSpinner) setIsBootstrapping(true);
+      try {
+        const boot = await apotekApi.call<BootstrapData>('bootstrap');
+        if (gen !== bootstrapGenRef.current) return;
+        applyBootstrapPayload(boot);
+        void refreshNotifications();
+        void refreshSidebarCounts();
+        if (!featureAccessReadyRef.current) {
+          void refreshFeatureAccess();
+        }
+        if (!profileStatusLoadedRef.current) {
+          void refreshProfileStatus();
+        }
+      } finally {
+        if (showSpinner) setIsBootstrapping(false);
+      }
+    },
+    [
+      applyBootstrapPayload,
+      refreshNotifications,
+      refreshSidebarCounts,
+      refreshFeatureAccess,
+      refreshProfileStatus,
+    ],
+  );
+
+  const runProgressiveBootstrap = useCallback(async () => {
     if (!apotekApi.isAuthenticated()) return;
+    const gen = (bootstrapGenRef.current += 1);
     setIsBootstrapping(true);
     try {
-      const boot = await apotekApi.call<BootstrapData>('bootstrap');
-      setData(boot);
-      if (boot.dataRevision) {
-        lastRevisionRef.current = JSON.stringify(boot.dataRevision);
+      let shell: BootstrapData | null = null;
+      try {
+        shell = await apotekApi.call<BootstrapData>('bootstrapShell');
+      } catch {
+        shell = null;
       }
-      if (boot.user) setUser(boot.user);
-      if (boot.apotek) setProfile(boot.apotek);
-      void refreshNotifications();
-      void refreshFeatureAccess();
-      void refreshProfileStatus();
-      void refreshSidebarCounts();
-    } finally {
+
+      if (gen !== bootstrapGenRef.current) return;
+
+      if (!shell || !shell.user) {
+        const fullBoot = await apotekApi.call<BootstrapData>('bootstrap');
+        if (gen !== bootstrapGenRef.current) return;
+        applyBootstrapPayload(fullBoot);
+        void refreshNotifications();
+        void refreshFeatureAccess();
+        void refreshProfileStatus();
+        void refreshSidebarCounts();
+        return;
+      }
+
+      applyBootstrapPayload(shell);
+      // Unblock initial workspace render immediately after lightweight shell resolves
       setIsBootstrapping(false);
+
+      const activeOnly = <T extends {Status?: string}>(rows: T[] | undefined): T[] =>
+        (Array.isArray(rows) ? rows : []).filter(
+          (r) => String(r?.Status || 'AKTIF').toUpperCase() === 'AKTIF',
+        );
+
+      const hydrateChunk = async <T,>(
+        promise: Promise<T>,
+        onData: (value: T) => void,
+      ): Promise<boolean> => {
+        try {
+          const val = await promise;
+          if (gen !== bootstrapGenRef.current) return true;
+          onData(val);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      void (async () => {
+        const coreResults = await Promise.all([
+          hydrateChunk(apotekApi.call<DashboardPayload>('getDashboard'), (dashboard) => {
+            setData((prev) => (prev ? {...prev, dashboard} : prev));
+          }),
+          hydrateChunk(
+            apotekApi.call<MasterItem[]>('getBootstrapMaster', 'kategori'),
+            (rows) => {
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      master: {...prev.master, kategori: activeOnly(rows)},
+                    }
+                  : prev,
+              );
+            },
+          ),
+          hydrateChunk(
+            apotekApi.call<MasterItem[]>('getBootstrapMaster', 'satuan'),
+            (rows) => {
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      master: {...prev.master, satuan: activeOnly(rows)},
+                    }
+                  : prev,
+              );
+            },
+          ),
+          hydrateChunk(apotekApi.call<MasterItem[]>('getBootstrapMaster', 'rak'), (rows) => {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    master: {...prev.master, rak: activeOnly(rows)},
+                  }
+                : prev,
+            );
+          }),
+          hydrateChunk(
+            apotekApi.call<Supplier[]>('getBootstrapMaster', 'supplier'),
+            (rows) => {
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      master: {...prev.master, supplier: activeOnly(rows)},
+                    }
+                  : prev,
+              );
+            },
+          ),
+          hydrateChunk(apotekApi.call<Product[]>('getBootstrapProducts'), (produk) => {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    master: {...prev.master, produk: Array.isArray(produk) ? produk : []},
+                  }
+                : prev,
+            );
+          }),
+          refreshNotifications().then(() => true),
+          refreshFeatureAccess().then(() => true),
+          refreshProfileStatus().then(() => true),
+          refreshSidebarCounts().then(() => true),
+        ]);
+
+        // Fallback to full bootstrap only if all core progressive data endpoints failed
+        if (gen === bootstrapGenRef.current && coreResults.slice(0, 6).every((ok) => !ok)) {
+          try {
+            const fullBoot = await apotekApi.call<BootstrapData>('bootstrap');
+            if (gen === bootstrapGenRef.current) {
+              applyBootstrapPayload(fullBoot);
+            }
+          } catch {
+            // Non-blocking fallback
+          }
+        }
+      })();
+    } finally {
+      if (gen === bootstrapGenRef.current) {
+        setIsBootstrapping(false);
+      }
     }
-  }, [refreshNotifications, refreshFeatureAccess, refreshProfileStatus, refreshSidebarCounts]);
+  }, [
+    applyBootstrapPayload,
+    refreshNotifications,
+    refreshFeatureAccess,
+    refreshProfileStatus,
+    refreshSidebarCounts,
+  ]);
 
   const syncOfflineQueue = useCallback(
     async (includeFailed = false) => {
@@ -419,20 +595,27 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const signIn = useCallback(
     async (email: string, password: string) => {
       const auth = await apotekApi.login(email, password);
+      featureAccessReadyRef.current = false;
+      profileStatusLoadedRef.current = auth.profileComplete !== undefined;
       setUser(auth.user);
       setIsAuthenticated(true);
       setProfileComplete(auth.profileComplete !== false);
       setProfileMissing(Array.isArray(auth.profileMissing) ? auth.profileMissing : []);
       lastActivityRef.current = Date.now();
-      await refreshBootstrap();
+      lastRevisionCheckRef.current = Date.now();
+      await runProgressiveBootstrap();
       setActivePage(auth.profileComplete === false ? 'profilApotek' : 'dashboard');
       showToast(`Selamat datang, ${auth.user?.nama || 'Pengguna'}.`);
     },
-    [refreshBootstrap, showToast],
+    [runProgressiveBootstrap, showToast],
   );
 
   const signOut = useCallback(async () => {
+    bootstrapGenRef.current += 1;
     await apotekApi.logout();
+    featureAccessReadyRef.current = false;
+    profileStatusLoadedRef.current = false;
+    lastRevisionRef.current = '';
     setIsAuthenticated(false);
     setUser(null);
     setData(null);
@@ -455,23 +638,42 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     [showToast],
   );
 
-  // Background dataRevision sync every 25s
+  // Background dataRevision sync every 25s + throttled tab-focus check
   useEffect(() => {
     if (!isAuthenticated || !isOnline) return;
-    const timer = window.setInterval(async () => {
+    const checkRevision = async () => {
       if (document.hidden || isBootstrapping) return;
+      const now = Date.now();
+      if (now - lastRevisionCheckRef.current < 10000) return;
+      lastRevisionCheckRef.current = now;
       try {
         const rev = await apotekApi.call<Record<string, string | number>>('getDataRevision');
+        apotekApi.syncRevision(rev);
         const nextStr = JSON.stringify(rev || {});
         if (lastRevisionRef.current && nextStr !== '{}' && nextStr !== lastRevisionRef.current) {
           lastRevisionRef.current = nextStr;
-          void refreshBootstrap();
+          void refreshBootstrap({silent: true});
         }
       } catch {
         // Ignore transient revision polling failure
       }
+    };
+
+    const timer = window.setInterval(() => {
+      void checkRevision();
     }, 25000);
-    return () => window.clearInterval(timer);
+    const onVisibilityOrFocus = () => {
+      if (!document.hidden) {
+        void checkRevision();
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+    };
   }, [isAuthenticated, isOnline, isBootstrapping, refreshBootstrap]);
 
   // Real-time sales notification feed polling for GUDANG role
