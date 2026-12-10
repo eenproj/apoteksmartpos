@@ -2889,22 +2889,30 @@ function ensureOpnameSheet_() {
   return sh;
 }
 
-function getStockHistory(token) {
+function getStockHistory(token, limit) {
   const s=requireSession_(token); if(!['ADMIN','GUDANG'].includes(String(s.role).toUpperCase())) throw new Error('Akses riwayat stok opname ditolak.');
-  // Database versi lama mungkin belum memiliki sheet STOK_OPNAME.
-  // Pastikan sheet dan header tersedia sebelum membaca riwayat.
   ensureOpnameSheet_();
-  const ps=rows_(APP.SHEETS.PRODUK);
-  return rows_(APP.SHEETS.OPNAME).map(r=>{
-    const p=ps.find(x=>String(x.ID)===String(r.ProdukID))||{};
-    return {
+  const maxRows=limit!==undefined&&Number(limit)>0?Math.min(1000,Math.floor(Number(limit))):0;
+  const cache=tenantCache_(),rev=cacheDomainRevision_('stock')+'_'+productCacheRevision_();
+  const cKey=cacheKey_('stock','OPNAME_HIST_V1_'+rev+'_'+String(maxRows));
+  const hit=cache.get(cKey);
+  if(hit){try{return JSON.parse(hit);}catch(e){}}
+  const productById=productIndex_().byId||Object.create(null);
+  const rawRows=rows_(APP.SHEETS.OPNAME);
+  const out=[];
+  for(let i=rawRows.length-1;i>=0;i--){
+    const r=rawRows[i],p=productById[String(r.ProdukID||'')]||{};
+    out.push({
       ...r,
       NamaProduk:p.NamaProduk||'',
       KodeProduk:p.KodeProduk||'',
       KategoriID:p.KategoriID||'',
       SatuanID:p.SatuanID||''
-    };
-  }).reverse();
+    });
+    if(maxRows>0&&out.length>=maxRows)break;
+  }
+  try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,180);}catch(e){}
+  return out;
 }
 
 /* ========================= LIST TRANSACTIONS ========================= */
@@ -3621,11 +3629,29 @@ function dashboard_(s, snapshot) {
 // yang disimpan lintas eksekusi sehingga perubahan stok tetap dibaca secara aktual.
 let _DB_CONNECTION = null;
 let _ACTIVE_TENANT = null;
+let _SCRIPT_PROPS_MAP_ = null;
+function scriptPropsMap_(){
+  if(_SCRIPT_PROPS_MAP_)return _SCRIPT_PROPS_MAP_;
+  try{_SCRIPT_PROPS_MAP_=PropertiesService.getScriptProperties().getProperties()||Object.create(null);}
+  catch(e){_SCRIPT_PROPS_MAP_=Object.create(null);}
+  return _SCRIPT_PROPS_MAP_;
+}
 function activeTenantId_(){return String(_ACTIVE_TENANT&&_ACTIVE_TENANT.tenantId||'DEFAULT');}
 function tenantPropertyKey_(key){return APP.TENANT_CACHE_PREFIX+activeTenantId_()+'_'+String(key);}
-function tenantPropGet_(key){return PropertiesService.getScriptProperties().getProperty(tenantPropertyKey_(key));}
-function tenantPropSet_(key,value){PropertiesService.getScriptProperties().setProperty(tenantPropertyKey_(key),String(value));}
-function tenantPropDelete_(key){PropertiesService.getScriptProperties().deleteProperty(tenantPropertyKey_(key));}
+function tenantPropGet_(key){
+  const fullKey=tenantPropertyKey_(key),map=scriptPropsMap_();
+  return Object.prototype.hasOwnProperty.call(map,fullKey)?map[fullKey]:null;
+}
+function tenantPropSet_(key,value){
+  const fullKey=tenantPropertyKey_(key),strVal=String(value);
+  PropertiesService.getScriptProperties().setProperty(fullKey,strVal);
+  if(_SCRIPT_PROPS_MAP_)_SCRIPT_PROPS_MAP_[fullKey]=strVal;
+}
+function tenantPropDelete_(key){
+  const fullKey=tenantPropertyKey_(key);
+  PropertiesService.getScriptProperties().deleteProperty(fullKey);
+  if(_SCRIPT_PROPS_MAP_)delete _SCRIPT_PROPS_MAP_[fullKey];
+}
 function tenantCache_(){
   const raw=CacheService.getScriptCache(),prefix='APT:'+activeTenantId_()+':';
   return {get:k=>raw.get(prefix+k),getAll:ks=>{const got=raw.getAll((ks||[]).map(k=>prefix+k)),out={};Object.keys(got||{}).forEach(k=>out[k.slice(prefix.length)]=got[k]);return out;},put:(k,v,t)=>raw.put(prefix+k,v,t),putAll:(obj,t)=>{const mapped={};Object.keys(obj||{}).forEach(k=>mapped[prefix+k]=obj[k]);return raw.putAll(mapped,t);},remove:k=>raw.remove(prefix+k),removeAll:ks=>raw.removeAll((ks||[]).map(k=>prefix+k))};
@@ -5366,10 +5392,17 @@ function nextDataRevision_(){
 function bumpCacheDomains_(domains){
  const updates={},revision=Utilities.getUuid();
  (Array.isArray(domains)?domains:[domains]).forEach(domain=>{
-  const prop=CACHE_DOMAIN_PROP_[String(domain||'')];if(prop)updates[prop]=revision;
+  const prop=CACHE_DOMAIN_PROP_[String(domain||'')];if(prop)updates[tenantPropertyKey_(prop)]=revision;
  });
- updates.DATA_GLOBAL_REV=revision;
- Object.keys(updates).forEach(k=>{try{tenantPropSet_(k,updates[k]);}catch(ignore){}});
+ updates[tenantPropertyKey_('DATA_GLOBAL_REV')]=revision;
+ try{
+  PropertiesService.getScriptProperties().setProperties(updates,false);
+  if(_SCRIPT_PROPS_MAP_)Object.assign(_SCRIPT_PROPS_MAP_,updates);
+ }catch(ignore){
+  Object.keys(updates).forEach(fk=>{
+   try{PropertiesService.getScriptProperties().setProperty(fk,updates[fk]);if(_SCRIPT_PROPS_MAP_)_SCRIPT_PROPS_MAP_[fk]=updates[fk];}catch(e2){}
+  });
+ }
  return revision;
 }
 function masterDomainForSheet_(sheetName){
@@ -5754,8 +5787,45 @@ function _ucPerfOriginal_fefoBatchRows_(productId,stockIndex){
     .filter(b=>!b._expired)
     .sort((a,b)=>a._sort.localeCompare(b._sort)||String(a.TanggalMasuk||'').localeCompare(String(b.TanggalMasuk||'')));
 }
-function getProductBatches(token,productId){
+function getProductBatches(token,productId,includeAll){
   requireSession_(token);
+  if(includeAll){
+    const pid=String(productId||'').trim();
+    const p=productIndex_().byId[pid];
+    if(!p)return [];
+    const idx=batchIndex_(),source=idx.batchesByProduct[pid]||[];
+    const rackMap=map_(masterRows_(APP.SHEETS.RAK));
+    const categoryMap=map_(masterRows_(APP.SHEETS.KATEGORI));
+    const unitMap=map_(masterRows_(APP.SHEETS.SATUAN));
+    const stockIndex=buildStockIndex_(idx.rows);
+    const totalQty=num_(stockIndex.byProduct[pid]||0);
+    const minimum=num_(p.StokMinimal);
+    const status=totalQty===0?'KOSONG':totalQty>minimum?'POSITIF':totalQty<minimum?'NEGATIF':'NORMAL';
+    return source
+      .map(b=>({
+        ID:b.ID,
+        ProdukID:p.ID,
+        NamaProduk:p.NamaProduk,
+        KodeProduk:p.KodeProduk,
+        Kategori:categoryMap[p.KategoriID]||'',
+        NoBatch:b.NoBatch,
+        Qty:num_(b.Qty),
+        TotalQty:totalQty,
+        StokMinimal:minimum,
+        Satuan:unitMap[p.SatuanID]||'',
+        StatusStok:status,
+        Expired:b.Expired?dateStr_(b.Expired):'',
+        Lokasi:batchLocation_(b,p,rackMap),
+        LokasiRak:rackMap[p.RakID]||'',
+        LokasiDetail:b.LokasiDetail||'',
+        HargaBeli:num_(b.HargaBeli)
+      }))
+      .sort((a,b)=>{
+        const aHas=a.Qty>0?0:1,bHas=b.Qty>0?0:1;
+        if(aHas!==bHas)return aHas-bHas;
+        return String(a.Expired||'9999-12-31').localeCompare(String(b.Expired||'9999-12-31'));
+      });
+  }
   return fefoBatchRows_(productId).map(b=>({ID:b.ID,NoBatch:b.NoBatch,Qty:num_(b.Qty),Expired:b.Expired,HargaBeli:num_(b.HargaBeli),Lokasi:b.Lokasi,LokasiDetail:b.LokasiDetail||''}));
 }
 function updateBatchLocation(token,batchId,lokasiDetail){
@@ -5784,6 +5854,12 @@ function getFefoAllocation(token,productId,qty){
 }
 function getNotifications(token){
   requireSession_(token);
+  const cache=tenantCache_();
+  const revKey=[productCacheRevision_(),cacheDomainRevision_('stock'),cacheDomainRevision_('masterRack'),cacheDomainRevision_('masterUnit')].join('_');
+  const cKey=cacheKey_('stock','NOTIF_V1_'+revKey);
+  const hit=cache.get(cKey);
+  if(hit){try{return JSON.parse(hit);}catch(e){}}
+
   const ps=productIndex_().list.filter(p=>String(p.Status||'AKTIF').trim().toUpperCase()==='AKTIF');
   const productById=Object.create(null);ps.forEach(p=>productById[String(p.ID)]=p);
   const batchRows=batchIndex_().rows, rackMap=map_(listMaster_(APP.SHEETS.RAK)), unitMap=map_(listMaster_(APP.SHEETS.SATUAN));
@@ -5804,12 +5880,19 @@ function getNotifications(token){
     const days=Math.ceil((d-today)/86400000),loc=batchLocation(p,b),x={ID:b.ID,BatchID:b.ID,ProdukID:p.ID,NamaProduk:p.NamaProduk,KodeProduk:p.KodeProduk,NoBatch:b.NoBatch,Qty:q,Expired:dateStr_(b.Expired),HariTersisa:days,Satuan:unitMap[p.SatuanID]||'',Lokasi:loc,LokasiRak:productLocation(p),LokasiDetail:String(b.LokasiDetail||'').trim()};
     if(days<0)expired.push(x);else if(days<=90)expiring.push(x);
   });
-  return {lowStock:lowStock.slice(0,50),lowStockCount:lowStock.length,expiring:expiring.slice(0,50),expired:expired.slice(0,50)};
+  const out={lowStock:lowStock.slice(0,50),lowStockCount:lowStock.length,expiring:expiring.slice(0,50),expired:expired.slice(0,50)};
+  try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,300);}catch(e){}
+  return out;
 }
 
 function getApotekBranding(token){
   // Branding tetap dapat dibaca saat proses setup profil.
   requireSessionRaw_(token);
+  const cache=tenantCache_(),rev=String(tenantPropGet_('DATA_GLOBAL_REV')||'1');
+  const cKey='BRANDING_V1_'+rev;
+  const hit=cache.get(cKey);
+  if(hit){try{return JSON.parse(hit);}catch(e){}}
+
   const fileId=getSetting_('LOGO_APOTEK_FILE_ID')||'';
   let logoData='';
   if(fileId){
@@ -5819,7 +5902,7 @@ function getApotekBranding(token){
       logoData='data:'+b.getContentType()+';base64,'+Utilities.base64Encode(b.getBytes());
     }catch(e){}
   }
-  return {
+  const out={
     namaApotek:getSetting_('NAMA_APOTEK')||getSetting_('NAMA_SARANA')||'',
     alamat:getSetting_('ALAMAT_APOTEK')||getSetting_('ALAMAT_SARANA')||'',
     provinsi:getSetting_('PROVINSI_APOTEK')||'',
@@ -5828,6 +5911,8 @@ function getApotekBranding(token){
     kelurahan:getSetting_('KELURAHAN_APOTEK')||'',
     logoData:logoData
   };
+  try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,600);}catch(e){}
+  return out;
 }
 
 function getApotekProfile(token){
@@ -5887,6 +5972,7 @@ function saveApotekProfile(token,data){
     if(oldId){try{DriveApp.getFileById(oldId).setTrashed(true);}catch(e){}}
   }
   log_(s,'EDIT','PROFIL_APOTEK','Profil Apotek diperbarui');
+  nextDataRevision_();
   const profile=getApotekProfile(token);
   profile.database={name:databaseLocation.spreadsheetName,folder:databaseLocation.folderName};
   return profile;
@@ -6193,42 +6279,158 @@ function deletePurchasePlan(token, planID) {
 function getPurchaseInvoicePlanOptions(token){
   requireSession_(token);
   const plans=rows_(APP.SHEETS.RENCANA).filter(r=>['RENCANA','DIPESAN'].includes(String(r.Status||'RENCANA').toUpperCase()));
-  const products=rows_(APP.SHEETS.PRODUK), suppliers=rows_(APP.SHEETS.SUPPLIER);
+  const productById=productIndex_().byId||Object.create(null);
+  const supplierById=Object.create(null);
+  masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{if(x&&x.ID)supplierById[String(x.ID)]=x;});
+  const stockByProduct=bootstrapStockSnapshot_().stockByProduct;
   return plans.map(r=>{
-    const p=products.find(x=>String(x.ID)===String(r.ProdukID));
-    const s=suppliers.find(x=>String(x.ID)===String(r.SupplierID));
+    const pid=String(r.ProdukID||''),sid=String(r.SupplierID||'');
+    const p=productById[pid],s=supplierById[sid];
     if(!p||!s)return null;
-    return {planID:r.ID,Tanggal:dateStr_(r.Tanggal),ProdukID:r.ProdukID,KodeProduk:p.KodeProduk||'',NamaProduk:p.NamaProduk||'',Barcode:p.Barcode||'',SupplierID:r.SupplierID,SupplierNama:s.Nama||r.SupplierID,SatuanID:r.SatuanID||p.SatuanID||'',QtyRencana:num_(r.Qty),SisaStok:stockProduct_(r.ProdukID),HargaBeli:num_(r.HargaBeli),Status:r.Status||'RENCANA'};
+    return {planID:r.ID,Tanggal:dateStr_(r.Tanggal),ProdukID:r.ProdukID,KodeProduk:p.KodeProduk||'',NamaProduk:p.NamaProduk||'',Barcode:p.Barcode||'',SupplierID:r.SupplierID,SupplierNama:s.Nama||r.SupplierID,SatuanID:r.SatuanID||p.SatuanID||'',QtyRencana:num_(r.Qty),SisaStok:num_(stockByProduct[pid]||0),HargaBeli:num_(r.HargaBeli),Status:r.Status||'RENCANA'};
   }).filter(Boolean);
 }
-function getPurchaseOrderOptions(token){
+
+/**
+ * Ringkasan harga beli terakhir/terendah/tertinggi per pasangan Produk + Supplier
+ * agar menu Rencana Pembelian tidak perlu mengunduh ribuan baris transaksi penuh.
+ */
+function getPurchasePriceSummary(token){
   const s=requireSession_(token); checkPermission_(s,'PURCHASE');
-  const orders=rows_(APP.SHEETS.PESANAN);
-  const products=rows_(APP.SHEETS.PRODUK), suppliers=rows_(APP.SHEETS.SUPPLIER);
-  // Rekonsiliasi status: jika sudah ada faktur POSTED yang terhubung ke NoPesanan,
-  // status pesanan harus POSTED (Masuk Stok), termasuk status TERFAKTUR dari data versi lama.
-  const postedInvoices=rows_(APP.SHEETS.PEMBELIAN).filter(r=>String(r.Status||'POSTED').trim().toUpperCase()==='POSTED');
-  const invoicedOrders=new Set(postedInvoices.map(r=>String(r.NoPesanan||'').trim()).filter(Boolean));
-  const orderSheet=db_().getSheetByName(APP.SHEETS.PESANAN);
-  if(orderSheet){
-    const lastCol=orderSheet.getLastColumn();
-    const headers=lastCol?orderSheet.getRange(1,1,1,lastCol).getDisplayValues()[0].map(h=>String(h||'').trim()):[];
-    const statusCol=headers.indexOf('Status')+1;
-    if(statusCol>0&&orders.length){
-      const statusValues=orderSheet.getRange(2,statusCol,orders.length,1).getValues();let dirty=false;
-      orders.forEach((r,i)=>{
-        if(invoicedOrders.has(String(r.NoPesanan||'').trim()) && !['POSTED','TERFAKTUR','POSTED (MASUK STOK)'].includes(String(r.Status||'').trim().toUpperCase())){
-          statusValues[i][0]='POSTED';r.Status='POSTED';dirty=true;
-        }
-      });
-      if(dirty)orderSheet.getRange(2,statusCol,statusValues.length,1).setValues(statusValues);
+  const cache=tenantCache_();
+  const revKey=[cacheDomainRevision_('purchase'),cacheDomainRevision_('archive'),productCacheRevision_(),cacheDomainRevision_('masterSupplier')].join('_');
+  const cKey=cacheKey_('purchase','PRICE_SUM_V1_'+revKey);
+  const hit=cache.get(cKey);
+  if(hit){try{return JSON.parse(hit);}catch(e){}}
+
+  const productById=productIndex_().byId||Object.create(null);
+  const supplierById=Object.create(null);
+  masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{if(x&&x.ID)supplierById[String(x.ID)]=x;});
+  const unitMap=map_(masterRows_(APP.SHEETS.SATUAN));
+  const rawRows=rows_(APP.SHEETS.PEMBELIAN).concat(archivedRowsForSource_(APP.SHEETS.PEMBELIAN));
+  const grouped=Object.create(null);
+
+  for(let i=0;i<rawRows.length;i++){
+    const r=rawRows[i]||{};
+    const st=String(r.Status||'POSTED').trim().toUpperCase();
+    if(st==='DIBATALKAN'||st==='BATAL'||st==='VOID')continue;
+    const pid=String(r.ProdukID||'').trim(),sid=String(r.SupplierID||'').trim();
+    if(!pid&&!sid)continue;
+    const p=pid?(productById[pid]||null):null;
+    const sup=sid?(supplierById[sid]||null):null;
+    const prodCode=String((p&&p.KodeProduk)||r.KodeProduk||'').trim();
+    const prodName=String((p&&p.NamaProduk)||r.NamaProduk||pid||'').trim();
+    const supName=String((sup&&sup.Nama)||r.SupplierNama||sid||'').trim();
+    const prodKey=pid||('code:'+prodCode.toLowerCase())||('name:'+prodName.toLowerCase());
+    const supKey=sid||('name:'+supName.toLowerCase());
+    const key=prodKey+'|'+supKey;
+
+    const price=num_(r.HargaBeli),qty=num_(r.Qty);
+    const dateRaw=r.Tanggal?dateStr_(r.Tanggal):'';
+    const ts=parseDate_(r.Dibuat||r.Tanggal);
+    const tsMs=ts?ts.getTime():0;
+    const numId=Number(String(r.ID||'').replace(/\D+/g,''));
+    const validNumId=Number.isFinite(numId)&&String(r.ID||'').replace(/\D+/g,'')?numId:i;
+    const cur=grouped[key];
+    if(!cur){
+      grouped[key]={
+        ID:r.ID||'',
+        ProdukID:pid,
+        KodeProduk:prodCode,
+        NamaProduk:prodName,
+        SupplierID:sid,
+        SupplierNama:supName,
+        Satuan:String(r.Satuan||(p&&unitMap[String(p.SatuanID||'')])||''),
+        HargaBeli:price,
+        lastPrice:price,
+        minPrice:price,
+        maxPrice:price,
+        Tanggal:dateRaw,
+        NoFaktur:String(r.NoFaktur||r.ID||''),
+        Qty:qty,
+        txCount:1,
+        Status:'POSTED',
+        isAggregatedSummary:true,
+        _dateKey:dateRaw,
+        _tsMs:tsMs,
+        _numId:validNumId,
+        _rowOrder:i
+      };
+      continue;
+    }
+    cur.txCount++;
+    if(price>0){
+      cur.minPrice=cur.minPrice===0?price:Math.min(cur.minPrice,price);
+      cur.maxPrice=Math.max(cur.maxPrice,price);
+    }
+    const isNewer=dateRaw!==cur._dateKey
+      ?(dateRaw>cur._dateKey)
+      :(tsMs!==cur._tsMs?(tsMs>cur._tsMs):(validNumId!==cur._numId?validNumId>cur._numId:i>cur._rowOrder));
+    if(isNewer){
+      cur.ID=r.ID||cur.ID;
+      cur.HargaBeli=price;
+      cur.lastPrice=price;
+      cur.Tanggal=dateRaw;
+      cur.NoFaktur=String(r.NoFaktur||r.ID||cur.NoFaktur);
+      cur.Qty=qty;
+      cur._dateKey=dateRaw;
+      cur._tsMs=tsMs;
+      cur._numId=validNumId;
+      cur._rowOrder=i;
     }
   }
-  return orders.map(r=>{
-    const p=products.find(x=>String(x.ID)===String(r.ProdukID)), s=suppliers.find(x=>String(x.ID)===String(r.SupplierID));
+
+  const out=Object.keys(grouped).map(k=>{
+    const item=grouped[k];
+    delete item._dateKey;delete item._tsMs;delete item._numId;delete item._rowOrder;
+    return item;
+  });
+  try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,300);}catch(e){}
+  return out;
+}
+
+function getPurchaseOrderOptions(token){
+  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const cache=tenantCache_();
+  const revKey=[cacheDomainRevision_('plan'),cacheDomainRevision_('purchase'),productCacheRevision_(),cacheDomainRevision_('masterSupplier')].join('_');
+  const cKey=cacheKey_('plan','PO_OPTS_V1_'+revKey);
+  const hit=cache.get(cKey);
+  if(hit){try{return JSON.parse(hit);}catch(e){}}
+
+  const orders=rows_(APP.SHEETS.PESANAN);
+  const productById=productIndex_().byId||Object.create(null);
+  const supplierById=Object.create(null);
+  masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{if(x&&x.ID)supplierById[String(x.ID)]=x;});
+  // Rekonsiliasi status hanya jika masih ada baris DIPESAN yang ternyata sudah punya faktur POSTED.
+  const hasPendingOrders=orders.some(r=>!['POSTED','TERFAKTUR','POSTED (MASUK STOK)','DIBATALKAN'].includes(String(r.Status||'').trim().toUpperCase()));
+  if(hasPendingOrders){
+    const postedInvoices=rows_(APP.SHEETS.PEMBELIAN).filter(r=>String(r.Status||'POSTED').trim().toUpperCase()==='POSTED');
+    const invoicedOrders=new Set(postedInvoices.map(r=>String(r.NoPesanan||'').trim()).filter(Boolean));
+    if(invoicedOrders.size){
+      const orderSheet=db_().getSheetByName(APP.SHEETS.PESANAN);
+      if(orderSheet){
+        const lastCol=orderSheet.getLastColumn();
+        const headers=lastCol?orderSheet.getRange(1,1,1,lastCol).getDisplayValues()[0].map(h=>String(h||'').trim()):[];
+        const statusCol=headers.indexOf('Status')+1;
+        if(statusCol>0&&orders.length){
+          const statusValues=orderSheet.getRange(2,statusCol,orders.length,1).getValues();let dirty=false;
+          orders.forEach((r,i)=>{
+            if(invoicedOrders.has(String(r.NoPesanan||'').trim()) && !['POSTED','TERFAKTUR','POSTED (MASUK STOK)'].includes(String(r.Status||'').trim().toUpperCase())){
+              statusValues[i][0]='POSTED';r.Status='POSTED';dirty=true;
+            }
+          });
+          if(dirty)orderSheet.getRange(2,statusCol,statusValues.length,1).setValues(statusValues);
+        }
+      }
+    }
+  }
+  const out=orders.map(r=>{
+    const p=productById[String(r.ProdukID||'')], s=supplierById[String(r.SupplierID||'')];
     if(!p||!s)return null;
     return {ID:r.ID,NoPesanan:r.NoPesanan,Tanggal:dateStr_(r.Tanggal),SupplierID:r.SupplierID,SupplierNama:s.Nama||r.SupplierID,PlanID:r.PlanID,ProdukID:r.ProdukID,KodeProduk:p.KodeProduk||'',NamaProduk:p.NamaProduk||'',Qty:num_(r.Qty),SatuanID:r.SatuanID||p.SatuanID||'',HargaBeli:num_(r.HargaBeli),Status:r.Status||'DIPESAN'};
   }).filter(Boolean);
+  try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,300);}catch(e){}
+  return out;
 }
 
 // Mengubah status seluruh baris pada satu nomor pesanan agar konsisten.
@@ -6393,9 +6595,17 @@ function createPurchaseOrders(token,planIDs,noPesananInput){
 
 function getPurchaseInvoiceOptions(token){
   const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const cache=tenantCache_();
+  const revKey=[cacheDomainRevision_('purchase'),cacheDomainRevision_('purchaseReturn'),productCacheRevision_(),cacheDomainRevision_('masterSupplier')].join('_');
+  const cKey=cacheKey_('purchase','INV_RET_OPTS_V1_'+revKey);
+  const hit=cache.get(cKey);
+  if(hit){try{return JSON.parse(hit);}catch(e){}}
+
   const purchaseSheet=db_().getSheetByName(APP.SHEETS.PEMBELIAN); if(purchaseSheet) ensureHeaders_(purchaseSheet,HEADERS.PEMBELIAN);
   const inv=rows_(APP.SHEETS.PEMBELIAN).filter(r=>String(r.Status||'POSTED').trim().toUpperCase()==='POSTED');
-  const products=rows_(APP.SHEETS.PRODUK), suppliers=rows_(APP.SHEETS.SUPPLIER);
+  const productById=productIndex_().byId||Object.create(null);
+  const supplierById=Object.create(null);
+  masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{if(x&&x.ID)supplierById[String(x.ID)]=x;});
   const returns=rows_(APP.SHEETS.RETUR_BELI).filter(r=>String(r.Status||'POSTED').trim().toUpperCase()==='POSTED');
   const returned={};
   // Hitung retur per faktur + produk + batch agar retur dari faktur lain
@@ -6404,9 +6614,8 @@ function getPurchaseInvoiceOptions(token){
     const k=[String(r.NoFaktur||''),String(r.ProdukID),String(r.NoBatch)].join('|');
     returned[k]=(returned[k]||0)+num_(r.Qty);
   });
-  return inv.map(r=>{
-    const p=products.find(x=>String(x.ID)===String(r.ProdukID));
-    const s=suppliers.find(x=>String(x.ID)===String(r.SupplierID));
+  const out=inv.map(r=>{
+    const p=productById[String(r.ProdukID||'')], s=supplierById[String(r.SupplierID||'')];
     if(!p||!s||!r.NoBatch)return null;
     const key=[String(r.NoFaktur||''),String(r.ProdukID),String(r.NoBatch)].join('|');
     const sisaBatch=Math.max(0,num_(r.Qty)-(returned[key]||0));
@@ -6420,20 +6629,26 @@ function getPurchaseInvoiceOptions(token){
       HargaBeli:num_(r.HargaBeli)
     };
   }).filter(Boolean);
+  try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,300);}catch(e){}
+  return out;
 }
 function getPurchaseReturnPrintData(token,noRetur){
   const s=requireSession_(token);checkPermission_(s,'PURCHASE');
   const no=String(noRetur||'').trim();if(!no)throw new Error('Nomor retur tidak valid.');
   const all=rows_(APP.SHEETS.RETUR_BELI).filter(r=>String(r.NoRetur||'')===no&&String(r.Status||'POSTED').toUpperCase()==='POSTED');
   if(!all.length)throw new Error('Data retur '+no+' tidak ditemukan.');
-  const first=all[0],invRows=rows_(APP.SHEETS.PEMBELIAN),products=rows_(APP.SHEETS.PRODUK),units=rows_(APP.SHEETS.SATUAN),suppliers=rows_(APP.SHEETS.SUPPLIER);
-  const sup=suppliers.find(x=>String(x.ID)===String(first.SupplierID))||{};
+  const first=all[0],invRows=rows_(APP.SHEETS.PEMBELIAN);
+  const productById=productIndex_().byId||Object.create(null);
+  const unitMap=map_(masterRows_(APP.SHEETS.SATUAN));
+  const supplierById=Object.create(null);
+  masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{if(x&&x.ID)supplierById[String(x.ID)]=x;});
+  const sup=supplierById[String(first.SupplierID||'')]||{};
   const invoice=invRows.find(x=>String(x.NoFaktur||'')===String(first.NoFaktur||'')&&String(x.SupplierID)===String(first.SupplierID))||invRows.find(x=>String(x.NoFaktur||'')===String(first.NoFaktur||''))||{};
   const taxPct=Math.max(0,Math.min(100,num_(getSetting_('TAX_PERCENT'))));
   let total=0,totalPajak=0;
-  const items=all.map(r=>{const p=products.find(x=>String(x.ID)===String(r.ProdukID))||{};const u=units.find(x=>String(x.ID)===String(r.SatuanID||p.SatuanID))||{};const qty=num_(r.Qty),harga=num_(r.HargaBeli),subtotal=num_(r.Total)||qty*harga,pajak=subtotal*taxPct/100;total+=subtotal;totalPajak+=pajak;return {Produk:p.NamaProduk||r.ProdukID,KodeProduk:p.KodeProduk||'',Qty:qty,Satuan:u.Nama||r.SatuanID||'',Harga:harga,Subtotal:subtotal,Pajak:pajak,NoBatch:r.NoBatch||'',Alasan:r.Alasan||''};});
-  const profile={namaApotek:getSetting_('NAMA_APOTEK')||getSetting_('NAMA_SARANA')||'',alamat:getSetting_('ALAMAT_APOTEK')||getSetting_('ALAMAT_SARANA')||'',apotekerNama:getSetting_('APOTEKER_NAMA')||'',logoData:''};
-  const logoId=getSetting_('LOGO_APOTEK_FILE_ID')||'';if(logoId){try{const f=DriveApp.getFileById(logoId),b=f.getBlob();profile.logoData='data:'+b.getContentType()+';base64,'+Utilities.base64Encode(b.getBytes());}catch(e){}}
+  const items=all.map(r=>{const p=productById[String(r.ProdukID||'')]||{};const qty=num_(r.Qty),harga=num_(r.HargaBeli),subtotal=num_(r.Total)||qty*harga,pajak=subtotal*taxPct/100;total+=subtotal;totalPajak+=pajak;return {Produk:p.NamaProduk||r.ProdukID,KodeProduk:p.KodeProduk||'',Qty:qty,Satuan:unitMap[String(r.SatuanID||p.SatuanID||'')]||r.SatuanID||'',Harga:harga,Subtotal:subtotal,Pajak:pajak,NoBatch:r.NoBatch||'',Alasan:r.Alasan||''};});
+  const branding=getApotekBranding(token);
+  const profile={namaApotek:branding.namaApotek||'',alamat:branding.alamat||'',apotekerNama:getSetting_('APOTEKER_NAMA')||'',logoData:branding.logoData||''};
   return {NoRetur:no,Tanggal:dateStr_(first.Tanggal),NoFaktur:first.NoFaktur||'',TanggalFaktur:dateStr_(invoice.Tanggal),Supplier:sup.Nama||first.SupplierID,Kontak:sup.Kontak||sup.Telepon||'',Telepon:sup.Telepon||'',AlamatSupplier:sup.Alamat||'',items,total,totalPajak,grandTotal:total+totalPajak,taxPercent:taxPct,Terbilang:terbilangRupiah_(total+totalPajak),Alasan:[...new Set(all.map(r=>String(r.Alasan||'').trim()).filter(Boolean))].join('; '),profile};
 }
 function terbilangRupiah_(n){
@@ -6443,7 +6658,7 @@ function terbilangRupiah_(n){
 }
 
 function invoke(fn,args){
-  const allowed=['login','logout','getSession','getInitialData','getInventory','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
+  const allowed=['login','logout','getSession','getInitialData','getInventory','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','getPurchasePriceSummary','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getStockCardPage','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
   if(allowed.indexOf(String(fn))<0)throw new Error('Fungsi tidak diizinkan: '+fn);
   const f=globalThis[fn];
   if(typeof f!=='function')throw new Error('Backend function tidak ditemukan: '+fn);
@@ -7349,7 +7564,7 @@ function txCommit_(id,result){
   const domains={
    PENJUALAN:['sales','stock','stockCard','dashboard'],
    BATAL_PENJUALAN:['sales','stock','stockCard','dashboard'],
-   PEMBELIAN:['purchase','stock','stockCard','dashboard'],
+   PEMBELIAN:['purchase','plan','stock','stockCard','dashboard'],
    RETUR_PENJUALAN:['salesReturn','stock','stockCard','dashboard'],
    RETUR_PEMBELIAN:['purchaseReturn','stock','stockCard','dashboard'],
    STOK_OPNAME:['stock','stockCard','dashboard'],
@@ -10830,6 +11045,7 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "getMyFeatureAccess",
   "getMyLicenseInfo",
   "getNotifications",
+  "getProductBatches",
   "getProductDetail",
   "getProductSearch",
   "getBarcodeProductFast",
@@ -10838,6 +11054,7 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "getPurchaseOrderOptions",
   "getPurchaseOrderPrintData",
   "getPurchasePlanOptions",
+  "getPurchasePriceSummary",
   "getPurchaseReturnPrintData",
   "getReportPreview",
   "getSaleReturnEligibility",
@@ -10845,6 +11062,7 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "getSoldProductIds",
   "getSpreadsheetHealth",
   "getStockCard",
+  "getStockCardPage",
   "getStockHistory",
   "getSystemHealthDashboardSnapshot",
   "getSystemHealthHistory",

@@ -597,6 +597,18 @@ export const PembelianPage: React.FC<{
       setPurchaseHistoryLoading(true);
       setPurchaseHistoryError('');
       try {
+        try {
+          const summary = forceFresh
+            ? await apotekApi.callFresh<unknown>('getPurchasePriceSummary')
+            : await apotekApi.call<unknown>('getPurchasePriceSummary');
+          if (Array.isArray(summary)) {
+            setPurchaseHistoryRows(summary as Array<Record<string, unknown>>);
+            setPurchaseHistoryLoaded(true);
+            return;
+          }
+        } catch {
+          // Fallback to full purchase transaction fetch on older GAS deployments
+        }
         const rows = await fetchAllPurchaseTransactions(forceFresh);
         setPurchaseHistoryRows(rows);
         setPurchaseHistoryLoaded(true);
@@ -705,7 +717,11 @@ export const PembelianPage: React.FC<{
       const isActive =
         !matchedSup || String(matchedSup.Status || 'AKTIF').toUpperCase() === 'AKTIF';
 
-      const hargaBeli = Number(r.HargaBeli || 0);
+      const isAggregated = Boolean(r.isAggregatedSummary);
+      const hargaBeli = Number(r.lastPrice ?? r.HargaBeli ?? 0);
+      const rowMinPrice = isAggregated ? Number(r.minPrice ?? hargaBeli) : hargaBeli;
+      const rowMaxPrice = isAggregated ? Number(r.maxPrice ?? hargaBeli) : hargaBeli;
+      const rowTxCount = isAggregated ? Math.max(1, Number(r.txCount ?? 1)) : 1;
       const qty = Number(r.Qty || 0);
       const dateRaw = String(r.Tanggal || '');
       const dateKey = normalizePurchaseDate(dateRaw);
@@ -723,8 +739,8 @@ export const PembelianPage: React.FC<{
           contactInfo,
           isActive,
           lastPrice: hargaBeli,
-          minPrice: hargaBeli,
-          maxPrice: hargaBeli,
+          minPrice: rowMinPrice,
+          maxPrice: rowMaxPrice,
           lastDate: dateRaw,
           lastDateKey: dateKey,
           lastTimestampMs: timestampMs,
@@ -732,17 +748,19 @@ export const PembelianPage: React.FC<{
           lastNoFaktur: noFaktur,
           lastQty: qty,
           satuan,
-          txCount: 1,
+          txCount: rowTxCount,
           isBestPrice: false,
         });
         return;
       }
 
       const entry = grouped.get(key)!;
-      entry.txCount += 1;
-      if (hargaBeli > 0) {
-        entry.minPrice = entry.minPrice === 0 ? hargaBeli : Math.min(entry.minPrice, hargaBeli);
-        entry.maxPrice = Math.max(entry.maxPrice, hargaBeli);
+      entry.txCount += rowTxCount;
+      if (rowMinPrice > 0) {
+        entry.minPrice = entry.minPrice === 0 ? rowMinPrice : Math.min(entry.minPrice, rowMinPrice);
+      }
+      if (rowMaxPrice > 0) {
+        entry.maxPrice = Math.max(entry.maxPrice, rowMaxPrice);
       }
       if (
         isNewerPurchaseRow(
@@ -864,7 +882,7 @@ export const PembelianPage: React.FC<{
             dateKey: normalizePurchaseDate(r.Tanggal),
             timestampMs: parsePurchaseTimestamp(r),
             numericId: parseNumericPurchaseId(r.ID),
-            price: Number(r.HargaBeli || 0),
+            price: Number(r.lastPrice ?? r.HargaBeli ?? 0),
           };
           if (!latestMatch || isNewerPurchaseRow(cand, latestMatch)) {
             latestMatch = cand;

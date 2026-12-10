@@ -236,6 +236,9 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
   opScanItemsRef.current = opScanItems;
   const opInventoryRef = useRef(opInventory);
   opInventoryRef.current = opInventory;
+  const opProdIdRef = useRef(opProdId);
+  opProdIdRef.current = opProdId;
+  const loadedOpProductsRef = useRef<Set<string>>(new Set());
 
   // Opname history
   const [showOpHistory, setShowOpHistory] = useState(true);
@@ -253,6 +256,10 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
   const [ksRows, setKsRows] = useState<Array<Record<string, unknown>>>([]);
   const [ksLoading, setKsLoading] = useState(false);
   const [ksPage, setKsPage] = useState(1);
+  const [ksServerTotal, setKsServerTotal] = useState(0);
+  const [ksServerTotalPages, setKsServerTotalPages] = useState(1);
+  const [ksPagedMode, setKsPagedMode] = useState(false);
+  const [ksExporting, setKsExporting] = useState(false);
   const ksPageSize = 50;
 
   useEffect(() => {
@@ -323,7 +330,13 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         const res = forceFresh
           ? await apotekApi.callFresh<StockBatch[]>('getInventory')
           : await apotekApi.call<StockBatch[]>('getInventory');
-        setOpInventory(Array.isArray(res) ? res : []);
+        const list = Array.isArray(res) ? res : [];
+        setOpInventory(list);
+        const nextLoaded = new Set<string>();
+        list.forEach((b) => {
+          if (b.ProdukID) nextLoaded.add(String(b.ProdukID));
+        });
+        loadedOpProductsRef.current = nextLoaded;
       } catch {
         // Fall back to master product totals when offline or restricted
       } finally {
@@ -333,25 +346,24 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
     [mode],
   );
 
-  const loadOpnameHistory = useCallback(async () => {
-    if (mode !== 'opname') return;
-    setOpHistLoading(true);
-    try {
-      const res = await apotekApi.call<Array<Record<string, unknown>>>('getStockHistory');
-      setOpHistory(Array.isArray(res) ? res : []);
-    } catch {
-      // Optional permission (ADMIN/GUDANG)
-    } finally {
-      setOpHistLoading(false);
-    }
-  }, [mode]);
+  const loadOpnameHistory = useCallback(
+    async (forceFresh = false) => {
+      if (mode !== 'opname') return;
+      setOpHistLoading(true);
+      try {
+        const res = forceFresh
+          ? await apotekApi.callFresh<Array<Record<string, unknown>>>('getStockHistory', 200)
+          : await apotekApi.call<Array<Record<string, unknown>>>('getStockHistory', 200);
+        setOpHistory(Array.isArray(res) ? res : []);
+      } catch {
+        // Optional permission (ADMIN/GUDANG)
+      } finally {
+        setOpHistLoading(false);
+      }
+    },
+    [mode],
+  );
 
-  useEffect(() => {
-    if (mode === 'opname') {
-      void loadOpnameInventory();
-      void loadOpnameHistory();
-    }
-  }, [mode, loadOpnameInventory, loadOpnameHistory]);
 
   useEffect(() => {
     try {
@@ -456,6 +468,75 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
     };
   }, [opProdId, opBatch, opQty, getBatchSystemStock]);
 
+  const ensureProductBatchesLoaded = useCallback(
+    async (productId: string, forceFresh = false): Promise<StockBatch[]> => {
+      const pid = String(productId || '').trim();
+      if (!pid) return [];
+      const existing = opInventoryRef.current.filter((b) => String(b.ProdukID || '') === pid);
+      if (!forceFresh && (loadedOpProductsRef.current.has(pid) || existing.length > 0)) {
+        return existing;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return existing;
+      }
+      try {
+        const raw = forceFresh
+          ? await apotekApi.callFresh<StockBatch[]>('getProductBatches', pid, true)
+          : await apotekApi.call<StockBatch[]>('getProductBatches', pid, true);
+        if (Array.isArray(raw)) {
+          const normalized = raw.map((b) => ({
+            ...b,
+            ProdukID: String(b.ProdukID || pid),
+            NoBatch: String(b.NoBatch || ''),
+            Qty: Number(b.Qty || 0),
+          }));
+          loadedOpProductsRef.current.add(pid);
+          setOpInventory((prev) => {
+            const others = prev.filter((item) => String(item.ProdukID || '') !== pid);
+            return [...others, ...normalized];
+          });
+          return normalized;
+        }
+      } catch {
+        // Fall back to cached or full inventory if older GAS lacks includeAll support
+      }
+      if (opInventoryRef.current.length === 0) {
+        try {
+          const inv = forceFresh
+            ? await apotekApi.callFresh<StockBatch[]>('getInventory')
+            : await apotekApi.call<StockBatch[]>('getInventory');
+          if (Array.isArray(inv)) {
+            setOpInventory(inv);
+            const nextLoaded = new Set<string>();
+            inv.forEach((b) => {
+              if (b.ProdukID) nextLoaded.add(String(b.ProdukID));
+            });
+            loadedOpProductsRef.current = nextLoaded;
+            return inv.filter((b) => String(b.ProdukID || '') === pid);
+          }
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+      return existing;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (mode === 'opname') {
+      void loadOpnameHistory(false);
+      const draftPids = Array.from(
+        new Set(
+          opScanItemsRef.current.map((item) => String(item.ProdukID || '')).filter(Boolean),
+        ),
+      ).slice(0, 10);
+      draftPids.forEach((pid) => {
+        void ensureProductBatchesLoaded(pid);
+      });
+    }
+  }, [mode, loadOpnameHistory, ensureProductBatchesLoaded]);
+
   const handleOpProdChange = useCallback(
     (nextProdId: string) => {
       setOpProdId(nextProdId);
@@ -469,12 +550,28 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         const primary = batches[0];
         setOpBatch(primary.NoBatch || 'DEFAULT');
         setOpExpired(primary.Expired ? String(primary.Expired).slice(0, 10) : '');
-      } else {
-        setOpBatch('DEFAULT');
-        setOpExpired('');
+        return;
+      }
+      setOpBatch('DEFAULT');
+      setOpExpired('');
+      if (!loadedOpProductsRef.current.has(String(nextProdId))) {
+        void ensureProductBatchesLoaded(nextProdId).then((loaded) => {
+          if (opProdIdRef.current !== nextProdId || loaded.length === 0) return;
+          const sorted = [...loaded].sort((a, b) => {
+            const qa = Number(a.Qty || 0) > 0 ? 0 : 1;
+            const qb = Number(b.Qty || 0) > 0 ? 0 : 1;
+            if (qa !== qb) return qa - qb;
+            return String(a.Expired || '9999-12-31').localeCompare(
+              String(b.Expired || '9999-12-31'),
+            );
+          });
+          const primary = sorted[0];
+          setOpBatch(primary.NoBatch || 'DEFAULT');
+          setOpExpired(primary.Expired ? String(primary.Expired).slice(0, 10) : '');
+        });
       }
     },
-    [opBatchesByProduct],
+    [ensureProductBatchesLoaded, opBatchesByProduct],
   );
 
   const opScanSummary = useMemo(() => {
@@ -658,16 +755,12 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
 
       const pid = String(prod.ID);
       let prodBatches = opBatchesByProduct.get(pid) || [];
-      if (prodBatches.length === 0 && navigator.onLine && opInventoryRef.current.length === 0) {
-        try {
-          const inv = await apotekApi.call<StockBatch[]>('getInventory');
-          if (Array.isArray(inv)) {
-            setOpInventory(inv);
-            prodBatches = inv.filter((b) => String(b.ProdukID || '') === pid);
-          }
-        } catch {
-          // Fall back to product total stock
-        }
+      if (
+        prodBatches.length === 0 &&
+        !loadedOpProductsRef.current.has(pid) &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        prodBatches = await ensureProductBatchesLoaded(pid);
       }
 
       const chosenBatch = prodBatches[0] || null;
@@ -746,7 +839,15 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         time: timeStr,
       };
     },
-    [data, opBatchesByProduct, opNote, opProdId, opProductsById, showToast],
+    [
+      data,
+      ensureProductBatchesLoaded,
+      opBatchesByProduct,
+      opNote,
+      opProdId,
+      opProductsById,
+      showToast,
+    ],
   );
 
   const handleOpnameBarcodeScanRef = useRef(handleOpnameBarcodeScan);
@@ -1065,11 +1166,17 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         idempotencyKey: `OPNAME_SCAN_${opDate}_${Date.now()}`,
       });
       showToast(`${opScanItems.length} baris stok opname berhasil disimpan ke sistem.`);
+      const savedPids = Array.from(new Set(opScanItems.map((x) => String(x.ProdukID))));
+      savedPids.forEach((pid) => loadedOpProductsRef.current.delete(pid));
       setOpScanItems([]);
       setOpLastScannedKey('');
       await refreshBootstrap();
-      await loadOpnameInventory();
-      void loadOpnameHistory();
+      if (opInventoryRef.current.length > 0 && savedPids.length <= 5) {
+        await Promise.all(savedPids.map((pid) => ensureProductBatchesLoaded(pid, true)));
+      } else if (opInventoryRef.current.length > 0) {
+        await loadOpnameInventory(true);
+      }
+      void loadOpnameHistory(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan hasil scan opname.', 'error');
     } finally {
@@ -1077,27 +1184,53 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
     }
   };
 
-  const loadStockCard = useCallback(async () => {
-    if (mode !== 'kartuStok') return;
-    setKsLoading(true);
-    setKsPage(1);
-    try {
-      const res = await apotekApi.call<Array<Record<string, unknown>>>(
-        'getStockCard',
-        ksProdId,
-        ksFrom,
-        ksTo,
-      );
-      setKsRows(Array.isArray(res) ? res : []);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal memuat kartu stok.', 'error');
-    } finally {
-      setKsLoading(false);
-    }
-  }, [mode, ksProdId, ksFrom, ksTo, showToast]);
+  const loadStockCard = useCallback(
+    async (targetPage = 1, forceFresh = false) => {
+      if (mode !== 'kartuStok') return;
+      setKsLoading(true);
+      setKsPage(targetPage);
+      const invoke = <T,>(method: string, ...args: unknown[]) =>
+        forceFresh ? apotekApi.callFresh<T>(method, ...args) : apotekApi.call<T>(method, ...args);
+      try {
+        try {
+          const paged = await invoke<{
+            rows?: Array<Record<string, unknown>>;
+            page?: number;
+            total?: number;
+            totalRecords?: number;
+            totalPages?: number;
+          }>('getStockCardPage', ksProdId, ksFrom, ksTo, targetPage, ksPageSize);
+          if (paged && Array.isArray(paged.rows)) {
+            setKsRows(paged.rows);
+            setKsPage(Math.max(1, Number(paged.page || targetPage)));
+            setKsServerTotal(Number(paged.total ?? paged.totalRecords ?? paged.rows.length));
+            setKsServerTotalPages(Math.max(1, Number(paged.totalPages || 1)));
+            setKsPagedMode(true);
+            return;
+          }
+        } catch {
+          // Fallback to full getStockCard for older GAS deployments
+        }
+        const res = await invoke<Array<Record<string, unknown>>>(
+          'getStockCard',
+          ksProdId,
+          ksFrom,
+          ksTo,
+        );
+        setKsRows(Array.isArray(res) ? res : []);
+        setKsPage(1);
+        setKsPagedMode(false);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal memuat kartu stok.', 'error');
+      } finally {
+        setKsLoading(false);
+      }
+    },
+    [mode, ksProdId, ksFrom, ksTo, showToast],
+  );
 
   useEffect(() => {
-    if (mode === 'kartuStok') void loadStockCard();
+    if (mode === 'kartuStok') void loadStockCard(1, false);
   }, [mode, loadStockCard]);
 
   const saveLocation = async (e: React.FormEvent) => {
@@ -1175,12 +1308,14 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         Catatan: opNote.trim(),
       });
       showToast('Stok opname berhasil disimpan.');
+      const submittedPid = String(opProdId);
+      loadedOpProductsRef.current.delete(submittedPid);
       setOpBatch('');
       setOpQty('');
       setOpNote('');
       await refreshBootstrap();
-      await loadOpnameInventory();
-      void loadOpnameHistory();
+      await ensureProductBatchesLoaded(submittedPid, true);
+      void loadOpnameHistory(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menyimpan stok opname.', 'error');
     } finally {
@@ -1286,9 +1421,14 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         idempotencyKey: `OPNAME_BATCH_${opDate}_${Date.now()}`,
       });
       showToast(`${importRows.length} baris stok opname berhasil diposting.`);
+      const importedPids = Array.from(new Set(importRows.map((x) => String(x.ProdukID))));
+      importedPids.forEach((pid) => loadedOpProductsRef.current.delete(pid));
       setImportRows([]);
       await refreshBootstrap();
-      void loadOpnameHistory();
+      if (opInventoryRef.current.length > 0 && importedPids.length <= 5) {
+        await Promise.all(importedPids.map((pid) => ensureProductBatchesLoaded(pid, true)));
+      }
+      void loadOpnameHistory(true);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memposting batch opname.', 'error');
     } finally {
@@ -1324,11 +1464,52 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
     );
   }, [data, ksProdSearch]);
 
-  const ksTotalPages = Math.max(1, Math.ceil(ksRows.length / ksPageSize));
+  const ksTotalCount = ksPagedMode ? ksServerTotal : ksRows.length;
+  const ksTotalPages = ksPagedMode
+    ? Math.max(1, ksServerTotalPages)
+    : Math.max(1, Math.ceil(ksRows.length / ksPageSize));
   const ksSlice = useMemo(
-    () => ksRows.slice((ksPage - 1) * ksPageSize, ksPage * ksPageSize),
-    [ksRows, ksPage],
+    () => (ksPagedMode ? ksRows : ksRows.slice((ksPage - 1) * ksPageSize, ksPage * ksPageSize)),
+    [ksPagedMode, ksRows, ksPage],
   );
+
+  const handleExportStockCardCsv = async () => {
+    setKsExporting(true);
+    try {
+      let exportRows = ksRows;
+      if (ksPagedMode && ksTotalCount > ksRows.length) {
+        try {
+          const allRows = await apotekApi.call<Array<Record<string, unknown>>>(
+            'getStockCard',
+            ksProdId,
+            ksFrom,
+            ksTo,
+          );
+          if (Array.isArray(allRows) && allRows.length > 0) {
+            exportRows = allRows;
+          }
+        } catch {
+          // Fall back to visible page rows if full fetch fails
+        }
+      }
+      exportRowsToCsv(
+        `kartu_stok_${todayInputDate()}.csv`,
+        ['Tanggal', 'Produk', 'Jenis Mutasi', 'Ref', 'Batch', 'Masuk', 'Keluar', 'Saldo'],
+        exportRows.map((r) => [
+          formatDateID(r.Tanggal),
+          r.NamaProduk || '-',
+          r.Jenis || r.Keterangan || '-',
+          r.Ref || '-',
+          r.NoBatch || '-',
+          Number(r.QtyMasuk ?? r.Masuk ?? 0),
+          Number(r.QtyKeluar ?? r.Keluar ?? 0),
+          Number(r.Saldo || 0),
+        ]),
+      );
+    } finally {
+      setKsExporting(false);
+    }
+  };
 
   if (mode === 'opname') {
     return (
@@ -2579,7 +2760,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => void loadStockCard()}
+              onClick={() => void loadStockCard(1, true)}
               className="flex-1 rounded-xl bg-cyan-700 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-800"
             >
               Muat
@@ -2587,28 +2768,13 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
             {canKartuActions && (
               <button
                 type="button"
-                disabled={!ksRows.length}
-                onClick={() => {
-                  exportRowsToCsv(
-                    `kartu_stok_${todayInputDate()}.csv`,
-                    ['Tanggal', 'Produk', 'Jenis Mutasi', 'Ref', 'Batch', 'Masuk', 'Keluar', 'Saldo'],
-                    ksRows.map((r) => [
-                      formatDateID(r.Tanggal),
-                      r.NamaProduk || '-',
-                      r.Jenis || r.Keterangan || '-',
-                      r.Ref || '-',
-                      r.NoBatch || '-',
-                      Number(r.QtyMasuk ?? r.Masuk ?? 0),
-                      Number(r.QtyKeluar ?? r.Keluar ?? 0),
-                      Number(r.Saldo || 0),
-                    ]),
-                  );
-                }}
+                disabled={!ksRows.length || ksExporting}
+                onClick={() => void handleExportStockCardCsv()}
                 title="Ekspor CSV"
                 className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>CSV</span>
+                <span>{ksExporting ? '...' : 'CSV'}</span>
               </button>
             )}
           </div>
@@ -2672,21 +2838,29 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
 
         <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
           <span>
-            Total {ksRows.length} mutasi · Halaman {ksPage} / {ksTotalPages}
+            Total {ksTotalCount} mutasi · Halaman {ksPage} / {ksTotalPages}
           </span>
           <div className="flex gap-1.5">
             <button
               type="button"
-              disabled={ksPage <= 1}
-              onClick={() => setKsPage((p) => Math.max(1, p - 1))}
+              disabled={ksPage <= 1 || ksLoading}
+              onClick={() => {
+                const prevPage = Math.max(1, ksPage - 1);
+                if (ksPagedMode) void loadStockCard(prevPage, false);
+                else setKsPage(prevPage);
+              }}
               className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
             >
               Prev
             </button>
             <button
               type="button"
-              disabled={ksPage >= ksTotalPages}
-              onClick={() => setKsPage((p) => Math.min(ksTotalPages, p + 1))}
+              disabled={ksPage >= ksTotalPages || ksLoading}
+              onClick={() => {
+                const nextPage = Math.min(ksTotalPages, ksPage + 1);
+                if (ksPagedMode) void loadStockCard(nextPage, false);
+                else setKsPage(nextPage);
+              }}
               className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
             >
               Next
