@@ -1293,7 +1293,74 @@ export const KasirPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="mt-4 max-h-[420px] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            {/* Mobile & Tablet Card View (< lg) */}
+            <div className="mt-4 max-h-[420px] overflow-y-auto pr-0.5 lg:hidden">
+              {filteredCatalog.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  Tidak ada produk aktif yang cocok.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {filteredCatalog.map((prod) => {
+                    const pid = String(prod.ID);
+                    const stokVal = Number(prod.Stok ?? 0);
+                    const inCartQty = cart.find((x) => x.ProdukID === pid)?.Qty || 0;
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => void addProductToCart(prod)}
+                        className="group flex w-full cursor-pointer flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 text-left transition duration-150 hover:-translate-y-0.5 hover:border-cyan-500 hover:bg-cyan-50/60 focus-visible:ring-2 focus-visible:ring-cyan-600 focus-visible:outline-none active:translate-y-0 active:bg-cyan-100/60 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-cyan-500 dark:hover:bg-cyan-950/35 dark:active:bg-cyan-950/60"
+                      >
+                        <div>
+                          <div className="text-sm font-bold text-slate-900 transition-colors group-hover:text-cyan-800 dark:text-slate-100 dark:group-hover:text-cyan-200">
+                            {prod.NamaProduk}
+                          </div>
+                          <div className="mt-0.5 break-words font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            {prod.KodeProduk}
+                            {prod.Barcode ? ` · ${prod.Barcode}` : ''}
+                            {prod.JenisObat ? ` · ${prod.JenisObat}` : ''}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex items-end justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                          <div className="min-w-0">
+                            <div className="font-mono text-sm font-extrabold text-slate-900 tabular-nums dark:text-white">
+                              {formatRupiah(prod.HargaJual)}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums">
+                              <span
+                                className={
+                                  stokVal <= 0
+                                    ? 'font-semibold text-rose-600 dark:text-rose-400'
+                                    : stokVal <= Number(prod.StokMinimal || 0)
+                                      ? 'font-semibold text-amber-700 dark:text-amber-400'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                }
+                              >
+                                Stok: {stokVal} {prod.Satuan || 'unit'}
+                              </span>
+                              {inCartQty > 0 && (
+                                <span className="font-semibold text-cyan-700 dark:text-cyan-400">
+                                  · Keranjang: {inCartQty}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors group-hover:bg-cyan-800">
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Tambah</span>
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Desktop Table View (>= lg) */}
+            <div className="mt-4 hidden max-h-[420px] overflow-y-auto rounded-xl border border-slate-200 lg:block dark:border-slate-800">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                   <tr>

@@ -1922,18 +1922,18 @@ export const MasterDataPage: React.FC<{
         : true,
     );
     return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Master Supplier ({suppliers.length})
           </h2>
-          <div className="flex gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <input
               type="search"
               value={supSearch}
               onChange={(e) => setSupSearch(e.target.value)}
               placeholder="Cari supplier..."
-              className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:w-52 sm:flex-none dark:border-slate-700 dark:bg-slate-800"
             />
             <button
               type="button"
@@ -1948,14 +1948,115 @@ export const MasterDataPage: React.FC<{
                   Status: 'AKTIF',
                 })
               }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Tambah Supplier</span>
             </button>
           </div>
         </div>
-        <div className="mt-4 overflow-x-auto">
+
+        {/* Mobile & Tablet Card View (< lg) */}
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:hidden">
+          {suppliers.length === 0 ? (
+            <div className="col-span-full rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              Tidak ada data supplier yang cocok.
+            </div>
+          ) : (
+            suppliers.map((s) => {
+              const isInactive = String(s.Status || 'AKTIF').toUpperCase() === 'NONAKTIF';
+              return (
+                <div
+                  key={String(s.ID)}
+                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      {s.Nama}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono">{s.IDSupplier || s.ID}</span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`font-semibold ${
+                          isInactive
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {s.Status || 'AKTIF'}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                          Kontak / Telp
+                        </span>
+                        <span className="text-right font-medium text-slate-800 dark:text-slate-200">
+                          {[s.Kontak, s.Telepon].filter(Boolean).join(' · ') || '-'}
+                        </span>
+                      </div>
+                      {s.Email && (
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                            Email
+                          </span>
+                          <span className="break-all text-right text-slate-700 dark:text-slate-300">
+                            {s.Email}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                          Alamat
+                        </span>
+                        <span className="text-right text-slate-600 dark:text-slate-300">
+                          {s.Alamat || '-'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-3.5 flex items-center justify-end gap-1.5 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => openSupplierDetail(s)}
+                      title="Detail Produk & Total Pembelian"
+                      aria-label={`Detail ${s.Nama}`}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-cyan-200 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-cyan-700 transition-colors hover:bg-cyan-50 dark:border-cyan-800 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>Detail</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSupModal({...s})}
+                      title="Edit Supplier"
+                      aria-label={`Edit ${s.Nama}`}
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void toggleSimpleStatus('supplier', s.ID, s.Nama, s.Status)}
+                      title={s.Status === 'NONAKTIF' ? 'Aktifkan Supplier' : 'Nonaktifkan Supplier'}
+                      aria-label={`Ubah status ${s.Nama}`}
+                      className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View (>= lg) */}
+        <div className="mt-4 hidden overflow-x-auto lg:block">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
               <tr>
@@ -1968,49 +2069,57 @@ export const MasterDataPage: React.FC<{
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {suppliers.map((s) => (
-                <tr key={String(s.ID)}>
-                  <td className="py-2.5 pr-3 font-mono">{s.IDSupplier || s.ID}</td>
-                  <td className="py-2.5 pr-3 font-semibold">{s.Nama}</td>
-                  <td className="py-2.5 pr-3">
-                    {[s.Kontak, s.Telepon].filter(Boolean).join(' · ') || '-'}
-                  </td>
-                  <td className="py-2.5 pr-3 text-slate-500">{s.Alamat || '-'}</td>
-                  <td className="py-2.5 pr-3 font-semibold">{s.Status || 'AKTIF'}</td>
-                  <td className="py-2.5 text-right">
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openSupplierDetail(s)}
-                        title="Detail Produk & Total Pembelian"
-                        aria-label={`Detail ${s.Nama}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-800 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        <span>Detail</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSupModal({...s})}
-                        title="Edit Supplier"
-                        aria-label={`Edit ${s.Nama}`}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void toggleSimpleStatus('supplier', s.ID, s.Nama, s.Status)}
-                        title={s.Status === 'NONAKTIF' ? 'Aktifkan Supplier' : 'Nonaktifkan Supplier'}
-                        aria-label={`Ubah status ${s.Nama}`}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                      >
-                        <Power className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+              {suppliers.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-slate-500">
+                    Tidak ada data supplier yang cocok.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                suppliers.map((s) => (
+                  <tr key={String(s.ID)}>
+                    <td className="py-2.5 pr-3 font-mono">{s.IDSupplier || s.ID}</td>
+                    <td className="py-2.5 pr-3 font-semibold">{s.Nama}</td>
+                    <td className="py-2.5 pr-3">
+                      {[s.Kontak, s.Telepon].filter(Boolean).join(' · ') || '-'}
+                    </td>
+                    <td className="py-2.5 pr-3 text-slate-500">{s.Alamat || '-'}</td>
+                    <td className="py-2.5 pr-3 font-semibold">{s.Status || 'AKTIF'}</td>
+                    <td className="py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openSupplierDetail(s)}
+                          title="Detail Produk & Total Pembelian"
+                          aria-label={`Detail ${s.Nama}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-800 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>Detail</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSupModal({...s})}
+                          title="Edit Supplier"
+                          aria-label={`Edit ${s.Nama}`}
+                          className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void toggleSimpleStatus('supplier', s.ID, s.Nama, s.Status)}
+                          title={s.Status === 'NONAKTIF' ? 'Aktifkan Supplier' : 'Nonaktifkan Supplier'}
+                          aria-label={`Ubah status ${s.Nama}`}
+                          className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                        >
+                          <Power className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
