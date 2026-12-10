@@ -137,6 +137,12 @@ const FAQ_ITEMS: FaqItem[] = [
     answer:
       'Setiap petugas sebaiknya diberi akun masing-masing sesuai tugasnya. Kasir fokus pada penjualan dan retur jual; Pembelian fokus pada rencana, pesanan (PO), dan faktur masuk; Gudang memantau stok batch, stok opname, dan kartu stok; sedangkan Admin mengelola seluruh sistem termasuk laporan, pajak, pengguna, dan cadangan data.',
   },
+  {
+    question:
+      'Apakah penginputan stok awal saat pertama kali memakai aplikasi bisa menggunakan fitur Unduh & Impor Excel di menu Stok Opname?',
+    answer:
+      'Bisa. Caranya: (1) Daftarkan produk lebih dulu di Master Data → Master Produk (bisa memakai fitur Unduh Template & Impor Produk massal). (2) Buka Persediaan → Stok Opname lalu klik Unduh Template Excel. (3) Isi KodeProduk/ProdukID, NoBatch (wajib diisi, misalnya AWAL atau DEFAULT jika belum ada nomor batch), QtyFisik, serta tanggal Expired dengan format teks YYYY-MM-DD (contoh: 2027-12-31). (4) Karena unduhan template hanya berisi contoh 30 produk pertama dan sekali unggah dibatasi maksimal 200 baris, tambahkan baris produk lain atau bagi file jika lebih dari 200 baris, lalu klik Impor Batch Opname dan Posting Semua ke Server.',
+  },
 ];
 
 export const UserGuidePage: React.FC = () => {
@@ -420,7 +426,10 @@ export const UserGuidePage: React.FC = () => {
             <li>
               <strong>Daftarkan Obat di Master Produk:</strong> Buka <em>Master Data → Master Produk</em>,
               klik tambah produk, lalu isi kode produk, kode barcode kemasan (jika ada), nama obat,
-              kategori, satuan, rak, harga beli dasar, harga jual, dan batas stok minimal.
+              kategori, satuan, rak, harga beli dasar, harga jual, dan batas stok minimal. Jika
+              jumlah obat sudah banyak, Anda juga bisa memakai tombol <strong>Unduh Template</strong>{' '}
+              dan <strong>Impor Produk</strong> Excel di halaman Master Produk untuk mendaftarkan
+              banyak obat sekaligus sebelum mengisi stok awal per batch.
             </li>
             <li>
               <strong>Tambahkan Akun Petugas (Khusus Admin):</strong> Buka{' '}
@@ -517,11 +526,44 @@ export const UserGuidePage: React.FC = () => {
               kedaluwarsa, atau sudah kedaluwarsa.
             </li>
             <li>
-              <strong>Melakukan Stok Opname:</strong> Buka <em>Persediaan → Stok Opname</em>. Anda
-              dapat memindai barcode kemasan satu per satu memakai kamera atau alat scanner agar
-              kolom obat terisi cepat, lalu masukkan jumlah fisik sebenarnya di rak. Sistem akan
-              otomatis menghitung selisih (lebih atau kurang) terhadap stok catatan aplikasi sebelum
-              disimpan.
+              <strong>Melakukan Stok Opname (Pemindai Barcode / Satuan):</strong> Buka{' '}
+              <em>Persediaan → Stok Opname</em>. Anda dapat memindai barcode kemasan satu per satu
+              memakai kamera atau alat scanner agar kolom obat terisi cepat, lalu masukkan jumlah
+              fisik sebenarnya di rak. Sistem akan otomatis menghitung selisih (lebih atau kurang)
+              terhadap stok catatan aplikasi sebelum disimpan.
+            </li>
+            <li>
+              <strong>Input Stok Awal Massal via Unduh &amp; Impor Excel Stok Opname:</strong> Bagi
+              apotek yang baru pertama kali menggunakan aplikasi dan ingin langsung mengisi stok
+              awal lengkap dengan nomor batch serta tanggal kedaluwarsa, ikuti urutan berikut:
+              <ul className="mt-2 list-disc space-y-1.5 pl-5">
+                <li>
+                  <strong>Syarat utama:</strong> Pastikan nama dan kode obat sudah terdaftar terlebih
+                  dahulu di <em>Master Produk</em> (baris Excel dicocokkan berdasarkan{' '}
+                  <em>ProdukID</em> atau <em>KodeProduk</em>).
+                </li>
+                <li>
+                  Klik <strong>Unduh Template Excel</strong> di halaman <em>Stok Opname</em>. File
+                  bawaan mencontohkan maksimal 30 produk pertama—jika produk Anda lebih banyak,
+                  tambahkan baris produk lainnya di file Excel tersebut sesuai kode produknya.
+                </li>
+                <li>
+                  Isi kolom wajib di setiap baris: <strong>KodeProduk</strong> (atau{' '}
+                  <strong>ProdukID</strong>), <strong>NoBatch</strong> (wajib terisi, misalnya tulis{' '}
+                  <code>AWAL</code> atau <code>DEFAULT</code> bila obat belum memiliki nomor batch
+                  khusus), serta <strong>QtyFisik</strong>.
+                </li>
+                <li>
+                  Jika mengisi kolom <strong>Expired</strong>, gunakan format teks{' '}
+                  <strong>YYYY-MM-DD</strong> (contoh: <code>2027-12-31</code>) agar tanggal
+                  kedaluwarsa terbaca oleh sistem FEFO.
+                </li>
+                <li>
+                  Klik <strong>Impor Batch Opname</strong> (maksimal 200 baris per sekali unggah;
+                  jika lebih dari 200 baris, pecah menjadi beberapa file), periksa pratinjau selisih,
+                  lalu klik <strong>Posting Semua ke Server</strong>.
+                </li>
+              </ul>
             </li>
             <li>
               <strong>Melihat Riwayat Pergerakan (Kartu Stok):</strong> Buka{' '}
