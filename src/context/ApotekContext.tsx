@@ -102,7 +102,10 @@ interface ApotekContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   changeMyPassword: (oldPassword: string, newPassword: string) => Promise<void>;
-  refreshBootstrap: (options?: {silent?: boolean}) => Promise<void>;
+  refreshBootstrap: (options?: {silent?: boolean; skipStatic?: boolean}) => Promise<void>;
+  applyLocalSaleUpdate: (
+    sale: Pick<SaleReceipt, 'stockChanges' | 'total' | 'dataRevision'>,
+  ) => void;
   refreshNotifications: () => Promise<void>;
   gasEndpoint: string;
   updateGasEndpoint: (url: string) => void;
@@ -525,8 +528,58 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     if (boot.apotek) setProfile((prev) => ({...prev, ...boot.apotek}));
   }, []);
 
+  const applyLocalSaleUpdate = useCallback(
+    (sale: Pick<SaleReceipt, 'stockChanges' | 'total' | 'dataRevision'>) => {
+      const changes = Array.isArray(sale?.stockChanges) ? sale.stockChanges : [];
+      if (changes.length > 0) {
+        const deltaByProduct = new Map<string, number>();
+        let totalDelta = 0;
+        for (const ch of changes) {
+          const pid = String(ch.ProdukID || '');
+          const d = Number(ch.delta || 0);
+          if (!pid || !Number.isFinite(d)) continue;
+          deltaByProduct.set(pid, (deltaByProduct.get(pid) || 0) + d);
+          totalDelta += d;
+        }
+        setData((prev) => {
+          if (!prev) return prev;
+          const nextProduk = (prev.master?.produk || []).map((p) => {
+            const delta = deltaByProduct.get(String(p.ID));
+            if (!delta) return p;
+            return {...p, Stok: Math.max(0, Number(p.Stok ?? 0) + delta)};
+          });
+          const nextDashboard = prev.dashboard
+            ? {
+                ...prev.dashboard,
+                cards: {
+                  ...prev.dashboard.cards,
+                  totalSales:
+                    Number(prev.dashboard.cards.totalSales || 0) + Number(sale.total || 0),
+                  totalProduk: Math.max(
+                    0,
+                    Number(prev.dashboard.cards.totalProduk || 0) + totalDelta,
+                  ),
+                },
+              }
+            : prev.dashboard;
+          return {
+            ...prev,
+            master: {...prev.master, produk: nextProduk},
+            dashboard: nextDashboard,
+            dataRevision: sale.dataRevision || prev.dataRevision,
+          };
+        });
+      }
+      if (sale?.dataRevision) {
+        lastRevisionRef.current = JSON.stringify(sale.dataRevision);
+        apotekApi.syncRevision(sale.dataRevision);
+      }
+    },
+    [],
+  );
+
   const refreshBootstrap = useCallback(
-    async (options?: {silent?: boolean}) => {
+    async (options?: {silent?: boolean; skipStatic?: boolean}) => {
       if (!apotekApi.isAuthenticated()) return;
       const gen = (bootstrapGenRef.current += 1);
       const showSpinner = !options?.silent || !dataRef.current;
@@ -536,11 +589,13 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         if (gen !== bootstrapGenRef.current) return;
         applyBootstrapPayload(boot);
         void refreshNotifications();
-        void refreshBranding();
         void refreshSidebarCounts();
-        void refreshFeatureAccess();
-        if (!profileStatusLoadedRef.current) {
-          void refreshProfileStatus();
+        if (!options?.skipStatic) {
+          void refreshBranding();
+          void refreshFeatureAccess();
+          if (!profileStatusLoadedRef.current) {
+            void refreshProfileStatus();
+          }
         }
       } finally {
         if (showSpinner) setIsBootstrapping(false);
@@ -788,7 +843,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         }
         persistOfflineQueue(updated);
         if (successCount > 0) {
-          await refreshBootstrap();
+          await refreshBootstrap({silent: true, skipStatic: true});
         }
         if (successCount > 0 || failCount > 0) {
           showToast(
@@ -1072,6 +1127,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         signOut,
         changeMyPassword,
         refreshBootstrap,
+        applyLocalSaleUpdate,
         refreshNotifications,
         gasEndpoint,
         updateGasEndpoint,

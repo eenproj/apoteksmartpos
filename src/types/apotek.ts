@@ -227,6 +227,7 @@ export interface CartItem {
 }
 
 export interface SaleReceiptItem {
+  ProdukID?: string | number;
   nama: string;
   qty: number;
   harga: number;
@@ -234,6 +235,12 @@ export interface SaleReceiptItem {
   batch?: string;
   expired?: string;
   lokasi?: string;
+}
+
+export interface SaleStockChange {
+  ProdukID: string;
+  NoBatch?: string;
+  delta: number;
 }
 
 export interface SaleReceipt {
@@ -253,6 +260,8 @@ export interface SaleReceipt {
   kasir?: string;
   offlinePending?: boolean;
   createdAt?: string;
+  stockChanges?: SaleStockChange[];
+  dataRevision?: Record<string, string | number>;
 }
 
 export interface OfflineSaleQueueItem {

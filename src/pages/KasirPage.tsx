@@ -123,6 +123,7 @@ export const KasirPage: React.FC = () => {
     askConfirm,
     enqueueOfflineSale,
     refreshBootstrap,
+    applyLocalSaleUpdate,
     receiptPrefs,
     saveReceiptPrefs,
     printerState,
@@ -328,6 +329,13 @@ export const KasirPage: React.FC = () => {
     return {subtotal, discount, tax, total};
   }, [cart, discountPercent, taxPercent]);
 
+  const allProductsMapRef = useRef<Map<string, Product>>(new Map());
+  useEffect(() => {
+    allProductsMapRef.current = new Map(
+      (data?.master?.produk || []).map((p) => [String(p.ID), p]),
+    );
+  }, [data?.master?.produk]);
+
   const loadRecent = useCallback(
     async (forceFresh = false) => {
       if (!isOnline) return;
@@ -342,40 +350,38 @@ export const KasirPage: React.FC = () => {
               'getKasirRecentTransactions',
               10,
             );
-      const groups = new Map<string, RecentSaleGroup>();
-      const allProducts = new Map(
-        (data?.master?.produk || []).map((p) => [String(p.ID), p]),
-      );
-      (Array.isArray(rows) ? rows : [])
-        .filter((x) => String(x.Status || 'POSTED').toUpperCase() === 'POSTED')
-        .forEach((x) => {
-          const key = String(x.NoStruk || x.ID || '');
-          if (!key) return;
-          if (!groups.has(key)) {
-            groups.set(key, {
-              NoStruk: String(x.NoStruk || key),
-              Tanggal: String(x.Tanggal || ''),
-              Customer: String(x.Customer || 'Umum'),
-              MetodePembayaran: String(x.MetodePembayaran || 'Cash'),
-              JenisTransaksi: String(x.JenisTransaksi || 'Tanpa Resep'),
-              NoResep: String(x.NoResep || ''),
-              items: [],
+        const groups = new Map<string, RecentSaleGroup>();
+        const allProducts = allProductsMapRef.current;
+        (Array.isArray(rows) ? rows : [])
+          .filter((x) => String(x.Status || 'POSTED').toUpperCase() === 'POSTED')
+          .forEach((x) => {
+            const key = String(x.NoStruk || x.ID || '');
+            if (!key) return;
+            if (!groups.has(key)) {
+              groups.set(key, {
+                NoStruk: String(x.NoStruk || key),
+                Tanggal: String(x.Tanggal || ''),
+                Customer: String(x.Customer || 'Umum'),
+                MetodePembayaran: String(x.MetodePembayaran || 'Cash'),
+                JenisTransaksi: String(x.JenisTransaksi || 'Tanpa Resep'),
+                NoResep: String(x.NoResep || ''),
+                items: [],
+              });
+            }
+            const prod = allProducts.get(String(x.ProdukID || ''));
+            groups.get(key)!.items.push({
+              ...x,
+              NamaProduk: prod?.NamaProduk || x.NamaProduk || x.ProdukID || 'Produk',
             });
-          }
-          const prod = allProducts.get(String(x.ProdukID || ''));
-          groups.get(key)!.items.push({
-            ...x,
-            NamaProduk: prod?.NamaProduk || x.NamaProduk || x.ProdukID || 'Produk',
           });
-        });
-      setRecentGroups(Array.from(groups.values()).slice(0, 10));
-    } catch {
-      // Non-blocking recent list
+        setRecentGroups(Array.from(groups.values()).slice(0, 10));
+      } catch {
+        // Non-blocking recent list
       } finally {
         setRecentLoading(false);
       }
     },
-    [isOnline, data],
+    [isOnline],
   );
 
   useEffect(() => {
@@ -1006,8 +1012,42 @@ export const KasirPage: React.FC = () => {
         void printReceiptThermal(finalReceipt);
       }
       showToast('Transaksi penjualan berhasil disimpan.');
-      void refreshBootstrap();
-      void loadRecent();
+      applyLocalSaleUpdate({
+        stockChanges: result?.stockChanges,
+        total: finalReceipt.total,
+        dataRevision: result?.dataRevision,
+      });
+      const optimisticGroup: RecentSaleGroup = {
+        NoStruk: finalReceipt.noStruk,
+        Tanggal: finalReceipt.tanggal,
+        Customer: finalReceipt.customer,
+        MetodePembayaran: finalReceipt.metodePembayaran,
+        JenisTransaksi: finalReceipt.jenisTransaksi,
+        NoResep: finalReceipt.noResep || '',
+        items: (finalReceipt.items || []).map((it) => ({
+          NoStruk: finalReceipt.noStruk,
+          Tanggal: finalReceipt.tanggal,
+          Customer: finalReceipt.customer,
+          MetodePembayaran: finalReceipt.metodePembayaran,
+          JenisTransaksi: finalReceipt.jenisTransaksi,
+          NoResep: finalReceipt.noResep || '',
+          ProdukID: it.ProdukID ?? '',
+          NamaProduk: it.nama,
+          Qty: it.qty,
+          HargaJual: it.harga,
+          Subtotal: it.subtotal,
+          NoBatch: it.batch || '',
+          Expired: it.expired || '',
+          LokasiDetail: it.lokasi || '',
+          Status: 'POSTED',
+        })),
+      };
+      setRecentGroups((prev) =>
+        [optimisticGroup, ...prev.filter((g) => g.NoStruk !== optimisticGroup.NoStruk)].slice(0, 10),
+      );
+      window.setTimeout(() => {
+        void refreshBootstrap({silent: true, skipStatic: true});
+      }, 250);
     } catch (err) {
       const issues = parseExpiredCartIssue(err);
       if (issues && issues.length) {

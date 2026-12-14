@@ -387,27 +387,29 @@ function pwaGatewayIdempotencyPruneExpired_(props,now){
   var index=pwaGatewayIdempotencyReadIndex_(props),rebuilt=false,expiredDeleted=0,corrupt=0;
   if(!index){var r=pwaGatewayIdempotencyRebuildIndex_(props,now,true);index=r.index;expiredDeleted+=r.expiredDeleted;corrupt+=r.corrupt;rebuilt=true;}
   else{
-    index=index.filter(function(x){
-      if(!x||!x.key||String(x.key).indexOf(APOTEK_PWA_IDEMPOTENCY_PREFIX_)!==0||x.key===APOTEK_PWA_IDEMPOTENCY_INDEX_)return false;
-      // Durable record is authoritative; never trust a stale index expiry.
-      var raw=props.getProperty(x.key),rec=null;try{rec=raw?JSON.parse(raw):null;}catch(_){}
-      if(!raw)return false;
-      if(rec&&Number(rec.expiresAt||0)>0&&Number(rec.expiresAt)<=now){props.deleteProperty(x.key);expiredDeleted++;return false;}
+    // Read all properties once instead of issuing N+1 individual getProperty calls inside the lock.
+    var all=props.getProperties(),seen={},nextIndex=[],toDelete=[];
+    index.forEach(function(x){
+      if(!x||!x.key||String(x.key).indexOf(APOTEK_PWA_IDEMPOTENCY_PREFIX_)!==0||x.key===APOTEK_PWA_IDEMPOTENCY_INDEX_)return;
+      seen[x.key]=true;
+      var raw=Object.prototype.hasOwnProperty.call(all,x.key)?all[x.key]:null,rec=null;
+      try{rec=raw?JSON.parse(raw):null;}catch(_){}
+      if(!raw)return;
+      if(rec&&Number(rec.expiresAt||0)>0&&Number(rec.expiresAt)<=now){toDelete.push(x.key);expiredDeleted++;return;}
       if(rec){x.createdAt=Number(rec.createdAt||x.createdAt||0);x.updatedAt=Number(rec.updatedAt||rec.createdAt||x.updatedAt||0);x.expiresAt=Number(rec.expiresAt||0);x.state=String(rec.state||'RECOVERY_REQUIRED');}
       else{x.state='RECOVERY_REQUIRED';x.expiresAt=now+APOTEK_PWA_IDEMPOTENCY_TTL_MS_;x.reason='STATE_CORRUPT';corrupt++;}
-      return true;
+      nextIndex.push(x);
     });
-    // Reconcile orphaned durable state keys. This also repairs an index write
-    // that failed after a successful durable claim/finalization.
-    var seen={};index.forEach(function(x){seen[x.key]=true;});
-    var all=props.getProperties();
+    // Reconcile orphaned durable state keys from the same properties snapshot.
     Object.keys(all).forEach(function(key){
       if(key.indexOf(APOTEK_PWA_IDEMPOTENCY_PREFIX_)!==0||key===APOTEK_PWA_IDEMPOTENCY_INDEX_||seen[key])return;
       var rec=null;try{rec=JSON.parse(all[key]);}catch(_){}
-      if(rec&&Number(rec.expiresAt||0)>0&&Number(rec.expiresAt)<=now){props.deleteProperty(key);expiredDeleted++;return;}
-      if(!rec){corrupt++;index.push({key:key,updatedAt:0,expiresAt:now+APOTEK_PWA_IDEMPOTENCY_TTL_MS_,state:'RECOVERY_REQUIRED',reason:'STATE_CORRUPT'});}
-      else index.push({key:key,createdAt:Number(rec.createdAt||0),updatedAt:Number(rec.updatedAt||rec.createdAt||0),expiresAt:Number(rec.expiresAt||0),state:String(rec.state||'RECOVERY_REQUIRED')});
+      if(rec&&Number(rec.expiresAt||0)>0&&Number(rec.expiresAt)<=now){toDelete.push(key);expiredDeleted++;return;}
+      if(!rec){corrupt++;nextIndex.push({key:key,updatedAt:0,expiresAt:now+APOTEK_PWA_IDEMPOTENCY_TTL_MS_,state:'RECOVERY_REQUIRED',reason:'STATE_CORRUPT'});}
+      else nextIndex.push({key:key,createdAt:Number(rec.createdAt||0),updatedAt:Number(rec.updatedAt||rec.createdAt||0),expiresAt:Number(rec.expiresAt||0),state:String(rec.state||'RECOVERY_REQUIRED')});
     });
+    toDelete.forEach(function(key){props.deleteProperty(key);});
+    index=nextIndex;
   }
   index.sort(function(a,b){return Number(a.updatedAt||a.createdAt||0)-Number(b.updatedAt||b.createdAt||0);});
   var raw=JSON.stringify(index);
@@ -638,18 +640,38 @@ function apotekLifecycleDiag_(requestId,mode,stage,extra){
   var props=PropertiesService.getScriptProperties(),key='',now=Date.now(),rec=null,lock=null;
   try{
     key=apotekLifecycleDiagKey_(requestId);
-    try{rec=JSON.parse(props.getProperty(key)||'null');}catch(_){rec=null;}
-    // New request: serialize creation and enforce the hard 120-record bound.
-    if(!rec||Number(rec.expiresAt||0)<now){
-      lock=LockService.getScriptLock();
-      if(!lock.tryLock(2500))return false; // diagnostics are best-effort; never block business work
-      try{rec=JSON.parse(props.getProperty(key)||'null');}catch(_){rec=null;}
+    var isPwaApi=String(mode||'').toLowerCase()==='pwa_api_v1';
+    var stageStr=String(stage||'').slice(0,64);
+    var isBufferedStage=isPwaApi&&stageStr!=='REQUEST_RECEIVED'&&stageStr!=='RESPONSE_DELIVERY_READY'&&stageStr!=='DISPATCH_ERROR'&&stageStr!=='IDEMPOTENCY_FAILED'&&stageStr!=='IDEMPOTENCY_RECOVERY_REQUIRED'&&stageStr!=='IDEMPOTENCY_RESPONSE_REPLAY'&&stageStr!=='IDEMPOTENCY_IN_PROGRESS'&&stageStr!=='IDEMPOTENCY_RESULT_NOT_REPLAYABLE';
+    if(_LIFECYCLE_DIAG_MEM_&&_LIFECYCLE_DIAG_MEM_[key]){
+      rec=_LIFECYCLE_DIAG_MEM_[key];
+    }else{
+      var existingRaw=null;
+      try{
+        var smap=typeof scriptPropsMap_==='function'?scriptPropsMap_():null;
+        existingRaw=(smap&&Object.prototype.hasOwnProperty.call(smap,key))?smap[key]:(smap?null:props.getProperty(key));
+        rec=existingRaw?JSON.parse(existingRaw):null;
+      }catch(_){rec=null;}
       if(!rec||Number(rec.expiresAt||0)<now){
-        apotekLifecycleDiagPrune_(props,APOTEK_LIFECYCLE_DIAG_MAX_RECORDS_-1,now,null);
+        var diagCount=0;
+        try{
+          var mapNow=typeof scriptPropsMap_==='function'?scriptPropsMap_():null;
+          if(mapNow)Object.keys(mapNow).forEach(function(k){if(k.indexOf(APOTEK_LIFECYCLE_DIAG_PREFIX_)===0)diagCount++;});
+          else diagCount=APOTEK_LIFECYCLE_DIAG_MAX_RECORDS_;
+        }catch(_){diagCount=APOTEK_LIFECYCLE_DIAG_MAX_RECORDS_;}
+        if(diagCount>=APOTEK_LIFECYCLE_DIAG_MAX_RECORDS_-1){
+          lock=LockService.getScriptLock();
+          if(!lock.tryLock(2500))return false;
+          try{rec=JSON.parse(props.getProperty(key)||'null');}catch(_){rec=null;}
+          if(!rec||Number(rec.expiresAt||0)<now){
+            apotekLifecycleDiagPrune_(props,APOTEK_LIFECYCLE_DIAG_MAX_RECORDS_-1,now,null);
+          }
+        }
         rec={version:2,requestId:String(requestId).slice(0,100),mode:String(mode||'').slice(0,24),createdAt:now,stages:[],expiresAt:now+APOTEK_LIFECYCLE_DIAG_TTL_MS_};
       }
+      if(_LIFECYCLE_DIAG_MEM_)_LIFECYCLE_DIAG_MEM_[key]=rec;
     }
-    var item={stage:String(stage||'').slice(0,64),at:new Date(now).toISOString(),elapsedMs:rec.createdAt?now-rec.createdAt:0};
+    var item={stage:stageStr,at:new Date(now).toISOString(),elapsedMs:rec.createdAt?now-rec.createdAt:0};
     if(extra&&typeof extra==='object')Object.keys(extra).forEach(function(k){
       if(!/token|password|email|barcode|payload|recovery|secret|result|user/i.test(k)){
         var v=extra[k];if(['string','number','boolean'].includes(typeof v)||v===null)item[k]=typeof v==='string'?v.slice(0,100):v;
@@ -658,14 +680,18 @@ function apotekLifecycleDiag_(requestId,mode,stage,extra){
     rec.stages=Array.isArray(rec.stages)?rec.stages:[];
     rec.stages.push(item);if(rec.stages.length>APOTEK_LIFECYCLE_DIAG_MAX_STAGES_)rec.stages=rec.stages.slice(-APOTEK_LIFECYCLE_DIAG_MAX_STAGES_);
     rec.updatedAt=now;rec.expiresAt=now+APOTEK_LIFECYCLE_DIAG_TTL_MS_;
+    if(isBufferedStage)return true;
     var serialized=JSON.stringify(rec);
     if(serialized.length>APOTEK_LIFECYCLE_DIAG_MAX_VALUE_CHARS_){
       rec.stages=rec.stages.slice(-Math.max(8,Math.floor(rec.stages.length/2)));
       serialized=JSON.stringify(rec);
     }
-    try{props.setProperty(key,serialized);return true;}
+    try{
+      props.setProperty(key,serialized);
+      if(typeof _SCRIPT_PROPS_MAP_!=='undefined'&&_SCRIPT_PROPS_MAP_)_SCRIPT_PROPS_MAP_[key]=serialized;
+      return true;
+    }
     catch(writeError){
-      // Quota guard: compact the diagnostics namespace aggressively, then retry once.
       var recoveryLock=lock||LockService.getScriptLock();
       var acquired=!!lock;
       if(!acquired)acquired=recoveryLock.tryLock(2500);
@@ -673,6 +699,7 @@ function apotekLifecycleDiag_(requestId,mode,stage,extra){
       try{
         apotekLifecycleDiagPrune_(props,APOTEK_LIFECYCLE_DIAG_QUOTA_RECOVERY_KEEP_-1,Date.now(),key);
         props.setProperty(key,serialized);
+        if(typeof _SCRIPT_PROPS_MAP_!=='undefined'&&_SCRIPT_PROPS_MAP_)_SCRIPT_PROPS_MAP_[key]=serialized;
         return true;
       }catch(retryError){
         try{console.warn('[APOTEK_LIFECYCLE_DIAG] QUOTA_GUARD_SKIPPED '+String(retryError&&retryError.message||retryError).slice(0,120));}catch(_){}
@@ -694,6 +721,7 @@ function apotekLifecycleDiagRecent_(limit){
 }
 
 function doPost(e) {
+  if(typeof resetRequestExecutionCaches_==='function')resetRequestExecutionCaches_();
   var e2eStarted=Date.now();
   var p=(e&&e.parameter)||{};
   // Dedicated, capability-protected test transport. It accepts exactly one
@@ -2001,7 +2029,10 @@ function validateSession(token) {
 function logout(token) {
   const s = session_(token);
   if (s) {const tenant=tenantRows_().find(t=>t.tenantId===String(s.tenantId||''));if(tenant)activateTenant_(tenant);log_(s,'LOGOUT','AUTH','Logout');}
-  if (token) CacheService.getScriptCache().remove(APP.SESSION_PREFIX+token);
+  if (token) {
+    CacheService.getScriptCache().remove(APP.SESSION_PREFIX+token);
+    if(typeof _EXEC_SESSION_BY_TOKEN!=='undefined'&&_EXEC_SESSION_BY_TOKEN)delete _EXEC_SESSION_BY_TOKEN[String(token)];
+  }
   return {ok:true};
 }
 
@@ -4223,6 +4254,7 @@ function dashboardTransactionAggregate_() {
 
 /** Revisi cache dashboard berbasis transaksi; key V4 otomatis mengabaikan cache lama. */
 function invalidateDashboardAggregate_(){
+ if(_TX_DEFERRED_CACHE_){_TX_DEFERRED_CACHE_.domains.add('dashboard');_TX_DEFERRED_CACHE_.clearDashAgg=true;return;}
  bumpCacheDomains_(['dashboard']);
  try{tenantCache_().remove('DASH_TX_AGG_V2');}catch(e){}
 }
@@ -4291,6 +4323,61 @@ let _SETTINGS_CACHE_BY_TENANT = Object.create(null);
 let _TENANT_ROWS_EXEC_CACHE = null;
 let _ACTIVE_TENANT = null;
 let _SCRIPT_PROPS_MAP_ = null;
+let _EXEC_SESSION_BY_TOKEN = Object.create(null);
+let _TX_EXEC_HINTS = Object.create(null);
+let _TX_DEFERRED_CACHE_ = null;
+let _LIFECYCLE_DIAG_MEM_ = Object.create(null);
+function resetRequestExecutionCaches_(){
+  _DB_CONNECTION = null;
+  _SETTINGS_LOOKUP = null;
+  _TENANT_ROWS_EXEC_CACHE = null;
+  _ACTIVE_TENANT = null;
+  _SCRIPT_PROPS_MAP_ = null;
+  _EXEC_SESSION_BY_TOKEN = Object.create(null);
+  _TX_EXEC_HINTS = Object.create(null);
+  _TX_DEFERRED_CACHE_ = null;
+  _LIFECYCLE_DIAG_MEM_ = Object.create(null);
+}
+function txBeginCacheDefer_(){
+  _TX_DEFERRED_CACHE_ = { domains: new Set(), props: Object.create(null), clearDashAgg: false };
+}
+function txFlushCacheDefer_(extraDomains, extraProps){
+  const state = _TX_DEFERRED_CACHE_;
+  _TX_DEFERRED_CACHE_ = null;
+  const domains = new Set(Array.isArray(extraDomains) ? extraDomains : []);
+  const propsMap = Object.assign(Object.create(null), extraProps || {});
+  let clearDashAgg = false;
+  if (state) {
+    state.domains.forEach(d => domains.add(d));
+    Object.keys(state.props).forEach(k => { propsMap[k] = state.props[k]; });
+    clearDashAgg = !!state.clearDashAgg;
+  }
+  const revision = Utilities.getUuid();
+  const updates = {};
+  domains.forEach(domain => {
+    const prop = CACHE_DOMAIN_PROP_[String(domain || '')];
+    if (prop) updates[tenantPropertyKey_(prop)] = revision;
+  });
+  Object.keys(propsMap).forEach(k => {
+    updates[tenantPropertyKey_(k)] = revision;
+  });
+  updates[tenantPropertyKey_('DATA_GLOBAL_REV')] = revision;
+  try {
+    PropertiesService.getScriptProperties().setProperties(updates, false);
+    if (_SCRIPT_PROPS_MAP_) Object.assign(_SCRIPT_PROPS_MAP_, updates);
+  } catch (ignore) {
+    Object.keys(updates).forEach(fk => {
+      try {
+        PropertiesService.getScriptProperties().setProperty(fk, updates[fk]);
+        if (_SCRIPT_PROPS_MAP_) _SCRIPT_PROPS_MAP_[fk] = updates[fk];
+      } catch (e2) {}
+    });
+  }
+  if (clearDashAgg) {
+    try { tenantCache_().remove('DASH_TX_AGG_V2'); } catch (e) {}
+  }
+  return revision;
+}
 function scriptPropsMap_(){
   if(_SCRIPT_PROPS_MAP_)return _SCRIPT_PROPS_MAP_;
   try{_SCRIPT_PROPS_MAP_=PropertiesService.getScriptProperties().getProperties()||Object.create(null);}
@@ -5696,6 +5783,12 @@ function setLicenseStatus(token,id,status){
 function session_(token){if(!token)return null;const x=CacheService.getScriptCache().get(APP.SESSION_PREFIX+token);return x?JSON.parse(x):null;}
 function touchSession_(token,s){s.lastActivity=Date.now();CacheService.getScriptCache().put(APP.SESSION_PREFIX+token,JSON.stringify(s),APP.SESSION_MINUTES*60);}
 function requireSessionRaw_(token){
+  const tok=String(token||'');
+  if(tok&&_EXEC_SESSION_BY_TOKEN[tok]){
+    const cached=_EXEC_SESSION_BY_TOKEN[tok];
+    if(cached.tenant)activateTenant_(cached.tenant);
+    return cached.session;
+  }
   const s=session_(token);
   if(!s)throw new Error('Sesi login berakhir. Silakan login kembali.');
   const tenant=tenantRows_().find(t=>t.tenantId===String(s.tenantId||'')&&t.status==='AKTIF');
@@ -5703,7 +5796,9 @@ function requireSessionRaw_(token){
   activateTenant_(tenant);s.tenantName=tenant.name;
   const license=assertUserLicense_(s);
   if(!license.allowed){CacheService.getScriptCache().remove(APP.SESSION_PREFIX+token);throw new Error(license.message);}
-  touchSession_(token,s);return s;
+  touchSession_(token,s);
+  if(tok)_EXEC_SESSION_BY_TOKEN[tok]={session:s,tenant:tenant};
+  return s;
 }
 function apotekProfileStatus_(){
   const required={
@@ -6103,8 +6198,13 @@ function nextDataRevision_(){
  return value;
 }
 function bumpCacheDomains_(domains){
+ const list=Array.isArray(domains)?domains:[domains];
+ if(_TX_DEFERRED_CACHE_){
+  list.forEach(domain=>{if(domain)_TX_DEFERRED_CACHE_.domains.add(String(domain));});
+  return 'DEFERRED';
+ }
  const updates={},revision=Utilities.getUuid();
- (Array.isArray(domains)?domains:[domains]).forEach(domain=>{
+ list.forEach(domain=>{
   const prop=CACHE_DOMAIN_PROP_[String(domain||'')];if(prop)updates[tenantPropertyKey_(prop)]=revision;
  });
  updates[tenantPropertyKey_('DATA_GLOBAL_REV')]=revision;
@@ -6125,6 +6225,7 @@ function masterDomainForSheet_(sheetName){
  return map[sheetName]||'';
 }
 function invalidateStockCache_(){
+ if(_TX_DEFERRED_CACHE_){bumpCacheDomains_(['stock','dashboard']);_TX_DEFERRED_CACHE_.props.STOCK_CACHE_REV=true;return;}
  const rev=bumpCacheDomains_(['stock','dashboard']);
  try{tenantPropSet_('STOCK_CACHE_REV',rev);}catch(e){}
 }
@@ -6166,6 +6267,7 @@ function transactionCacheRevision_(type){
 }
 function invalidateTransactionCache_(type){
  const domain=transactionDomainForType_(type);
+ if(_TX_DEFERRED_CACHE_){if(domain)bumpCacheDomains_([domain]);_TX_DEFERRED_CACHE_.props['TX_CACHE_REV_'+type]=true;return;}
  if(domain){const rev=bumpCacheDomains_([domain]);try{tenantPropSet_('TX_CACHE_REV_'+type,rev);}catch(e){}}
  else{const rev=nextDataRevision_();tenantPropSet_('TX_CACHE_REV_'+type,rev);}
 }
@@ -6948,7 +7050,7 @@ function stockCardRowsCached_(){
   }
   return out;
 }
-function invalidateStockCardCache_(){const rev=bumpCacheDomains_(['stockCard']);try{tenantPropSet_('STOCK_CARD_CACHE_REV',rev);}catch(e){}}
+function invalidateStockCardCache_(){if(_TX_DEFERRED_CACHE_){bumpCacheDomains_(['stockCard']);_TX_DEFERRED_CACHE_.props.STOCK_CARD_CACHE_REV=true;return;}const rev=bumpCacheDomains_(['stockCard']);try{tenantPropSet_('STOCK_CARD_CACHE_REV',rev);}catch(e){}}
 function getStockCardPage(token,pid,from,to,page,pageSize){
   const s=requireSession_(token);
   requireFeatureAccess_(s,['kartuStok','reportKartuStok'],'Akses kartu stok ditolak.');
@@ -7872,6 +7974,7 @@ function txFingerprint_(payload){
 function transactionIndexCacheKey_(domain,rev,suffix){return cacheKey_('txIndex',String(domain)+'_INDEX_'+String(rev)+'_'+String(suffix||'META'));}
 function transactionIndexRevision_(domain){return domain==='journal'?(tenantPropGet_('TX_JOURNAL_INDEX_REV')||'1'):cacheDomainRevision_('sales');}
 function invalidateTransactionIndex_(domain){
+ if(_TX_DEFERRED_CACHE_&&domain==='journal'){_TX_DEFERRED_CACHE_.props.TX_JOURNAL_INDEX_REV=true;return;}
  const rev=Utilities.getUuid();
  if(domain==='journal'){try{tenantPropSet_('TX_JOURNAL_INDEX_REV',rev);}catch(e){}}
  else {try{bumpCacheDomains_(['sales']);}catch(e){try{tenantPropSet_('TX_CACHE_REV_sales',rev);}catch(ignore){}}}
@@ -8000,6 +8103,35 @@ function transactionWalRowSnapshot_(sheet,rowNo){
  return {row:rowNo,cells:values.map((v,i)=>transactionWalEncodeCell_(v,formulas[i]))};
 }
 function transactionWalNorm_(v){return String(v===undefined||v===null?'':v).trim().toUpperCase();}
+function walCollectMatchedRowSnapshots_(sh,headers,lastRow,lastCol,colCandidates,matchFn,extraFilterFn){
+ if(lastRow<2||lastCol<1)return [];
+ let colIdx=-1;
+ for(let c=0;c<colCandidates.length;c++){const idx=headers.indexOf(colCandidates[c]);if(idx>=0){colIdx=idx;break;}}
+ if(colIdx<0)return [];
+ const colVals=sh.getRange(2,colIdx+1,lastRow-1,1).getValues();
+ const matchedNums=[];
+ for(let i=0;i<colVals.length;i++){
+  if(matchFn(colVals[i][0]))matchedNums.push(i+2);
+ }
+ if(!matchedNums.length)return [];
+ const out=[];
+ // Group contiguous row numbers into rectangular range reads for values and formulas.
+ let k=0;
+ while(k<matchedNums.length){
+  let end=k+1;
+  while(end<matchedNums.length&&matchedNums[end]===matchedNums[end-1]+1)end++;
+  const startRow=matchedNums[k],count=end-k;
+  const rng=sh.getRange(startRow,1,count,lastCol);
+  const vals=rng.getValues(),forms=rng.getFormulas();
+  for(let j=0;j<count;j++){
+   const obj={};headers.forEach((h,ci)=>{if(h)obj[h]=vals[j][ci];});
+   if(extraFilterFn&&!extraFilterFn(obj))continue;
+   out.push({rowNo:startRow+j,obj,snap:{row:startRow+j,cells:vals[j].map((v,ci)=>transactionWalEncodeCell_(v,forms[j][ci]))}});
+  }
+  k=end;
+ }
+ return out;
+}
 function transactionWalBuildSnapshot_(journalId,kind,reference,idempotencyKey,payload){
  const ss=db_(),k=String(kind||'').toUpperCase(),ref=String(reference||'').trim();
  const map={
@@ -8012,7 +8144,7 @@ function transactionWalBuildSnapshot_(journalId,kind,reference,idempotencyKey,pa
   STOK_OPNAME_BATCH:{target:APP.SHEETS.OPNAME,refField:null,source:null}
  }[k];
  if(!map)throw new Error('Jenis transaksi '+k+' belum memiliki konfigurasi Write-Ahead Snapshot. Transaksi dihentikan sebelum perubahan data.');
- const productIds=new Set(),batchKeys=new Set(),batchNos=new Set();
+ const productIds=new Set(),batchNos=new Set();
  function walk(o){
   if(!o||typeof o!=='object')return;
   if(Array.isArray(o)){o.forEach(walk);return;}
@@ -8034,34 +8166,29 @@ function transactionWalBuildSnapshot_(journalId,kind,reference,idempotencyKey,pa
   const lastRow=sh.getLastRow(),lastCol=sh.getLastColumn();
   if(lastRow<1||lastCol<1){sheetMeta.push({name,sheetId:sh.getSheetId(),lastRow,lastColumn:lastCol,rows:[]});return;}
   const headers=sh.getRange(1,1,1,lastCol).getDisplayValues()[0].map(x=>String(x||'').trim());
-  const data=lastRow>1?sh.getRange(2,1,lastRow-1,lastCol).getValues():[];
-  const rows=[];
-  for(let i=0;i<data.length;i++){
-   const r=data[i],obj={};headers.forEach((h,j)=>{if(h)obj[h]=r[j];});
-   let include=false;
-   if(name===APP.SHEETS.BATCH){
-    const pid=String(obj.ProdukID||obj.ProductID||''),bn=String(obj.NoBatch||obj.BatchNo||'');
-    include=(productIds.has(pid)&&(!batchNos.size||batchNos.has(bn)));
-   }else if(name===APP.SHEETS.KARTU_STOK){
-    // Stock cards are append-oriented. Capture same-reference rows and preserve
-    // the append boundary; do not copy the entire historical stock-card ledger.
-    include=String(obj.Ref||'').trim()===ref;
-   }else if(name===APP.SHEETS.PRICE_HISTORY){
-    include=productIds.has(String(obj.ProdukID||obj.ProductID||''));
-   }else if(map.refField&&(name===map.target||name===map.source)){
-    const expectedRef=(name===map.source&&map.sourceRefField)?String((payload&& (payload.noFaktur||payload.NoFaktur||payload.noStruk||payload.NoStruk))||ref).trim():ref;
-    const sourceRef=String(obj[name===map.source&&map.sourceRefField?map.sourceRefField:map.refField]||'').trim();
-    include=sourceRef===expectedRef;
-    if(include){
-     if(obj.ProdukID!==undefined)productIds.add(String(obj.ProdukID));
-     if(obj.NoBatch!==undefined)batchNos.add(String(obj.NoBatch));
-    }
-   }else if(name===map.target&&(k==='STOK_OPNAME'||k==='STOK_OPNAME_BATCH')){
-    const pid=String(obj.ProdukID||''),bn=String(obj.NoBatch||'');
-    include=(productIds.has(pid)&&(!batchNos.size||batchNos.has(bn)));
-   }
-   if(include)rows.push(transactionWalRowSnapshot_(sh,i+2));
+  let matches=[];
+  if(name===APP.SHEETS.BATCH){
+   matches=walCollectMatchedRowSnapshots_(sh,headers,lastRow,lastCol,['ProdukID','ProductID'],
+    v=>productIds.has(String(v===undefined||v===null?'':v)),
+    obj=>!batchNos.size||batchNos.has(String(obj.NoBatch||obj.BatchNo||'')));
+  }else if(name===APP.SHEETS.KARTU_STOK){
+   matches=walCollectMatchedRowSnapshots_(sh,headers,lastRow,lastCol,['Ref'],v=>String(v||'').trim()===ref);
+  }else if(name===APP.SHEETS.PRICE_HISTORY){
+   matches=walCollectMatchedRowSnapshots_(sh,headers,lastRow,lastCol,['ProdukID','ProductID'],v=>productIds.has(String(v===undefined||v===null?'':v)));
+  }else if(map.refField&&(name===map.target||name===map.source)){
+   const expectedRef=(name===map.source&&map.sourceRefField)?String((payload&&(payload.noFaktur||payload.NoFaktur||payload.noStruk||payload.NoStruk))||ref).trim():ref;
+   const fieldName=name===map.source&&map.sourceRefField?map.sourceRefField:map.refField;
+   matches=walCollectMatchedRowSnapshots_(sh,headers,lastRow,lastCol,[fieldName],v=>String(v||'').trim()===expectedRef);
+   matches.forEach(m=>{
+    if(m.obj.ProdukID!==undefined)productIds.add(String(m.obj.ProdukID));
+    if(m.obj.NoBatch!==undefined)batchNos.add(String(m.obj.NoBatch));
+   });
+  }else if(name===map.target&&(k==='STOK_OPNAME'||k==='STOK_OPNAME_BATCH')){
+   matches=walCollectMatchedRowSnapshots_(sh,headers,lastRow,lastCol,['ProdukID','ProductID'],
+    v=>productIds.has(String(v===undefined||v===null?'':v)),
+    obj=>!batchNos.size||batchNos.has(String(obj.NoBatch||'')));
   }
+  const rows=matches.map(m=>m.snap);
   sheetMeta.push({name,exists:true,sheetId:sh.getSheetId(),lastRow,lastColumn:lastCol,captureMode:name===APP.SHEETS.KARTU_STOK?'REFERENCE_ROWS_PLUS_APPEND_BOUNDARY':'MATCHED_BEFORE_IMAGES',rows});
   targetRows[name]=rows.length;
  });
@@ -8080,20 +8207,28 @@ function transactionWalCreate_(journalId,kind,reference,idempotencyKey,payload){
  const sheets=transactionWalSheets_(),start=sheets.data.getLastRow()+1;
  if(chunks.length)sheets.data.getRange(start,1,chunks.length,4).setValues(chunks.map((c,i)=>[String(journalId),i+1,chunks.length,c]));
  const tenantCode=String(_ACTIVE_TENANT&&(_ACTIVE_TENANT.code||_ACTIVE_TENANT.tenantCode)||'');
- sheets.index.getRange(sheets.index.getLastRow()+1,1,1,TX_WAL_INDEX_HEADERS_.length).setValues([[String(journalId),tenantCode,new Date(),new Date(),String(kind),String(reference||''),String(idempotencyKey),db_().getId(),digest,chunks.length,'PREPARED',JSON.stringify(snap.summary)]]);
+ const walRow=sheets.index.getLastRow()+1;
+ sheets.index.getRange(walRow,1,1,TX_WAL_INDEX_HEADERS_.length).setValues([[String(journalId),tenantCode,new Date(),new Date(),String(kind),String(reference||''),String(idempotencyKey),db_().getId(),digest,chunks.length,'PREPARED',JSON.stringify(snap.summary)]]);
  try{integrityAppendRecoveryAudit_({tenantCode,entityType:'TRANSACTION_WAL',entityId:String(journalId),status:'WAL_PREPARED',details:{hash:digest,chunkCount:chunks.length,summary:snap.summary}});}catch(e){}
- return {hash:digest,chunkCount:chunks.length,summary:snap.summary};
+ return {hash:digest,chunkCount:chunks.length,summary:snap.summary,walRow};
 }
-function transactionWalUpdateStatus_(journalId,status,details){
+function transactionWalUpdateStatus_(journalId,status,details,walRowHint){
  const sh=transactionWalSheets_().index,last=sh.getLastRow();if(last<2)return false;
- const vals=sh.getRange(2,1,last-1,TX_WAL_INDEX_HEADERS_.length).getValues();
- for(let i=vals.length-1;i>=0;i--)if(String(vals[i][0])===String(journalId)){
-  sh.getRange(i+2,4).setValue(new Date());sh.getRange(i+2,11).setValue(String(status));
-  if(details)sh.getRange(i+2,12).setValue(JSON.stringify(details).slice(0,45000));
-  try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION_WAL',entityId:String(journalId),status:'WAL_'+String(status),details:details||{}});}catch(e){}
-  return true;
+ let targetRow=0;
+ const hint=Number(walRowHint||0);
+ if(hint>=2&&hint<=last){
+  if(String(sh.getRange(hint,1).getValue())===String(journalId))targetRow=hint;
  }
- return false;
+ if(!targetRow){
+  const ids=sh.getRange(2,1,last-1,1).getValues();
+  for(let i=ids.length-1;i>=0;i--){if(String(ids[i][0])===String(journalId)){targetRow=i+2;break;}}
+ }
+ if(!targetRow)return false;
+ sh.getRange(targetRow,4).setValue(new Date());
+ if(details)sh.getRange(targetRow,11,1,2).setValues([[String(status),JSON.stringify(details).slice(0,45000)]]);
+ else sh.getRange(targetRow,11).setValue(String(status));
+ try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION_WAL',entityId:String(journalId),status:'WAL_'+String(status),details:details||{}});}catch(e){}
+ return true;
 }
 function transactionWalRead_(journalId){
  const sheets=transactionWalSheets_(),last=sheets.data.getLastRow();if(last<2)throw new Error('Data snapshot WAL tidak ditemukan.');
@@ -8264,15 +8399,32 @@ function transactionWalAutomaticRollback_(journalId,error){
  return {ok:true,restoredRows:restored.length,deletedRows:deletes.length,details};
 }
 
+function journalFindByIdempotencyDirect_(sh,idempotencyKey){
+ const key=String(idempotencyKey||'').trim();if(!key)return null;
+ const warm=readTransactionIndexCache_('journal',transactionIndexRevision_('journal'));
+ if(warm&&warm.byIdempotency){const idx=warm.byIdempotency[key];return idx===undefined?null:warm.rows[idx];}
+ const last=sh.getLastRow();if(last<2)return null;
+ const keyVals=sh.getRange(2,2,last-1,1).getValues();
+ for(let i=keyVals.length-1;i>=0;i--){
+  if(String(keyVals[i][0]||'').trim()===key){
+   const r=sh.getRange(i+2,1,1,TX_JOURNAL_HEADERS_.length).getValues()[0];
+   return {row:i+2,id:String(r[0]),idempotencyKey:String(r[1]||''),kind:String(r[2]||''),reference:String(r[3]||''),fingerprint:String(r[4]||''),status:String(r[5]||''),stage:String(r[6]||''),started:r[7],finished:r[8],user:String(r[9]||''),resultJSON:String(r[10]||''),error:String(r[11]||'')};
+  }
+ }
+ return null;
+}
 function txBegin_(session,kind,key,reference,payload){
-  const sh=txJournalSheet_(),last=sh.getLastRow(),fingerprint=txFingerprint_(payload),idempotencyKey=String(key||kind+':'+reference).trim();
+  const sh=txJournalSheet_(),fingerprint=txFingerprint_(payload),idempotencyKey=String(key||kind+':'+reference).trim();
   if(!idempotencyKey)throw new Error('Idempotency key transaksi tidak tersedia.');
-  const prior=journalEntryByIdempotency_(idempotencyKey);
+  const prior=journalFindByIdempotencyDirect_(sh,idempotencyKey);
   if(prior){const status=String(prior.status||'');if(String(prior.fingerprint)!==fingerprint)throw new Error('Kunci transaksi sudah digunakan dengan isi berbeda. Muat ulang data dan periksa riwayat transaksi.');if(status==='COMMITTED')return {duplicate:true,id:prior.id,result:prior.resultJSON?JSON.parse(prior.resultJSON):{ok:true,alreadyProcessed:true,reference:reference}};throw new Error('Transaksi dengan kunci yang sama berstatus '+status+'. Proses tidak diulang untuk mencegah stok ganda. Periksa Rekonsiliasi Transaksi.');}
   const id=uid_();
+  txBeginCacheDefer_();
   // WAL must be durable before the transaction journal and before any operational write.
   const wal=transactionWalCreate_(id,kind,reference,idempotencyKey,payload);
-  sh.getRange(sh.getLastRow()+1,1,1,TX_JOURNAL_HEADERS_.length).setValues([[id,idempotencyKey,kind,String(reference||''),fingerprint,'PREPARED','WAL_SNAPSHOT_READY',now_(),' ',session.username,'',JSON.stringify({walHash:wal.hash,walChunks:wal.chunkCount})]]);
+  const journalRow=sh.getLastRow()+1;
+  sh.getRange(journalRow,1,1,TX_JOURNAL_HEADERS_.length).setValues([[id,idempotencyKey,kind,String(reference||''),fingerprint,'PREPARED','WAL_SNAPSHOT_READY',now_(),' ',session.username,'',JSON.stringify({walHash:wal.hash,walChunks:wal.chunkCount})]]);
+  _TX_EXEC_HINTS[id]={journalRow:journalRow,walRow:wal.walRow||0};
   invalidateTransactionIndex_('journal');
   return {duplicate:false,id,walHash:wal.hash};
 }
@@ -8287,6 +8439,40 @@ function postTxReadObjects_(sheetName){
  const v=sh.getRange(1,1,sh.getLastRow(),sh.getLastColumn()).getValues(),h=v[0].map(x=>String(x||'').trim());
  return v.slice(1).filter(r=>r.some(x=>x!==''&&x!==null)).map(r=>{const o={};h.forEach((k,i)=>{if(k)o[k]=r[i];});return o;});
 }
+function postTxReadMatchedObjects_(sheetName,colNames,matchSet){
+ const sh=db_().getSheetByName(sheetName);
+ if(!sh)return [];
+ const lastRow=sh.getLastRow(),lastCol=sh.getLastColumn();
+ if(lastRow<2||lastCol<1)return [];
+ const headers=sh.getRange(1,1,1,lastCol).getValues()[0].map(x=>String(x||'').trim());
+ let colIdx=-1;
+ for(let c=0;c<colNames.length;c++){const idx=headers.indexOf(colNames[c]);if(idx>=0){colIdx=idx;break;}}
+ if(colIdx<0||!matchSet||!matchSet.size)return [];
+ const colVals=sh.getRange(2,colIdx+1,lastRow-1,1).getValues();
+ const matchedNums=[];
+ for(let i=0;i<colVals.length;i++){
+  if(matchSet.has(String(colVals[i][0]===undefined||colVals[i][0]===null?'':colVals[i][0]).trim()))matchedNums.push(i+2);
+ }
+ if(!matchedNums.length)return [];
+ if(matchedNums.length>40&&matchedNums.length>(lastRow-1)*0.45){
+  return postTxReadObjects_(sheetName).filter(r=>matchSet.has(String(r[headers[colIdx]]||'').trim()));
+ }
+ const out=[];
+ let k=0;
+ while(k<matchedNums.length){
+  let end=k+1;
+  while(end<matchedNums.length&&matchedNums[end]===matchedNums[end-1]+1)end++;
+  const startRow=matchedNums[k],count=end-k;
+  const rows=sh.getRange(startRow,1,count,lastCol).getValues();
+  for(let r=0;r<rows.length;r++){
+   if(!rows[r].some(x=>x!==''&&x!==null))continue;
+   const o={};headers.forEach((h,ci)=>{if(h)o[h]=rows[r][ci];});
+   out.push(o);
+  }
+  k=end;
+ }
+ return out;
+}
 // Invocation-local bridge: lets Gateway capture FAIL evidence even when txCommit_ throws.
 var APOTEK_PWA_LAST_POST_TX_EVIDENCE_V1_=null;
 function postTransactionIntegrityValidation_(kind,reference,result,journalId){
@@ -8300,8 +8486,9 @@ function postTransactionIntegrityValidation_(kind,reference,result,journalId){
  }[k];
  const findings=[];let checkedItems=0;
  if(cfg){
-  const txRows=postTxReadObjects_(cfg.sheet).filter(r=>String(r[cfg.field]||'').trim()===ref&&cfg.status.includes(String(r.Status||'POSTED').toUpperCase()));
-  const cardRows=postTxReadObjects_(APP.SHEETS.KARTU_STOK).filter(r=>String(r.Ref||'').trim()===ref&&String(r.Jenis||'').trim().toUpperCase()===cfg.cardKind);
+  const refSet=new Set([ref]);
+  const txRows=postTxReadMatchedObjects_(cfg.sheet,[cfg.field],refSet).filter(r=>String(r[cfg.field]||'').trim()===ref&&cfg.status.includes(String(r.Status||'POSTED').toUpperCase()));
+  const cardRows=postTxReadMatchedObjects_(APP.SHEETS.KARTU_STOK,['Ref'],refSet).filter(r=>String(r.Ref||'').trim()===ref&&String(r.Jenis||'').trim().toUpperCase()===cfg.cardKind);
   const expected=Object.create(null),actual=Object.create(null);
   txRows.forEach(r=>{const key=String(r.ProdukID||'')+'|'+String(r.NoBatch||'');expected[key]=(expected[key]||0)+cfg.direction*num_(r.Qty);});
   cardRows.forEach(r=>{const key=String(r.ProdukID||'')+'|'+String(r.NoBatch||'');actual[key]=(actual[key]||0)+num_(r.QtyMasuk)-num_(r.QtyKeluar);});
@@ -8309,14 +8496,18 @@ function postTransactionIntegrityValidation_(kind,reference,result,journalId){
   if(!txRows.length)findings.push({code:'TRANSACTION_ROWS_MISSING',message:'Baris transaksi sumber tidak ditemukan setelah proses penulisan.'});
   if(!cardRows.length)findings.push({code:'STOCK_CARD_ROWS_MISSING',message:'Mutasi Kartu Stok tidak ditemukan untuk referensi transaksi.'});
   keys.forEach(key=>{const e=expected[key]||0,a=actual[key]||0;if(Math.abs(e-a)>0.000001)findings.push({code:'STOCK_CARD_DELTA_MISMATCH',key,expected:e,actual:a,difference:e-a});});
-  const batchRows=postTxReadObjects_(APP.SHEETS.BATCH),batchTotals=Object.create(null);
+  const neededPids=new Set();keys.forEach(key=>{const pid=String(key.split('|')[0]||'').trim();if(pid)neededPids.add(pid);});
+  const batchRows=neededPids.size?postTxReadMatchedObjects_(APP.SHEETS.BATCH,['ProdukID','ProductID'],neededPids):[];
+  const batchTotals=Object.create(null);
   batchRows.forEach(b=>{const key=String(b.ProdukID||'')+'|'+String(b.NoBatch||'');batchTotals[key]=(batchTotals[key]||0)+num_(b.Qty);});
   keys.forEach(key=>{if(!(key in batchTotals))findings.push({code:'BATCH_MISSING',key,message:'Batch untuk item transaksi tidak ditemukan.'});else if(batchTotals[key]<-0.000001)findings.push({code:'NEGATIVE_BATCH',key,qty:batchTotals[key]});});
  }else if(k==='STOK_OPNAME'||k==='STOK_OPNAME_BATCH'){
   const targets=Array.isArray(result&&result.postIntegrityTargets)?result.postIntegrityTargets:[];
   checkedItems=targets.length;
   if(!targets.length)findings.push({code:'OPNAME_TARGET_MISSING',message:'Target verifikasi stok opname tidak disertakan.'});
-  const batchRows=postTxReadObjects_(APP.SHEETS.BATCH),cardRows=postTxReadObjects_(APP.SHEETS.KARTU_STOK);
+  const opnamePids=new Set(targets.map(t=>String(t.ProdukID||'').trim()).filter(Boolean));
+  const batchRows=opnamePids.size?postTxReadMatchedObjects_(APP.SHEETS.BATCH,['ProdukID','ProductID'],opnamePids):postTxReadObjects_(APP.SHEETS.BATCH);
+  const cardRows=opnamePids.size?postTxReadMatchedObjects_(APP.SHEETS.KARTU_STOK,['ProdukID','ProductID'],opnamePids):postTxReadObjects_(APP.SHEETS.KARTU_STOK);
   targets.forEach(t=>{
    const pid=String(t.ProdukID||''),bn=String(t.NoBatch||''),key=pid+'|'+bn;
    const batchQty=batchRows.filter(b=>String(b.ProdukID||'')===pid&&String(b.NoBatch||'')===bn).reduce((n,b)=>n+num_(b.Qty),0);
@@ -8342,16 +8533,24 @@ function getPostTransactionIntegrityReport(token,limit){
  return {total:rows.length,pass:rows.filter(x=>x.status==='PASS').length,fail:rows.filter(x=>x.status==='FAIL').length,rows:rows.slice(0,Math.max(1,Math.min(200,Number(limit)||30)))};
 }
 function txCommit_(id,result){
- const sh=txJournalSheet_(),hit=journalEntryById_(id);if(!hit)return;
- const values=[sh.getRange(hit.row,1,1,TX_JOURNAL_HEADERS_.length).getValues()[0]];
+ const sh=txJournalSheet_(),hint=_TX_EXEC_HINTS[id];
+ let hitRow=0,values=null;
+ if(hint&&hint.journalRow>=2&&hint.journalRow<=sh.getLastRow()){
+  const candidate=sh.getRange(hint.journalRow,1,1,TX_JOURNAL_HEADERS_.length).getValues()[0];
+  if(String(candidate[0])===String(id)){hitRow=hint.journalRow;values=[candidate];}
+ }
+ if(!hitRow){
+  const hit=journalEntryById_(id);if(!hit)return;
+  hitRow=hit.row;values=[sh.getRange(hitRow,1,1,TX_JOURNAL_HEADERS_.length).getValues()[0]];
+ }
  for(let i=0;i<values.length;i++){
   const row=values[i];if(String(row[0])!==String(id))continue;
   // Validasi wajib dilakukan setelah semua sheet transaksi ditulis, tetapi sebelum jurnal COMMITTED.
   postTransactionIntegrityValidation_(String(row[2]||''),String(row[3]||''),result||{},id);
   const postStage=result&&result.postIntegrity&&result.postIntegrity.status==='NOT_APPLICABLE'?'POST_TX_NOT_APPLICABLE':'POST_TX_VALIDATED';
-  sh.getRange(hit.row,6,1,6).setValues([['COMMITTED',postStage,row[7],now_(),row[9],JSON.stringify(result||{ok:true})]]);
+  sh.getRange(hitRow,6,1,6).setValues([['COMMITTED',postStage,row[7],now_(),row[9],JSON.stringify(result||{ok:true})]]);
   invalidateTransactionIndex_('journal');
-  try{transactionWalUpdateStatus_(id,'COMMITTED',{postIntegrity:result&&result.postIntegrity?result.postIntegrity.status:'NOT_APPLICABLE'});}catch(walError){try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION_WAL',entityId:String(id),status:'WAL_STATUS_UPDATE_FAILED',details:{targetStatus:'COMMITTED',error:String(walError.message||walError)}});}catch(e){}}
+  try{transactionWalUpdateStatus_(id,'COMMITTED',{postIntegrity:result&&result.postIntegrity?result.postIntegrity.status:'NOT_APPLICABLE'},hint&&hint.walRow);}catch(walError){try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION_WAL',entityId:String(id),status:'WAL_STATUS_UPDATE_FAILED',details:{targetStatus:'COMMITTED',error:String(walError.message||walError)}});}catch(e){}}
   const kind=String(row[2]||'').toUpperCase();
   const domains={
    PENJUALAN:['sales','stock','stockCard','dashboard'],
@@ -8362,9 +8561,10 @@ function txCommit_(id,result){
    STOK_OPNAME:['stock','stockCard','dashboard'],
    STOK_OPNAME_BATCH:['stock','stockCard','dashboard']
   }[kind]||[];
-  const committedRevision=domains.length?bumpCacheDomains_(domains):nextDataRevision_();
-  if(domains.includes('stock'))try{tenantPropSet_('STOCK_CACHE_REV',committedRevision);}catch(e){}
-  if(domains.includes('stockCard'))try{tenantPropSet_('STOCK_CARD_CACHE_REV',committedRevision);}catch(e){}
+  const extraProps={TX_JOURNAL_INDEX_REV:true};
+  if(domains.includes('stock'))extraProps.STOCK_CACHE_REV=true;
+  if(domains.includes('stockCard'))extraProps.STOCK_CARD_CACHE_REV=true;
+  const committedRevision=txFlushCacheDefer_(domains,extraProps);
   const auditAction={PENJUALAN:'POST',PEMBELIAN:'POST',BATAL_PENJUALAN:'CANCEL',RETUR_PENJUALAN:'POST',RETUR_PEMBELIAN:'POST',STOK_OPNAME:'POST',STOK_OPNAME_BATCH:'POST'}[kind]||'TRANSAKSI_COMMIT';
   const info=result||{},detail=[String(row[3]||'')];
   if(info.noFaktur)detail.push('Faktur '+info.noFaktur);
@@ -8377,13 +8577,22 @@ function txCommit_(id,result){
   // Satu audit event per transaksi committed; rincian item tetap ada di jurnal/transaksi.
   appendAuditFast_({username:row[9],nama:row[9]},auditAction,kind,detail.join(' | '));
   try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION',entityId:String(id),actor:String(row[9]||''),status:'TRANSACTION_COMMITTED',details:{kind:kind,reference:String(row[3]||''),postIntegrity:info.postIntegrity||{status:'NOT_APPLICABLE'},revision:committedRevision}});}catch(auditError){}
-  return;
+  delete _TX_EXEC_HINTS[id];
+  return committedRevision;
  }
 }
 function txFail_(id,error){
  try{
-  const sh=txJournalSheet_(),hit=journalEntryById_(id);if(!hit)return;
-  const v=[sh.getRange(hit.row,1,1,TX_JOURNAL_HEADERS_.length).getValues()[0]];
+  const sh=txJournalSheet_(),hint=_TX_EXEC_HINTS[id];
+  let hitRow=0,v=null;
+  if(hint&&hint.journalRow>=2&&hint.journalRow<=sh.getLastRow()){
+   const candidate=sh.getRange(hint.journalRow,1,1,TX_JOURNAL_HEADERS_.length).getValues()[0];
+   if(String(candidate[0])===String(id)){hitRow=hint.journalRow;v=[candidate];}
+  }
+  if(!hitRow){
+   const hit=journalEntryById_(id);if(!hit){txFlushCacheDefer_([]);return;}
+   hitRow=hit.row;v=[sh.getRange(hitRow,1,1,TX_JOURNAL_HEADERS_.length).getValues()[0]];
+  }
   for(let i=0;i<v.length;i++){
    if(String(v[i][0])!==String(id))continue;
    let rollback={ok:false,error:'WAL rollback belum dicoba.'},finalStatus='PARTIAL',finalStage=String(v[i][6]||'UNKNOWN');
@@ -8392,16 +8601,18 @@ function txFail_(id,error){
     if(rollback.ok){finalStatus='ROLLED_BACK';finalStage='AUTOMATIC_ROLLBACK_VERIFIED';}
    }catch(recoveryError){
     finalStatus='PARTIAL';finalStage='RECOVERY_REQUIRED';
-    try{transactionWalUpdateStatus_(id,'RECOVERY_REQUIRED',{originalError:String(error&&error.message||error||'Unknown error').slice(0,2000),rollbackError:String(recoveryError.message||recoveryError).slice(0,3000)});}catch(walError){}
+    try{transactionWalUpdateStatus_(id,'RECOVERY_REQUIRED',{originalError:String(error&&error.message||error||'Unknown error').slice(0,2000),rollbackError:String(recoveryError.message||recoveryError).slice(0,3000)},hint&&hint.walRow);}catch(walError){}
     rollback={ok:false,error:String(recoveryError.message||recoveryError)};
    }
-   sh.getRange(hit.row,6,1,7).setValues([[finalStatus,finalStage,v[i][7],now_(),v[i][9],JSON.stringify({rollback:rollback}),String(error&&error.message||error||'Unknown error').slice(0,2000)]]);
+   sh.getRange(hitRow,6,1,7).setValues([[finalStatus,finalStage,v[i][7],now_(),v[i][9],JSON.stringify({rollback:rollback}),String(error&&error.message||error||'Unknown error').slice(0,2000)]]);
    invalidateTransactionIndex_('journal');
+   txFlushCacheDefer_([]);
    appendAuditFast_({username:v[i][9],nama:v[i][9]},finalStatus==='ROLLED_BACK'?'TRANSAKSI_AUTO_ROLLBACK':'TRANSAKSI_PARTIAL',String(v[i][2]||'TRANSAKSI'),String(v[i][3]||'')+' | '+String(error&&error.message||error||'Unknown error').slice(0,1000)+' | '+String(rollback.error||'rollback verified'));
    try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION',entityId:String(id),actor:v[i][9],status:finalStatus==='ROLLED_BACK'?'TRANSACTION_AUTO_ROLLBACK_COMPLETED':'TRANSACTION_PARTIAL_RECOVERY_REQUIRED',details:{kind:String(v[i][2]||''),reference:String(v[i][3]||''),stage:finalStage,error:String(error&&error.message||error||'Unknown error').slice(0,2500),rollback:rollback}});}catch(auditError){}
+   delete _TX_EXEC_HINTS[id];
    return;
   }
- }catch(e){}
+ }catch(e){_TX_DEFERRED_CACHE_=null;}
 }
 function getTransactionIntegrityReport(token,limit){
   const s=requireSession_(token);
@@ -8744,8 +8955,8 @@ function _ucPerfOriginal_saveSale(token, data) {
     const stockCardSheet = ss.getSheetByName(APP.SHEETS.KARTU_STOK);
     const priceSheet = ensurePriceHistorySheet_();
 
-    // Idempotensi: permintaan ulang dari jaringan yang terputus tidak menggandakan transaksi.
-    const prior = salesRowsByReceipt_(noStruk, 'POSTED');
+    // Idempotensi ringan: cek kolom NoStruk langsung tanpa membangun ulang seluruh cache PENJUALAN.
+    const prior = findPostedSalesByReceiptDirect_(saleSheet, noStruk);
     if (prior.length) {
       const requested = {}, saved = {};
       items.forEach(it => {
@@ -8760,8 +8971,7 @@ function _ucPerfOriginal_saveSale(token, data) {
       const same = keys.length === Object.keys(saved).length &&
         keys.every(k => Math.abs(requested[k] - num_(saved[k])) < 0.000001);
       if (!same) throw new Error('Nomor struk sudah digunakan oleh transaksi lain. Periksa antrean sinkronisasi sebelum mencoba kembali.');
-      const productsById = {};
-      rows_(APP.SHEETS.PRODUK).forEach(p => productsById[String(p.ID)] = p);
+      const productsById = productIndex_().byId || {};
       const grossPrior = prior.reduce((a, r) => a + num_(r.Subtotal), 0);
       const discountPrior = prior.reduce((a, r) => a + num_(r.Discount), 0);
       const taxPrior = prior.reduce((a, r) => a + num_(r.Tax), 0);
@@ -8776,14 +8986,12 @@ function _ucPerfOriginal_saveSale(token, data) {
           batch: r.NoBatch || '', expired: r.Expired || '', lokasi: r.LokasiDetail || ''
         }))
       };
-      txCommit_(txJournalId,priorResult);txJournalId='';return priorResult;
+      txCommit_(txJournalId,priorResult);txJournalId='';priorResult.dataRevision=getDataRevision_();return priorResult;
     }
 
-    // Satu pembacaan per tabel inti; lookup dan alokasi selanjutnya dikerjakan di memori.
-    const products = rows_(APP.SHEETS.PRODUK);
-    const productById = {};
-    products.forEach(p => productById[String(p.ID)] = p);
-    const rackMap = map_(listMaster_(APP.SHEETS.RAK));
+    // Ambil master produk & rak dari cache indeks, lalu alokasi FEFO di memori.
+    const productById = productIndex_().byId || {};
+    const rackMap = map_(masterRows_(APP.SHEETS.RAK).filter(r => String(r.Status || 'AKTIF') === 'AKTIF'));
 
     const batchLastRow = batchSheet.getLastRow();
     const batchLastCol = Math.max(batchSheet.getLastColumn(), 1);
@@ -8944,7 +9152,7 @@ function _ucPerfOriginal_saveSale(token, data) {
     appendObjectsByHeadersFast_(saleSheet, saleObjects, HEADERS.PENJUALAN);
     appendObjectsByHeadersFast_(stockCardSheet, stockObjects, HEADERS.KARTU_STOK);
     if (priceObjects.length) appendObjectsByHeadersFast_(priceSheet, priceObjects, HEADERS.PRICE_HISTORY);
-        invalidateTransactionCache_('sales');invalidateStockCache_();
+    invalidateTransactionCache_('sales');invalidateStockCache_();
 
     const saleResult={
       ok: true, noStruk, gross, discount, tax, total: grand, metodePembayaran,
@@ -8955,11 +9163,43 @@ function _ucPerfOriginal_saveSale(token, data) {
       })),
       stockChanges: allocations.map(x=>({ProdukID:String(x.productId),NoBatch:String(x.batch||''),delta:-num_(x.qty)}))
     };
-    txCommit_(txJournalId,saleResult);txJournalId='';return saleResult;
+    txCommit_(txJournalId,saleResult);txJournalId='';
+    saleResult.dataRevision=getDataRevision_();
+    return saleResult;
   } catch(e) { if(txJournalId)txFail_(txJournalId,e); throw e; }
   finally {
+    _TX_DEFERRED_CACHE_=null;
     lock.releaseLock();
   }
+}
+function findPostedSalesByReceiptDirect_(saleSheet,noStruk){
+  const target=String(noStruk||'').trim();
+  if(!saleSheet||!target)return [];
+  const lastRow=saleSheet.getLastRow(),lastCol=saleSheet.getLastColumn();
+  if(lastRow<2||lastCol<1)return [];
+  const headers=saleSheet.getRange(1,1,1,lastCol).getValues()[0].map(v=>String(v||'').trim());
+  const strukCol=headers.indexOf('NoStruk');
+  if(strukCol<0)return salesRowsByReceipt_(target,'POSTED');
+  const colVals=saleSheet.getRange(2,strukCol+1,lastRow-1,1).getValues();
+  const matched=[];
+  for(let i=colVals.length-1;i>=0;i--){
+    if(String(colVals[i][0]||'').trim()===target)matched.push(i+2);
+  }
+  if(!matched.length)return [];
+  matched.sort((a,b)=>a-b);
+  const out=[];
+  let k=0;
+  while(k<matched.length){
+    let end=k+1;
+    while(end<matched.length&&matched[end]===matched[end-1]+1)end++;
+    const rows=saleSheet.getRange(matched[k],1,end-k,lastCol).getValues();
+    rows.forEach(r=>{
+      const o={};headers.forEach((h,ci)=>{if(h)o[h]=formatCell_(r[ci]);});
+      if(String(o.Status||'').toUpperCase()==='POSTED')out.push(o);
+    });
+    k=end;
+  }
+  return out;
 }
 /* Batalkan satu transaksi penjualan dan kembalikan stok ke batch asal. */
 function cancelSaleTransaction(token,noStruk){
@@ -12653,50 +12893,65 @@ function pwaGatewayClosureOutcomeV1_(result,dispatchError){
   return 'UNKNOWN';
 }
 
-function pwaGatewayClosureReadV1_(){
-  var props=PropertiesService.getScriptProperties(),metaRaw=props.getProperty(APOTEK_PWA_GW_CLOSURE_META_V1_);
+function pwaGatewayClosureReadV1_(withPropsSnapshot){
+  var props=PropertiesService.getScriptProperties(),all=props.getProperties(),metaRaw=all[APOTEK_PWA_GW_CLOSURE_META_V1_];
   if(metaRaw){
     var meta=JSON.parse(metaRaw);
     if(!meta||meta.version!==2||!/^[a-f0-9]{16,32}$/.test(String(meta.generation||''))||!Number.isInteger(Number(meta.shardCount))||Number(meta.shardCount)<0||Number(meta.shardCount)>20||!isFinite(Number(meta.dropped)))throw new Error('GATEWAY_CLOSURE_META_CORRUPT');
     var records=[];
     for(var i=0;i<meta.shardCount;i++){
-      var key=APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_+meta.generation+'_'+('0'+i).slice(-2),raw=props.getProperty(key);
+      var key=APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_+meta.generation+'_'+('0'+i).slice(-2),raw=all[key];
       if(!raw)throw new Error('GATEWAY_CLOSURE_SHARD_MISSING');
       var part=JSON.parse(raw);if(!Array.isArray(part)||part.length>APOTEK_PWA_GW_CLOSURE_SHARD_SIZE_V1_)throw new Error('GATEWAY_CLOSURE_SHARD_CORRUPT');
       records=records.concat(part);
     }
     if(records.length>APOTEK_PWA_GW_CLOSURE_MAX_RECORDS_V1_)throw new Error('GATEWAY_CLOSURE_RECORD_LIMIT');
-    return {version:2,generation:meta.generation,shardCount:meta.shardCount,records:records,dropped:Number(meta.dropped)||0,capacityDropped:Number(meta.capacityDropped)||0,adaptiveStats:meta.adaptiveStats||null,updatedAt:Number(meta.updatedAt)||0};
+    var res={version:2,generation:meta.generation,shardCount:meta.shardCount,records:records,dropped:Number(meta.dropped)||0,capacityDropped:Number(meta.capacityDropped)||0,adaptiveStats:meta.adaptiveStats||null,updatedAt:Number(meta.updatedAt)||0};
+    if(withPropsSnapshot)res._allProps=all;
+    return res;
   }
   // One-time compatibility migration from the v1 single-property ledger.
-  var legacy=props.getProperty(APOTEK_PWA_GW_CLOSURE_STORE_V1_);
-  if(!legacy)return {version:2,generation:'',shardCount:0,records:[],dropped:0,capacityDropped:0};
+  var legacy=all[APOTEK_PWA_GW_CLOSURE_STORE_V1_];
+  if(!legacy){
+    var empty={version:2,generation:'',shardCount:0,records:[],dropped:0,capacityDropped:0};
+    if(withPropsSnapshot)empty._allProps=all;
+    return empty;
+  }
   var parsed=JSON.parse(legacy);
   if(!parsed||parsed.version!==1||!Array.isArray(parsed.records)||!isFinite(Number(parsed.dropped)))throw new Error('GATEWAY_CLOSURE_STORE_CORRUPT');
-  return {version:2,generation:'',shardCount:0,records:parsed.records,dropped:Number(parsed.dropped)||0,capacityDropped:0};
+  var migrated={version:2,generation:'',shardCount:0,records:parsed.records,dropped:Number(parsed.dropped)||0,capacityDropped:0};
+  if(withPropsSnapshot)migrated._allProps=all;
+  return migrated;
 }
 
 /** Generation-pointer commit: write all bounded shards first, then atomically switch metadata. */
 function pwaGatewayClosureWriteV1_(store){
-  var props=PropertiesService.getScriptProperties(),oldMetaRaw=props.getProperty(APOTEK_PWA_GW_CLOSURE_META_V1_),oldMeta=null;
+  var props=PropertiesService.getScriptProperties();
+  var allProps=(store&&store._allProps)||props.getProperties();
+  var oldMetaRaw=allProps[APOTEK_PWA_GW_CLOSURE_META_V1_],oldMeta=null;
   try{oldMeta=oldMetaRaw?JSON.parse(oldMetaRaw):null;}catch(_){}
   // Remove only unreferenced generations before staging the next generation.
-  // The generation currently referenced by metadata is never touched here.
   var activePrefix=oldMeta&&oldMeta.generation?APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_+oldMeta.generation+'_':'';
-  var preflight=props.getProperties();Object.keys(preflight).forEach(function(k){if(k.indexOf(APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_)!==0)return;if(activePrefix&&k.indexOf(activePrefix)===0)return;props.deleteProperty(k);});
+  var oldShardKeys=[];
+  Object.keys(allProps).forEach(function(k){
+    if(k.indexOf(APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_)!==0)return;
+    if(activePrefix&&k.indexOf(activePrefix)===0){oldShardKeys.push(k);return;}
+    props.deleteProperty(k);
+  });
   var records=Array.isArray(store.records)?store.records:[];
   if(records.length>APOTEK_PWA_GW_CLOSURE_MAX_RECORDS_V1_)throw new Error('GATEWAY_CLOSURE_RECORD_LIMIT');
-  var generation=Utilities.getUuid().replace(/-/g,'').slice(0,20),shardCount=Math.ceil(records.length/APOTEK_PWA_GW_CLOSURE_SHARD_SIZE_V1_),written=[];
+  var generation=Utilities.getUuid().replace(/-/g,'').slice(0,20),shardCount=Math.ceil(records.length/APOTEK_PWA_GW_CLOSURE_SHARD_SIZE_V1_),shardBatch={};
   for(var i=0;i<shardCount;i++){
     var key=APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_+generation+'_'+('0'+i).slice(-2),raw=JSON.stringify(records.slice(i*APOTEK_PWA_GW_CLOSURE_SHARD_SIZE_V1_,(i+1)*APOTEK_PWA_GW_CLOSURE_SHARD_SIZE_V1_));
     if(raw.length>APOTEK_PWA_GW_CLOSURE_MAX_CHARS_V1_)throw new Error('GATEWAY_CLOSURE_SHARD_CAPACITY');
-    props.setProperty(key,raw);written.push(key);
+    shardBatch[key]=raw;
   }
+  if(shardCount>0)props.setProperties(shardBatch,false);
   var meta={version:2,generation:generation,shardCount:shardCount,dropped:Number(store.dropped)||0,capacityDropped:Number(store.capacityDropped)||0,adaptiveStats:store.adaptiveStats||null,updatedAt:Date.now()};
   props.setProperty(APOTEK_PWA_GW_CLOSURE_META_V1_,JSON.stringify(meta));
   // Metadata is now committed. Old generation and v1 monolith are safe to remove.
-  var allKeys=props.getProperties();Object.keys(allKeys).forEach(function(k){if(k.indexOf(APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_)!==0)return;if(k.indexOf(APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_+generation+'_')!==0)props.deleteProperty(k);});
-  props.deleteProperty(APOTEK_PWA_GW_CLOSURE_STORE_V1_);
+  oldShardKeys.forEach(function(k){props.deleteProperty(k);});
+  if(Object.prototype.hasOwnProperty.call(allProps,APOTEK_PWA_GW_CLOSURE_STORE_V1_))props.deleteProperty(APOTEK_PWA_GW_CLOSURE_STORE_V1_);
 }
 
 
@@ -12789,7 +13044,7 @@ function pwaGatewayClosureUpsertV1_(record){
   var lock=LockService.getScriptLock();
   lock.waitLock(8000);
   try{
-    var now=Date.now(),store=pwaGatewayClosureReadV1_();
+    var now=Date.now(),store=pwaGatewayClosureReadV1_(true);
     store.records=store.records.filter(function(x){return x&&Number(x.expiresAt)>now;});
     var idx=store.records.findIndex(function(x){return x.attemptKey===record.attemptKey;});
     if(idx>=0)store.records[idx]=Object.assign({},store.records[idx],record);
