@@ -9,6 +9,7 @@ import {
   KeyRound,
   Plus,
   Power,
+  QrCode,
   RefreshCw,
   Search,
   Shield,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import {BatchLabelPrintModal, type LabelPrintSeed} from '../components/BatchLabelPrintModal';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {exportRowsToCsv, formatDateID, formatRupiah, todayInputDate} from '../services/security';
@@ -27,6 +29,7 @@ import type {
   MyLicenseInfo,
   PaginatedResult,
   Product,
+  StockBatch,
   Supplier,
 } from '../types/apotek';
 
@@ -164,6 +167,9 @@ export const MasterDataPage: React.FC<{
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [selectedProducts, setSelectedProducts] = useState<Record<string, Product>>({});
+  const [labelModalSeeds, setLabelModalSeeds] = useState<LabelPrintSeed[] | null>(null);
+  const [loadingLabelForProdId, setLoadingLabelForProdId] = useState<string | null>(null);
 
   // Import Excel product state
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -762,6 +768,67 @@ export const MasterDataPage: React.FC<{
     showToast('Master produk diekspor ke Excel.');
   };
 
+  const productToMasterSeed = (p: Product): LabelPrintSeed => ({
+    key: `${String(p.ID)}|MASTER`,
+    ProdukID: String(p.ID),
+    KodeProduk: p.KodeProduk,
+    Barcode: p.Barcode || '',
+    NamaProduk: p.NamaProduk,
+    Satuan: p.Satuan || unitMap[String(p.SatuanID)] || '',
+    NoBatch: '',
+    Expired: '',
+    QtyStok: Number(p.Stok ?? 0),
+    HargaJual: Number(p.HargaJual || 0),
+    LokasiRak: p.RakNama || rackMap[String(p.RakID)] || '',
+    copies: 1,
+    source: 'master',
+  });
+
+  const openProductLabelPrint = async (p: Product) => {
+    const pid = String(p.ID);
+    setLoadingLabelForProdId(pid);
+    try {
+      let batches: StockBatch[] = [];
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          const res = await apotekApi.call<StockBatch[]>('getProductBatches', pid);
+          batches = Array.isArray(res) ? res : [];
+        } catch {
+          batches = [];
+        }
+      }
+      const activeBatches = batches.filter((b) => Number(b.Qty || 0) > 0);
+      const chosenBatches = activeBatches.length > 0 ? activeBatches : batches;
+      if (chosenBatches.length > 0) {
+        setLabelModalSeeds(
+          chosenBatches.map((b, idx) => {
+            const batchNo = String(b.NoBatch || 'DEFAULT').trim();
+            return {
+              key: `${pid}|${batchNo.toUpperCase()}_${String(b.ID || idx)}`,
+              ProdukID: pid,
+              KodeProduk: p.KodeProduk || b.KodeProduk || '',
+              Barcode: p.Barcode || '',
+              NamaProduk: p.NamaProduk || b.NamaProduk || '',
+              Satuan: b.Satuan || p.Satuan || unitMap[String(p.SatuanID)] || '',
+              NoBatch: batchNo,
+              Expired: b.Expired ? String(b.Expired).slice(0, 10) : '',
+              QtyStok: Number(b.Qty ?? 0),
+              HargaJual: Number(p.HargaJual || 0),
+              LokasiRak: b.LokasiRak || p.RakNama || rackMap[String(p.RakID)] || '',
+              LokasiDetail: b.LokasiDetail || '',
+              copies: 1,
+              source: 'batch',
+            };
+          }),
+        );
+      } else {
+        setLabelModalSeeds([productToMasterSeed(p)]);
+      }
+    } finally {
+      setLoadingLabelForProdId(null);
+    }
+  };
+
   const handleImportProductsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1061,6 +1128,38 @@ export const MasterDataPage: React.FC<{
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {Object.keys(selectedProducts).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedProducts({})}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                >
+                  <span>Batal Pilih ({Object.keys(selectedProducts).length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={products.length === 0 && Object.keys(selectedProducts).length === 0}
+                onClick={() => {
+                  const chosen =
+                    Object.keys(selectedProducts).length > 0
+                      ? Object.values(selectedProducts)
+                      : products;
+                  if (chosen.length === 0) {
+                    showToast('Tidak ada produk untuk dicetak labelnya.', 'warning');
+                    return;
+                  }
+                  setLabelModalSeeds(chosen.map(productToMasterSeed));
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-600 px-3 py-2 text-xs font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>
+                  {Object.keys(selectedProducts).length > 0
+                    ? `Cetak Label (${Object.keys(selectedProducts).length})`
+                    : 'Cetak Label QR/Barcode'}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleDownloadTemplate()}
@@ -1143,6 +1242,28 @@ export const MasterDataPage: React.FC<{
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                 <tr>
+                  <th className="w-8 py-2.5 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua produk di halaman ini"
+                      checked={
+                        products.length > 0 &&
+                        products.every((p) => Boolean(selectedProducts[String(p.ID)]))
+                      }
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setSelectedProducts((prev) => {
+                          const next = {...prev};
+                          products.forEach((p) => {
+                            const key = String(p.ID);
+                            if (checked) next[key] = p;
+                            else delete next[key];
+                          });
+                          return next;
+                        });
+                      }}
+                    />
+                  </th>
                   <th className="py-2.5 pr-3 font-semibold">Kode / Barcode</th>
                   <th className="py-2.5 pr-3 font-semibold">Nama Obat</th>
                   <th className="py-2.5 pr-3 font-semibold">Kategori / Rak</th>
@@ -1155,21 +1276,44 @@ export const MasterDataPage: React.FC<{
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {loading ? (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-slate-500">
+                    <td colSpan={8} className="py-8 text-center text-slate-500">
                       Memuat daftar produk...
                     </td>
                   </tr>
                 ) : products.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-slate-500">
+                    <td colSpan={8} className="py-8 text-center text-slate-500">
                       Tidak ada produk ditemukan.
                     </td>
                   </tr>
                 ) : (
                   products.map((p) => {
                     const active = String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF';
+                    const isSelected = Boolean(selectedProducts[String(p.ID)]);
                     return (
-                      <tr key={String(p.ID)} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <tr
+                        key={String(p.ID)}
+                        className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
+                          isSelected ? 'bg-cyan-50/50 dark:bg-cyan-950/20' : ''
+                        }`}
+                      >
+                        <td className="py-2.5 pr-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`Pilih ${p.NamaProduk}`}
+                            checked={isSelected}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              const key = String(p.ID);
+                              setSelectedProducts((prev) => {
+                                const next = {...prev};
+                                if (checked) next[key] = p;
+                                else delete next[key];
+                                return next;
+                              });
+                            }}
+                          />
+                        </td>
                         <td className="py-2.5 pr-3 font-mono">
                           <div className="font-semibold">{p.KodeProduk}</div>
                           <div className="text-[11px] text-slate-500">{p.Barcode || '—'}</div>
@@ -1206,6 +1350,19 @@ export const MasterDataPage: React.FC<{
                           <div className="inline-flex gap-1.5">
                             <button
                               type="button"
+                              disabled={loadingLabelForProdId === String(p.ID)}
+                              onClick={() => void openProductLabelPrint(p)}
+                              title="Cetak Label QR Code & Barcode FEFO"
+                              className="rounded-lg border border-slate-200 p-1.5 text-cyan-700 hover:bg-cyan-50 disabled:opacity-50 dark:border-slate-700 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
+                            >
+                              {loadingLabelForProdId === String(p.ID) ? (
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <QrCode className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
                               onClick={() =>
                                 setProdModal({
                                   ...p,
@@ -1214,6 +1371,7 @@ export const MasterDataPage: React.FC<{
                                   _origHargaJual: Number(p.HargaJual || 0),
                                 })
                               }
+                              title="Edit produk"
                               className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
@@ -1221,6 +1379,7 @@ export const MasterDataPage: React.FC<{
                             <button
                               type="button"
                               onClick={() => void toggleProductStatus(p)}
+                              title="Ubah status aktif produk"
                               className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
                             >
                               <Power className="h-3.5 w-3.5" />
@@ -1616,6 +1775,13 @@ export const MasterDataPage: React.FC<{
             </div>
           </div>
         )}
+
+        <BatchLabelPrintModal
+          open={Boolean(labelModalSeeds)}
+          initialItems={labelModalSeeds || []}
+          title="Cetak Label QR Code & Barcode Produk / Batch FEFO"
+          onClose={() => setLabelModalSeeds(null)}
+        />
       </div>
     );
   }

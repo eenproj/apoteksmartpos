@@ -15,6 +15,7 @@ import {
   Play,
   Plus,
   PowerOff,
+  QrCode,
   RefreshCw,
   Repeat,
   Search,
@@ -25,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import {BatchLabelPrintModal, type LabelPrintSeed} from '../components/BatchLabelPrintModal';
 import {InventoryControlPanel} from '../components/InventoryControlPanel';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
@@ -147,6 +149,8 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
   const [loading, setLoading] = useState(false);
   const [locModal, setLocModal] = useState<{batchId: string; detail: string} | null>(null);
   const [locSaving, setLocSaving] = useState(false);
+  const [selectedBatches, setSelectedBatches] = useState<Record<string, StockBatch>>({});
+  const [labelModalSeeds, setLabelModalSeeds] = useState<LabelPrintSeed[] | null>(null);
 
   // Quick Opname from Stock modal
   const [quickOpModal, setQuickOpModal] = useState<{
@@ -708,25 +712,32 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         }
       }
 
+      const rawParts = code.includes('|') ? code.split('|').map((s) => s.trim()) : null;
+      const lookupCode = rawParts && rawParts[0] ? rawParts[0] : code;
+      const qrBatchHint = rawParts && rawParts[1] ? rawParts[1] : '';
+      const qrExpHint = rawParts && rawParts[2] ? rawParts[2] : '';
+
       const allProds = data?.master?.produk || [];
       let prod: Product | undefined =
         allProds.find(
           (p) =>
             String(p.Barcode || '').trim().toLowerCase() === code.toLowerCase() ||
-            String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase(),
+            String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase() ||
+            String(p.Barcode || '').trim().toLowerCase() === lookupCode.toLowerCase() ||
+            String(p.KodeProduk || '').trim().toLowerCase() === lookupCode.toLowerCase(),
         ) ||
-        allProds.find((p) => String(p.ID) === code);
+        allProds.find((p) => String(p.ID) === lookupCode);
 
       if (!prod && navigator.onLine) {
         setOpLookupBusy(true);
         try {
-          const foundList = await apotekApi.call<Product[]>('getProductSearch', code);
+          const foundList = await apotekApi.call<Product[]>('getProductSearch', lookupCode);
           if (Array.isArray(foundList) && foundList.length > 0) {
             prod =
               foundList.find(
                 (p) =>
-                  String(p.Barcode || '').trim().toLowerCase() === code.toLowerCase() ||
-                  String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase(),
+                  String(p.Barcode || '').trim().toLowerCase() === lookupCode.toLowerCase() ||
+                  String(p.KodeProduk || '').trim().toLowerCase() === lookupCode.toLowerCase(),
               ) || (foundList.length === 1 ? foundList[0] : undefined);
           }
         } catch {
@@ -766,12 +777,21 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
         prodBatches = await ensureProductBatchesLoaded(pid);
       }
 
-      const chosenBatch = prodBatches[0] || null;
-      const batchNo = chosenBatch?.NoBatch?.trim() || 'DEFAULT';
+      const hintedBatch = qrBatchHint
+        ? prodBatches.find(
+            (b) => String(b.NoBatch || '').trim().toLowerCase() === qrBatchHint.toLowerCase(),
+          ) || null
+        : null;
+      const chosenBatch = hintedBatch || (!qrBatchHint ? prodBatches[0] || null : null);
+      const batchNo = chosenBatch?.NoBatch?.trim() || qrBatchHint || 'DEFAULT';
       const sysQty = chosenBatch
         ? Number(chosenBatch.Qty || 0)
-        : Number(prod.Stok ?? 0);
-      const expStr = chosenBatch?.Expired ? String(chosenBatch.Expired).slice(0, 10) : '';
+        : qrBatchHint
+          ? 0
+          : Number(prod.Stok ?? 0);
+      const expStr = chosenBatch?.Expired
+        ? String(chosenBatch.Expired).slice(0, 10)
+        : qrExpHint || '';
       const rowKey = `${pid}|${batchNo.toLowerCase()}`;
 
       const existingRow = opScanItemsRef.current.find((r) => r.key === rowKey);
@@ -2901,6 +2921,61 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
             Kontrol Persediaan
           </button>
         </div>
+
+        {stokTab === 'batches' && (
+          <div className="flex flex-wrap items-center gap-2">
+            {Object.keys(selectedBatches).length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedBatches({})}
+                className="shrink-0 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Batal Pilih ({Object.keys(selectedBatches).length})
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={rows.length === 0 && Object.keys(selectedBatches).length === 0}
+              onClick={() => {
+                const chosen =
+                  Object.keys(selectedBatches).length > 0 ? Object.values(selectedBatches) : rows;
+                if (chosen.length === 0) {
+                  showToast('Tidak ada batch persediaan untuk dicetak.', 'warning');
+                  return;
+                }
+                const seeds: LabelPrintSeed[] = chosen.map((b, idx) => {
+                  const master = opProductsById.get(String(b.ProdukID));
+                  const batchNo = String(b.NoBatch || 'DEFAULT').trim();
+                  return {
+                    key: `${String(b.ProdukID)}|${batchNo.toUpperCase()}_${String(b.ID || idx)}`,
+                    ProdukID: String(b.ProdukID),
+                    KodeProduk: b.KodeProduk || master?.KodeProduk || '',
+                    Barcode: master?.Barcode || '',
+                    NamaProduk: b.NamaProduk || master?.NamaProduk || '',
+                    Satuan: b.Satuan || master?.Satuan || '',
+                    NoBatch: batchNo,
+                    Expired: b.Expired ? String(b.Expired).slice(0, 10) : '',
+                    QtyStok: Number(b.Qty ?? 0),
+                    HargaJual: Number(master?.HargaJual || 0),
+                    LokasiRak: b.LokasiRak || master?.RakNama || '',
+                    LokasiDetail: b.LokasiDetail || '',
+                    copies: 1,
+                    source: 'batch',
+                  };
+                });
+                setLabelModalSeeds(seeds);
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-40"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              <span>
+                {Object.keys(selectedBatches).length > 0
+                  ? `Cetak Label FEFO (${Object.keys(selectedBatches).length})`
+                  : 'Cetak Label QR/Barcode FEFO'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {stokTab === 'control' ? (
@@ -3019,6 +3094,34 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
               <tr>
+                <th className="w-8 py-2.5 pr-2">
+                  <input
+                    type="checkbox"
+                    aria-label="Pilih semua batch di halaman ini"
+                    checked={
+                      rows.length > 0 &&
+                      rows.every((r, idx) =>
+                        Boolean(
+                          selectedBatches[
+                            String(r.ID || `${r.ProdukID}|${r.NoBatch || idx}`)
+                          ],
+                        ),
+                      )
+                    }
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setSelectedBatches((prev) => {
+                        const next = {...prev};
+                        rows.forEach((r, idx) => {
+                          const rowKey = String(r.ID || `${r.ProdukID}|${r.NoBatch || idx}`);
+                          if (checked) next[rowKey] = r;
+                          else delete next[rowKey];
+                        });
+                        return next;
+                      });
+                    }}
+                  />
+                </th>
                 <th className="py-2.5 pr-3 font-semibold">Produk</th>
                 <th className="py-2.5 pr-3 font-semibold">Batch</th>
                 <th className="py-2.5 pr-3 text-right font-semibold">Qty</th>
@@ -3026,114 +3129,170 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                 <th className="py-2.5 pr-3 font-semibold">Status</th>
                 <th className="py-2.5 pr-3 font-semibold">Kadaluarsa</th>
                 <th className="py-2.5 pr-3 font-semibold">Lokasi Rak</th>
-                {canBatchActions && <th className="py-2.5 text-right font-semibold">Aksi</th>}
+                <th className="py-2.5 text-right font-semibold">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-500">
+                  <td colSpan={9} className="py-8 text-center text-slate-500">
                     Memuat data batch persediaan...
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-500">
+                  <td colSpan={9} className="py-8 text-center text-slate-500">
                     Tidak ada batch persediaan yang cocok.
                   </td>
                 </tr>
               ) : (
-                rows.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="py-2.5 pr-3">
-                      <div className="font-semibold text-slate-900 dark:text-slate-100">
-                        {row.NamaProduk}
-                      </div>
-                      <div className="font-mono text-[11px] text-slate-500">
-                        {row.KodeProduk} · {row.Kategori || '-'}
-                      </div>
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono">{row.NoBatch || '-'}</td>
-                    <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
-                      {row.Qty} {row.Satuan || ''}
-                    </td>
-                    <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
-                      {formatRupiah(Number(row.Qty || 0) * Number(row.HargaBeli || 0))}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <span
-                        className={`font-semibold ${
-                          row.StatusStok === 'NEGATIF'
-                            ? 'text-rose-600'
-                            : row.StatusStok === 'KOSONG'
-                              ? 'text-amber-600'
-                              : 'text-emerald-600'
-                        }`}
-                      >
-                        {row.StatusStok}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono">{formatDateID(row.Expired)}</td>
-                    <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">
-                      {[row.LokasiRak, row.LokasiDetail].filter(Boolean).join(', ') || '-'}
-                    </td>
-                    {canBatchActions && (
+                rows.map((row, idx) => {
+                  const rowSelectKey = String(row.ID || `${row.ProdukID}|${row.NoBatch || idx}`);
+                  const isRowSelected = Boolean(selectedBatches[rowSelectKey]);
+                  return (
+                    <tr
+                      key={rowSelectKey}
+                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
+                        isRowSelected ? 'bg-cyan-50/50 dark:bg-cyan-950/20' : ''
+                      }`}
+                    >
+                      <td className="py-2.5 pr-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih batch ${row.NamaProduk} ${row.NoBatch || ''}`}
+                          checked={isRowSelected}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setSelectedBatches((prev) => {
+                              const next = {...prev};
+                              if (checked) next[rowSelectKey] = row;
+                              else delete next[rowSelectKey];
+                              return next;
+                            });
+                          }}
+                        />
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {row.NamaProduk}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500">
+                          {row.KodeProduk} · {row.Kategori || '-'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono">{row.NoBatch || '-'}</td>
+                      <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
+                        {row.Qty} {row.Satuan || ''}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                        {formatRupiah(Number(row.Qty || 0) * Number(row.HargaBeli || 0))}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span
+                          className={`font-semibold ${
+                            row.StatusStok === 'NEGATIF'
+                              ? 'text-rose-600'
+                              : row.StatusStok === 'KOSONG'
+                                ? 'text-amber-600'
+                                : 'text-emerald-600'
+                          }`}
+                        >
+                          {row.StatusStok}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono">{formatDateID(row.Expired)}</td>
+                      <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">
+                        {[row.LokasiRak, row.LokasiDetail].filter(Boolean).join(', ') || '-'}
+                      </td>
                       <td className="py-2.5 text-right">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() =>
-                              setLocModal({
-                                batchId: String(row.ID),
-                                detail: row.LokasiDetail || '',
-                              })
-                            }
-                            title="Atur lokasi rak batch"
-                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                            onClick={() => {
+                              const master = opProductsById.get(String(row.ProdukID));
+                              const batchNo = String(row.NoBatch || 'DEFAULT').trim();
+                              setLabelModalSeeds([
+                                {
+                                  key: `${String(row.ProdukID)}|${batchNo.toUpperCase()}_${String(row.ID || idx)}`,
+                                  ProdukID: String(row.ProdukID),
+                                  KodeProduk: row.KodeProduk || master?.KodeProduk || '',
+                                  Barcode: master?.Barcode || '',
+                                  NamaProduk: row.NamaProduk || master?.NamaProduk || '',
+                                  Satuan: row.Satuan || master?.Satuan || '',
+                                  NoBatch: batchNo,
+                                  Expired: row.Expired ? String(row.Expired).slice(0, 10) : '',
+                                  QtyStok: Number(row.Qty ?? 0),
+                                  HargaJual: Number(master?.HargaJual || 0),
+                                  LokasiRak: row.LokasiRak || master?.RakNama || '',
+                                  LokasiDetail: row.LokasiDetail || '',
+                                  copies: 1,
+                                  source: 'batch',
+                                },
+                              ]);
+                            }}
+                            title="Cetak Label QR Code & Barcode FEFO"
+                            className="rounded-lg border border-slate-200 p-1.5 text-cyan-700 hover:bg-cyan-50 dark:border-slate-700 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
                           >
-                            <MapPin className="h-3.5 w-3.5" />
+                            <QrCode className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setQuickOpModal({
-                                ProdukID: String(row.ProdukID),
-                                NamaProduk: row.NamaProduk,
-                                NoBatch: row.NoBatch || 'DEFAULT',
-                                QtySistem: Number(row.Qty ?? 0),
-                                QtyFisik: String(row.Qty ?? 0),
-                                Expired: row.Expired ? String(row.Expired).slice(0, 10) : '',
-                                Catatan: '',
-                              })
-                            }
-                            title="Stok Opname Cepat"
-                            className="rounded-lg border border-slate-200 p-1.5 text-cyan-700 hover:bg-cyan-50 dark:border-slate-700 dark:text-cyan-400"
-                          >
-                            <ClipboardList className="h-3.5 w-3.5" />
-                          </button>
-                          {hasFeature('rencana') && (
-                            <button
-                              type="button"
-                              onClick={() => setActivePage('rencana')}
-                              title="Buat Rencana Pembelian"
-                              className="rounded-lg border border-slate-200 p-1.5 text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:text-emerald-400"
-                            >
-                              <ShoppingBag className="h-3.5 w-3.5" />
-                            </button>
+                          {canBatchActions && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLocModal({
+                                    batchId: String(row.ID),
+                                    detail: row.LokasiDetail || '',
+                                  })
+                                }
+                                title="Atur lokasi rak batch"
+                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                              >
+                                <MapPin className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQuickOpModal({
+                                    ProdukID: String(row.ProdukID),
+                                    NamaProduk: row.NamaProduk,
+                                    NoBatch: row.NoBatch || 'DEFAULT',
+                                    QtySistem: Number(row.Qty ?? 0),
+                                    QtyFisik: String(row.Qty ?? 0),
+                                    Expired: row.Expired ? String(row.Expired).slice(0, 10) : '',
+                                    Catatan: '',
+                                  })
+                                }
+                                title="Stok Opname Cepat"
+                                className="rounded-lg border border-slate-200 p-1.5 text-cyan-700 hover:bg-cyan-50 dark:border-slate-700 dark:text-cyan-400"
+                              >
+                                <ClipboardList className="h-3.5 w-3.5" />
+                              </button>
+                              {hasFeature('rencana') && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActivePage('rencana')}
+                                  title="Buat Rencana Pembelian"
+                                  className="rounded-lg border border-slate-200 p-1.5 text-emerald-700 hover:bg-emerald-50 dark:border-slate-700 dark:text-emerald-400"
+                                >
+                                  <ShoppingBag className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleDeactivateProduct(row)}
+                                title="Nonaktifkan Produk"
+                                className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-900"
+                              >
+                                <PowerOff className="h-3.5 w-3.5" />
+                              </button>
+                            </>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleDeactivateProduct(row)}
-                            title="Nonaktifkan Produk"
-                            className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-900"
-                          >
-                            <PowerOff className="h-3.5 w-3.5" />
-                          </button>
                         </div>
                       </td>
-                    )}
-                  </tr>
-                ))
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -3304,6 +3463,13 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
           </form>
         </div>
       )}
+
+      <BatchLabelPrintModal
+        open={Boolean(labelModalSeeds)}
+        initialItems={labelModalSeeds || []}
+        title="Cetak Label QR Code & Barcode Batch FEFO"
+        onClose={() => setLabelModalSeeds(null)}
+      />
     </div>
   );
 };

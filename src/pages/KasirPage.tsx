@@ -470,10 +470,15 @@ export const KasirPage: React.FC = () => {
       }
       setBarcodeInput('');
 
+      const rawParts = code.includes('|') ? code.split('|').map((s) => s.trim()) : null;
+      const lookupCode = rawParts && rawParts[0] ? rawParts[0] : code;
+
       const localMatch = activeProducts.find(
         (p) =>
           String(p.Barcode || '').trim().toLowerCase() === code.toLowerCase() ||
-          String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase(),
+          String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase() ||
+          String(p.Barcode || '').trim().toLowerCase() === lookupCode.toLowerCase() ||
+          String(p.KodeProduk || '').trim().toLowerCase() === lookupCode.toLowerCase(),
       );
       if (localMatch) {
         const addRes = await addProductToCart(localMatch);
@@ -501,7 +506,7 @@ export const KasirPage: React.FC = () => {
       try {
         const res = await apotekApi.call<{ok?: boolean; found?: boolean; product?: Product}>(
           'getBarcodeProductFast',
-          code,
+          lookupCode,
         );
         if (res?.found && res.product) {
           const addRes = await addProductToCart(res.product);
