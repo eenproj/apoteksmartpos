@@ -2898,7 +2898,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
-            Kontrol Persediaan (ABC · ROP · Min-Max)
+            Kontrol Persediaan
           </button>
         </div>
       </div>
