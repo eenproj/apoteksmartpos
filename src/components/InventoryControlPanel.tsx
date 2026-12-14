@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
+  Calculator,
   CheckCircle2,
   Download,
   RefreshCw,
@@ -10,6 +11,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import {InventoryRopSimulator} from './InventoryRopSimulator';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {
@@ -106,6 +108,7 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
   const [isSimulated, setIsSimulated] = useState(false);
 
   const [showConfigPanel, setShowConfigPanel] = useState(false);
+  const [showQuickSimulator, setShowQuickSimulator] = useState(false);
   const [draftConfig, setDraftConfig] = useState<InventoryControlConfig>(DEFAULT_CONFIG);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -510,10 +513,28 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowQuickSimulator((v) => !v);
+                setShowConfigPanel(false);
+              }}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                showQuickSimulator
+                  ? 'border-cyan-700 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-300'
+                  : 'border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Calculator className="h-3.5 w-3.5" />
+              <span>Kalkulator ROP</span>
+            </button>
             {canConfigure && (
               <button
                 type="button"
-                onClick={() => setShowConfigPanel((v) => !v)}
+                onClick={() => {
+                  setShowConfigPanel((v) => !v);
+                  setShowQuickSimulator(false);
+                }}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
                   showConfigPanel
                     ? 'border-cyan-700 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-300'
@@ -850,6 +871,24 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Instant Local ROP & Safety Stock Simulator */}
+        {showQuickSimulator && (
+          <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <InventoryRopSimulator
+              products={analysis?.items}
+              defaultCycleDays={cfg.orderCycleDays}
+              defaultLeadTimeDays={cfg.defaultLeadTimeDays}
+              safetyDaysByClass={{
+                A: cfg.safetyDaysA,
+                B: cfg.safetyDaysB,
+                C: cfg.safetyDaysC,
+              }}
+              title="Kalkulator Simulasi Cepat (ROP · Safety Stock · FEFO)"
+              subtitle="Uji skenario perubahan pemakaian, lead time, atau stok kedaluwarsa secara instan tanpa mengubah data apotek."
+            />
           </div>
         )}
       </section>

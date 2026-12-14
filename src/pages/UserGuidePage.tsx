@@ -17,6 +17,7 @@ import {
   TroubleshootingFlowchart,
   WorkflowEndToEndFlowchart,
 } from '../components/GuideFlowcharts';
+import {InventoryRopSimulator} from '../components/InventoryRopSimulator';
 
 interface TocItem {
   id: string;
@@ -1102,6 +1103,8 @@ export const UserGuidePage: React.FC = () => {
               <strong className="font-mono tabular-nums">+160 strip</strong> (240 &minus; 80).
             </p>
           </div>
+
+          <InventoryRopSimulator />
         </div>
 
         {/* 6.2 Cara Membuka & Memahami Tampilan */}
