@@ -80,6 +80,7 @@ const MAX_READ_CACHE_ENTRIES = 100;
 const READ_METHODS = new Set([
   'bootstrap',
   'bootstrapShell',
+  'bootstrapStartupBundle',
   'getBootstrapMaster',
   'getBootstrapProducts',
   'getBootstrapProductsPage',
@@ -147,6 +148,10 @@ const READ_METHODS = new Set([
 ]);
 
 const STATIC_CACHE_POLICIES: Record<string, ReadCachePolicy> = {
+  bootstrapStartupBundle: {
+    domains: ['master', 'product', 'masterProduct', 'stock', 'dashboard', 'plan', 'global'],
+    ttlMs: 45_000,
+  },
   getDashboard: {domains: ['dashboard', 'sales', 'purchase', 'stock', 'global'], ttlMs: 45_000},
   getDashboardChart: {domains: ['dashboard', 'sales', 'purchase', 'global'], ttlMs: 90_000},
   getNotifications: {domains: ['stock', 'product', 'global'], ttlMs: 45_000},
@@ -826,6 +831,10 @@ class ApotekSecureClient {
     user: UserSession | null;
     profileComplete?: boolean;
     profileMissing?: string[];
+    features?: string[];
+    permissions?: string[];
+    settings?: Record<string, unknown>;
+    dataRevision?: Record<string, unknown>;
   } {
     const r = payload as {
       ok?: boolean;
@@ -837,6 +846,10 @@ class ApotekSecureClient {
       tenant?: Record<string, unknown>;
       profileComplete?: boolean;
       profileMissing?: string[];
+      features?: string[];
+      permissions?: string[];
+      settings?: Record<string, unknown>;
+      dataRevision?: Record<string, unknown>;
     };
 
     if (!r || r.ok !== true || !r.accessToken || !r.refreshToken) {
@@ -851,10 +864,19 @@ class ApotekSecureClient {
       tenant: r.tenant || null,
     };
 
+    if (r.dataRevision && typeof r.dataRevision === 'object') {
+      this.syncRevision(r.dataRevision);
+    }
+
     return {
       user: this.auth.user,
       profileComplete: r.profileComplete,
       profileMissing: r.profileMissing,
+      features: Array.isArray(r.features) ? r.features : undefined,
+      permissions: Array.isArray(r.permissions) ? r.permissions : undefined,
+      settings: r.settings && typeof r.settings === 'object' ? r.settings : undefined,
+      dataRevision:
+        r.dataRevision && typeof r.dataRevision === 'object' ? r.dataRevision : undefined,
     };
   }
 
@@ -947,7 +969,9 @@ class ApotekSecureClient {
         if (method === 'getDataRevision' && result && typeof result === 'object') {
           this.syncRevision(result as Record<string, unknown>);
         } else if (
-          (method === 'bootstrap' || method === 'bootstrapShell') &&
+          (method === 'bootstrap' ||
+            method === 'bootstrapShell' ||
+            method === 'bootstrapStartupBundle') &&
           result &&
           typeof result === 'object' &&
           'dataRevision' in (result as Record<string, unknown>)

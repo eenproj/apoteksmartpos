@@ -470,44 +470,50 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     }
   }, []);
 
+  const applyBrandingData = useCallback(
+    (branding: (ApotekProfile & {receiptPrefs?: Partial<ReceiptPrefs> | null}) | null | undefined) => {
+      if (!branding || typeof branding !== 'object') return;
+      const {receiptPrefs: serverReceiptPrefs, ...apotekFields} = branding;
+      setProfile((prev) => ({...prev, ...apotekFields}));
+      if (serverReceiptPrefs && typeof serverReceiptPrefs === 'object') {
+        const serverTs = Number(serverReceiptPrefs.updatedAt || 0);
+        const localTs = Number(receiptPrefsRef.current.updatedAt || 0);
+        if (serverTs > localTs) {
+          setReceiptPrefs((prev) => {
+            const merged: ReceiptPrefs = {
+              ...DEFAULT_RECEIPT_PREFS,
+              ...prev,
+              ...serverReceiptPrefs,
+              // Keep device-local printer hardware preferences intact
+              printerName: prev.printerName,
+              preferredTransport: prev.preferredTransport,
+              serialBaudRate: prev.serialBaudRate,
+              autoPrintThermal: prev.autoPrintThermal,
+            };
+            try {
+              localStorage.setItem(RECEIPT_PREFS_KEY, JSON.stringify(merged));
+            } catch {
+              // Ignore storage failures
+            }
+            return merged;
+          });
+        }
+      }
+    },
+    [],
+  );
+
   const refreshBranding = useCallback(async () => {
     if (!apotekApi.isAuthenticated()) return;
     try {
       const branding = await apotekApi.call<
         ApotekProfile & {receiptPrefs?: Partial<ReceiptPrefs> | null}
       >('getApotekBranding');
-      if (branding && typeof branding === 'object') {
-        const {receiptPrefs: serverReceiptPrefs, ...apotekFields} = branding;
-        setProfile((prev) => ({...prev, ...apotekFields}));
-        if (serverReceiptPrefs && typeof serverReceiptPrefs === 'object') {
-          const serverTs = Number(serverReceiptPrefs.updatedAt || 0);
-          const localTs = Number(receiptPrefsRef.current.updatedAt || 0);
-          if (serverTs > localTs) {
-            setReceiptPrefs((prev) => {
-              const merged: ReceiptPrefs = {
-                ...DEFAULT_RECEIPT_PREFS,
-                ...prev,
-                ...serverReceiptPrefs,
-                // Keep device-local printer hardware preferences intact
-                printerName: prev.printerName,
-                preferredTransport: prev.preferredTransport,
-                serialBaudRate: prev.serialBaudRate,
-                autoPrintThermal: prev.autoPrintThermal,
-              };
-              try {
-                localStorage.setItem(RECEIPT_PREFS_KEY, JSON.stringify(merged));
-              } catch {
-                // Ignore storage failures
-              }
-              return merged;
-            });
-          }
-        }
-      }
+      applyBrandingData(branding);
     } catch {
       // Non-blocking branding sync
     }
-  }, []);
+  }, [applyBrandingData]);
 
   const applyBootstrapPayload = useCallback((boot: BootstrapData) => {
     setData(boot);
@@ -555,6 +561,58 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     const gen = (bootstrapGenRef.current += 1);
     setIsBootstrapping(true);
     try {
+      // Jalur cepat utama: 1 permintaan terpadu untuk master, dashboard, notifikasi, branding, dan RBAC
+      try {
+        const bundle = await apotekApi.call<
+          BootstrapData & {
+            features?: string[];
+            profileComplete?: boolean;
+            profileMissing?: string[];
+            pendingOrdersCount?: number;
+            notifications?: NotificationSummary;
+            branding?: (ApotekProfile & {receiptPrefs?: Partial<ReceiptPrefs> | null}) | null;
+          }
+        >('bootstrapStartupBundle');
+        if (gen !== bootstrapGenRef.current) return;
+        if (bundle && bundle.user) {
+          applyBootstrapPayload(bundle);
+          if (Array.isArray(bundle.features)) {
+            setFeatureAccess(bundle.features);
+            setFeatureAccessReady(true);
+            featureAccessReadyRef.current = true;
+          }
+          if (bundle.profileComplete !== undefined) {
+            setProfileComplete(bundle.profileComplete !== false);
+            setProfileMissing(Array.isArray(bundle.profileMissing) ? bundle.profileMissing : []);
+            profileStatusLoadedRef.current = true;
+          }
+          if (typeof bundle.pendingOrdersCount === 'number') {
+            setPendingOrdersCount(bundle.pendingOrdersCount);
+          }
+          if (bundle.notifications) {
+            setNotifications({
+              lowStock: Array.isArray(bundle.notifications.lowStock)
+                ? bundle.notifications.lowStock
+                : [],
+              expired: Array.isArray(bundle.notifications.expired)
+                ? bundle.notifications.expired
+                : [],
+              expiring: Array.isArray(bundle.notifications.expiring)
+                ? bundle.notifications.expiring
+                : [],
+            });
+          }
+          if (bundle.branding) {
+            applyBrandingData(bundle.branding);
+          }
+          return;
+        }
+      } catch {
+        // Fallback ke alur bertahap lama bila deployment Apps Script belum diperbarui
+      }
+
+      if (gen !== bootstrapGenRef.current) return;
+
       let shell: BootstrapData | null = null;
       try {
         shell = await apotekApi.call<BootstrapData>('bootstrapShell');
@@ -688,6 +746,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     }
   }, [
     applyBootstrapPayload,
+    applyBrandingData,
     refreshNotifications,
     refreshBranding,
     refreshFeatureAccess,
@@ -753,17 +812,35 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const signIn = useCallback(
     async (email: string, password: string) => {
       const auth = await apotekApi.login(email, password);
-      featureAccessReadyRef.current = false;
+      if (Array.isArray(auth.features)) {
+        setFeatureAccess(auth.features);
+        setFeatureAccessReady(true);
+        featureAccessReadyRef.current = true;
+      } else {
+        setFeatureAccess([]);
+        setFeatureAccessReady(false);
+        featureAccessReadyRef.current = false;
+      }
       profileStatusLoadedRef.current = auth.profileComplete !== undefined;
+      if (auth.user) {
+        setData({
+          user: auth.user,
+          master: {kategori: [], satuan: [], rak: [], supplier: [], produk: []},
+          dataRevision: auth.dataRevision as Record<string, string | number> | undefined,
+        });
+        if (auth.dataRevision) {
+          lastRevisionRef.current = JSON.stringify(auth.dataRevision);
+        }
+      }
       setUser(auth.user);
       setIsAuthenticated(true);
       setProfileComplete(auth.profileComplete !== false);
       setProfileMissing(Array.isArray(auth.profileMissing) ? auth.profileMissing : []);
       lastActivityRef.current = Date.now();
       lastRevisionCheckRef.current = Date.now();
-      await runProgressiveBootstrap();
       setActivePage(auth.profileComplete === false ? 'profilApotek' : 'dashboard');
       showToast(`Selamat datang, ${auth.user?.nama || 'Pengguna'}.`);
+      void runProgressiveBootstrap();
     },
     [runProgressiveBootstrap, showToast],
   );

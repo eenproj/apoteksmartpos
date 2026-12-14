@@ -491,6 +491,9 @@ function pwaGatewayExecuteIdempotent_(p){
   if(!/^[A-Za-z0-9_-]{16,100}$/.test(requestId))throw new Error('Request ID gateway tidak valid.');
   var fingerprint=pwaGatewaySha256Hex_(origin+'|'+method+'|'+rawArgs),keys=pwaGatewayIdempotencyKeys_(requestId);
   var readOnly=pwaGatewayIsReadOnlyMethod_(method);
+  if(['pwaLoginV12','pwaRefreshV12','pwaLogoutV12'].indexOf(method)>=0){
+    return pwaGatewayDispatch_(p);
+  }
   if(readOnly){
     var cached=pwaGatewayIdempotencyReadResult_(keys.result);
     if(cached&&cached.fingerprint===fingerprint&&Object.prototype.hasOwnProperty.call(cached,'result'))return cached.result;
@@ -1808,17 +1811,77 @@ function importFullBackupForSession_(s, backup, expectedSpreadsheetId) {
 /* ========================= AUTH ========================= */
 
 
+const EMAIL_TENANT_IDX_REV_PROP_='APOTEK_EMAIL_TENANT_IDX_REV_V1';
+const EMAIL_TENANT_IDX_PREFIX_='APOTEK_ETIDX_';
+function emailTenantIdxRev_(){
+  const m=scriptPropsMap_();
+  return String(m[EMAIL_TENANT_IDX_REV_PROP_]||'1');
+}
+function bumpEmailTenantIdxRev_(){
+  const next=String((Number(emailTenantIdxRev_())||1)+1);
+  try{
+    PropertiesService.getScriptProperties().setProperty(EMAIL_TENANT_IDX_REV_PROP_,next);
+    if(_SCRIPT_PROPS_MAP_)_SCRIPT_PROPS_MAP_[EMAIL_TENANT_IDX_REV_PROP_]=next;
+  }catch(e){}
+}
+function emailTenantCacheKey_(email){
+  return EMAIL_TENANT_IDX_PREFIX_+emailTenantIdxRev_()+'_'+hash_(email).slice(0,40);
+}
+function getCachedTenantForEmail_(email,tenants){
+  try{
+    const tid=CacheService.getScriptCache().get(emailTenantCacheKey_(email));
+    if(!tid)return null;
+    return tenants.find(t=>t.tenantId===tid&&t.status==='AKTIF')||null;
+  }catch(e){return null;}
+}
+function putCachedTenantForEmail_(email,tenantId){
+  if(!email||!tenantId)return;
+  try{CacheService.getScriptCache().put(emailTenantCacheKey_(email),String(tenantId),21600);}catch(e){}
+}
+function clearCachedTenantForEmail_(email){
+  if(!email)return;
+  try{CacheService.getScriptCache().remove(emailTenantCacheKey_(email));}catch(e){}
+}
+
 /**
  * Resolve tenant from registered user email.
  * Email must be unique across active tenant databases.
  */
-function resolveTenantForLogin_(emailInput) {
+function resolveTenantForLoginWithMeta_(emailInput,bypassCache) {
   const email=normalizeLicenseEmail_(emailInput);
   if(!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     throw new Error('Masukkan alamat email yang valid.');
 
   const tenants=activeTenants_();
   const previous=_ACTIVE_TENANT;
+
+  // Jalur cepat Admin Pemilik Skrip: selalu langsung menuju tenant DEFAULT tanpa memindai tenant lain.
+  const ownerEmail=licenseOwnerEmail_();
+  if(ownerEmail && email===ownerEmail) {
+    const defaultTenant=tenants.find(t=>t.code==='DEFAULT' && t.status==='AKTIF');
+    if(!defaultTenant)
+      throw new Error('Tenant DEFAULT tidak ditemukan untuk Admin Pemilik Skrip.');
+    let ownerFound=false;
+    try {
+      activateTenant_(defaultTenant);
+      ownerFound=rows_(APP.SHEETS.USERS).some(u=>
+        normalizeLicenseEmail_(u.Email)===email &&
+        String(u.Status||'').toUpperCase()==='AKTIF'
+      );
+    } finally {
+      if(previous) activateTenant_(previous);
+    }
+    if(!ownerFound)
+      throw new Error('Akun Admin Pemilik Skrip tidak ditemukan atau tidak aktif pada tenant DEFAULT. Periksa sheet USERS pada database utama.');
+    return {tenant:defaultTenant,fromCache:true};
+  }
+
+  // Jalur cepat cache indeks email -> tenantId (O(1) tanpa membuka seluruh spreadsheet toko).
+  if(!bypassCache){
+    const cachedTenant=getCachedTenantForEmail_(email,tenants);
+    if(cachedTenant) return {tenant:cachedTenant,fromCache:true};
+  }
+
   const matches=[];
   try {
     tenants.forEach(t=>{
@@ -1837,45 +1900,46 @@ function resolveTenantForLogin_(emailInput) {
   if(!matches.length)
     throw new Error('Email belum terdaftar sebagai pengguna aktif pada toko mana pun. Periksa email atau hubungi administrator.');
 
-  // Email Admin Pemilik Skrip adalah identitas operator platform, bukan identitas
-  // Admin tenant. Jika email tersebut ikut tersalin ke akun bootstrap tenant lain,
-  // arahkan login secara deterministik ke database DEFAULT.
-  const ownerEmail=licenseOwnerEmail_();
-  if(ownerEmail && email===ownerEmail) {
-    const defaultTenant=tenants.find(t=>t.code==='DEFAULT' && t.status==='AKTIF');
-    if(!defaultTenant)
-      throw new Error('Tenant DEFAULT tidak ditemukan untuk Admin Pemilik Skrip.');
-    const ownerAccount=matches.find(m=>m.tenant.tenantId===defaultTenant.tenantId);
-    if(!ownerAccount)
-      throw new Error('Akun Admin Pemilik Skrip tidak ditemukan atau tidak aktif pada tenant DEFAULT. Periksa sheet USERS pada database utama.');
-    return defaultTenant;
-  }
-
   if(matches.length>1)
     throw new Error('Email terdaftar pada lebih dari satu toko. Setiap akun toko harus menggunakan email unik. Hubungi Admin Pemilik Skrip.');
-  return matches[0].tenant;
+  putCachedTenantForEmail_(email,matches[0].tenant.tenantId);
+  return {tenant:matches[0].tenant,fromCache:false};
+}
+
+function resolveTenantForLogin_(emailInput) {
+  return resolveTenantForLoginWithMeta_(emailInput,false).tenant;
 }
 
 function login(emailInput, password) {
   const loginStartedAt=Date.now();
   pwaGatewayTrace_('LOGIN_START','',loginStartedAt);
   const email=normalizeLicenseEmail_(emailInput);
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !password)
+    return {ok:false,message:'Email dan password wajib diisi dengan format yang benar.'};
   pwaGatewayTrace_('LOGIN_TENANT_RESOLVE_START','',loginStartedAt);
-  const tenant=resolveTenantForLogin_(email);
-  pwaGatewayTrace_('LOGIN_TENANT_RESOLVE_COMPLETE','',loginStartedAt,{tenantResolved:!!tenant});
+  let resolved=resolveTenantForLoginWithMeta_(email,false);
+  let tenant=resolved.tenant;
+  pwaGatewayTrace_('LOGIN_TENANT_RESOLVE_COMPLETE','',loginStartedAt,{tenantResolved:!!tenant,fromCache:!!resolved.fromCache});
   activateTenant_(tenant);
   pwaGatewayTrace_('LOGIN_DB_INIT_START','',loginStartedAt);
   db_();
   pwaGatewayTrace_('LOGIN_DB_INIT_COMPLETE','',loginStartedAt);
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !password)
-    return {ok:false,message:'Email dan password wajib diisi dengan format yang benar.'};
   const key='LOGIN_FAIL_'+activeTenantId_()+'_'+Utilities.base64EncodeWebSafe(email).slice(0,80);
   const failRaw=tenantCache_().get(key), fails=failRaw?Number(failRaw):0;
   if(fails>=APP.LOGIN_MAX_ATTEMPTS) return {ok:false,message:'Terlalu banyak percobaan login. Coba lagi dalam '+APP.LOGIN_LOCK_MINUTES+' menit.'};
   pwaGatewayTrace_('LOGIN_USERS_READ_START','',loginStartedAt);
-  const rows=rows_(APP.SHEETS.USERS);
+  let rows=rows_(APP.SHEETS.USERS);
+  let u=rows.find(r=>normalizeLicenseEmail_(r.Email)===email);
+  if(resolved.fromCache && (!u || String(u.Status).toUpperCase()!=='AKTIF')){
+    clearCachedTenantForEmail_(email);
+    resolved=resolveTenantForLoginWithMeta_(email,true);
+    tenant=resolved.tenant;
+    activateTenant_(tenant);
+    db_();
+    rows=rows_(APP.SHEETS.USERS);
+    u=rows.find(r=>normalizeLicenseEmail_(r.Email)===email);
+  }
   pwaGatewayTrace_('LOGIN_USERS_READ_COMPLETE','',loginStartedAt,{rowCount:rows.length});
-  const u=rows.find(r=>normalizeLicenseEmail_(r.Email)===email);
   const valid=u && String(u.Status).toUpperCase()==='AKTIF' && verifyPassword_(password,String(u.PasswordHash||''));
   if(!valid){
     tenantCache_().put(key,String(fails+1),APP.LOGIN_LOCK_MINUTES*60);
@@ -1903,10 +1967,24 @@ function login(emailInput, password) {
   log_({username:u.Username,nama:u.Nama},'LOGIN','AUTH','Login menggunakan email '+email);
   pwaGatewayTrace_('LOGIN_AUDIT_COMPLETE','',loginStartedAt);
   const profileStatus=apotekProfileStatus_();
+  const roleUpper=String(payload.role||'').toUpperCase();
+  const features=roleUpper==='ADMIN'?Object.keys(ACCESS_FEATURES):Array.from(getRoleFeatureSet_(roleUpper));
+  const perms=permissions_(roleUpper);
+  const settings={appName:getSetting_('APP_NAME')||'APOTEK TRANSACTION SYSTEM'};
+  const dataRevision=getDataRevision_();
   pwaGatewayTrace_('LOGIN_PROFILE_CHECK_COMPLETE','',loginStartedAt);
-  return {ok:true,token,user:{...safeUser_(payload),tenantId:tenant.tenantId,tenantCode:tenant.code,tenantName:tenant.name},
-    tenant:{id:tenant.tenantId,code:tenant.code,name:tenant.name},profileComplete:profileStatus.complete,
-    profileMissing:profileStatus.missing,expiresIn:APP.SESSION_MINUTES*60*1000};
+  return {
+    ok:true,token,
+    user:{...safeUser_(payload),tenantId:tenant.tenantId,tenantCode:tenant.code,tenantName:tenant.name},
+    tenant:{id:tenant.tenantId,code:tenant.code,name:tenant.name},
+    profileComplete:profileStatus.complete,
+    profileMissing:profileStatus.missing,
+    features:features,
+    permissions:perms,
+    settings:settings,
+    dataRevision:dataRevision,
+    expiresIn:APP.SESSION_MINUTES*60*1000
+  };
 }
 
 function validateSession(token) {
@@ -1957,6 +2035,66 @@ function bootstrapShell(token) {
     user: safeUser_(s), permissions: permissions_(s.role),
     master: { kategori: [], satuan: [], rak: [], supplier: [], produk: [] },
     dashboard: null,
+    settings: { appName: getSetting_('APP_NAME') || 'APOTEK TRANSACTION SYSTEM' },
+    dataRevision: getDataRevision_()
+  };
+}
+function bootstrapStartupBundle(token) {
+  const s = requireSession_(token);
+  const productIndex = productIndex_();
+  const sourceProducts = productIndex.list || [];
+  const stockSnapshot = bootstrapStockSnapshot_();
+  const products = new Array(sourceProducts.length);
+  const activeProducts = [];
+  for (let i = 0; i < sourceProducts.length; i++) {
+    const source = sourceProducts[i];
+    const product = Object.assign({}, source);
+    product.Stok = num_(stockSnapshot.stockByProduct[String(product.ID || '')] || 0);
+    products[i] = product;
+    if (String(product.Status || 'AKTIF').toUpperCase() === 'AKTIF') activeProducts.push(product);
+  }
+  const masterRows = masterRowsMany_([APP.SHEETS.KATEGORI, APP.SHEETS.SATUAN, APP.SHEETS.RAK, APP.SHEETS.SUPPLIER]);
+  const activeMaster = name => (masterRows[name] || []).filter(r => String(r.Status || 'AKTIF') === 'AKTIF');
+  const kategori = activeMaster(APP.SHEETS.KATEGORI), satuan = activeMaster(APP.SHEETS.SATUAN);
+  const rak = activeMaster(APP.SHEETS.RAK), supplier = activeMaster(APP.SHEETS.SUPPLIER);
+  const role = String(s.role || '').toUpperCase();
+  const features = role === 'ADMIN' ? Object.keys(ACCESS_FEATURES) : Array.from(getRoleFeatureSet_(role));
+  const profileStatus = apotekProfileStatus_();
+  let pendingOrdersCount = 0;
+  if (hasFeatureAccess_(s, ['pesanan', 'pembelian', 'dashboard'])) {
+    try {
+      const orders = rows_(APP.SHEETS.PESANAN);
+      const uniqueDipesan = new Set();
+      orders.forEach(o => {
+        if (String(o.Status || '').toUpperCase() === 'DIPESAN' && o.NoPesanan) {
+          uniqueDipesan.add(String(o.NoPesanan));
+        }
+      });
+      pendingOrdersCount = uniqueDipesan.size;
+    } catch (e) {}
+  }
+  let notifications = { lowStock: [], lowStockCount: 0, expiring: [], expired: [] };
+  try { notifications = getNotificationsPayload_(); } catch (e) {}
+  let branding = null;
+  try { branding = getApotekBrandingPayload_(); } catch (e) {}
+  return {
+    user: safeUser_(s),
+    permissions: permissions_(s.role),
+    features: features,
+    profileComplete: profileStatus.complete,
+    profileMissing: profileStatus.missing,
+    pendingOrdersCount: pendingOrdersCount,
+    notifications: notifications,
+    branding: branding,
+    master: { kategori, satuan, rak, supplier, produk: products },
+    dashboard: dashboard_(s, {
+      products: activeProducts,
+      productsAreActive: true,
+      stockByProduct: stockSnapshot.stockByProduct,
+      totalStock: stockSnapshot.totalStock,
+      near: stockSnapshot.near,
+      expired: stockSnapshot.expired
+    }),
     settings: { appName: getSetting_('APP_NAME') || 'APOTEK TRANSACTION SYSTEM' },
     dataRevision: getDataRevision_()
   };
@@ -2604,6 +2742,7 @@ function saveUser(token,data) {
         log_(s,'BUAT_LISENSI_DELEGASI','LICENSES',email+'; induk '+parentLicense.LicenseID+'; berlaku sampai '+delegated.ExpiryDate);
       }
     }
+    bumpEmailTenantIdxRev_();
     log_(s,existing?'EDIT':'TAMBAH','USERS',obj.Username);
     return {ok:true};
   }finally{lock.releaseLock();}
@@ -2794,6 +2933,7 @@ function deleteManagedUser(token,userId){
     });
     // Cari ulang baris akun karena penghapusan sheet LICENSES tidak memengaruhi USERS.
     userSheet.deleteRow(userRow);
+    bumpEmailTenantIdxRev_();
     log_(s,'HAPUS_PENGGUNA','USERS',targetEmail+'; UserID '+userId+'; lisensi terkait '+targetIds.length);
     return {ok:true,userId:userId,email:targetEmail,deletedLicenses:targetIds.length};
   }finally{lock.releaseLock();}
@@ -2823,6 +2963,7 @@ function deleteUser(token,id) {
     if(statusCol===undefined)throw new Error('Kolom Status pengguna tidak ditemukan.');
     if(String(target.values[statusCol]||'').trim().toUpperCase()==='NONAKTIF')return {ok:true,alreadyInactive:true};
     sh.getRange(target.rowNumber,statusCol+1).setValue('NONAKTIF');
+    bumpEmailTenantIdxRev_();
     log_(s,'NONAKTIFKAN','USERS',id);
     return {ok:true};
   }finally{lock.releaseLock();}
@@ -4145,6 +4286,9 @@ function dashboard_(s, snapshot) {
 // Cache koneksi hanya selama satu eksekusi Apps Script. Tidak ada data transaksi
 // yang disimpan lintas eksekusi sehingga perubahan stok tetap dibaca secara aktual.
 let _DB_CONNECTION = null;
+let _DB_CACHE_BY_ID = Object.create(null);
+let _SETTINGS_CACHE_BY_TENANT = Object.create(null);
+let _TENANT_ROWS_EXEC_CACHE = null;
 let _ACTIVE_TENANT = null;
 let _SCRIPT_PROPS_MAP_ = null;
 function scriptPropsMap_(){
@@ -4177,28 +4321,47 @@ function db_() {
   if (_DB_CONNECTION) return _DB_CONNECTION;
   const id=String(_ACTIVE_TENANT&&_ACTIVE_TENANT.spreadsheetId||'');
   if(!id) throw new Error('Konteks tenant belum diverifikasi. Login kembali menggunakan Kode Toko.');
+  if(_DB_CACHE_BY_ID[id]){_DB_CONNECTION=_DB_CACHE_BY_ID[id];return _DB_CONNECTION;}
   _DB_CONNECTION = SpreadsheetApp.openById(id);
+  _DB_CACHE_BY_ID[id] = _DB_CONNECTION;
   return _DB_CONNECTION;
 }
 
 /* ===================== MULTI-TENANT CORE ===================== */
 const TENANT_REGISTRY_SHEET_='TENANTS';
 const TENANT_HEADERS_=['TenantID','KodeToko','NamaToko','SpreadsheetID','FolderID','Status','Dibuat','DibuatOleh','EmailAdmin'];
+const TENANT_ROWS_CACHE_KEY_='APOTEK_TENANT_ROWS_V1';
+function invalidateTenantRowsCache_(){
+  _TENANT_ROWS_EXEC_CACHE=null;
+  try{CacheService.getScriptCache().remove(TENANT_ROWS_CACHE_KEY_);}catch(e){}
+}
 function tenantRegistry_(){
   const props=PropertiesService.getScriptProperties();let id=props.getProperty(APP.TENANT_REGISTRY_PROP),ss=null;
-  if(id){try{ss=SpreadsheetApp.openById(id);}catch(e){}}
-  if(!ss){ss=SpreadsheetApp.create('APOTEK - CENTRAL TENANT REGISTRY');props.setProperty(APP.TENANT_REGISTRY_PROP,ss.getId());}
+  if(id){try{ss=_DB_CACHE_BY_ID[id]||SpreadsheetApp.openById(id);if(ss)_DB_CACHE_BY_ID[id]=ss;}catch(e){}}
+  if(!ss){ss=SpreadsheetApp.create('APOTEK - CENTRAL TENANT REGISTRY');props.setProperty(APP.TENANT_REGISTRY_PROP,ss.getId());_DB_CACHE_BY_ID[ss.getId()]=ss;}
   let sh=ss.getSheetByName(TENANT_REGISTRY_SHEET_);if(!sh)sh=ss.insertSheet(TENANT_REGISTRY_SHEET_);
   if(sh.getLastRow()===0)sh.getRange(1,1,1,TENANT_HEADERS_.length).setValues([TENANT_HEADERS_]);
   else ensureHeaders_(sh,TENANT_HEADERS_);
   return {ss,sh};
 }
-function tenantRows_(){const sh=tenantRegistry_().sh;return sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,TENANT_HEADERS_.length).getValues().map(r=>({tenantId:String(r[0]||''),code:String(r[1]||'').toUpperCase(),name:String(r[2]||''),spreadsheetId:String(r[3]||''),folderId:String(r[4]||''),status:String(r[5]||'AKTIF').toUpperCase(),adminEmail:normalizeLicenseEmail_(r[8]||'')})):[];}
+function tenantRows_(){
+  if(_TENANT_ROWS_EXEC_CACHE)return _TENANT_ROWS_EXEC_CACHE;
+  try{
+    const cached=CacheService.getScriptCache().get(TENANT_ROWS_CACHE_KEY_);
+    if(cached){const parsed=JSON.parse(cached);if(Array.isArray(parsed)){_TENANT_ROWS_EXEC_CACHE=parsed;return parsed;}}
+  }catch(e){}
+  const sh=tenantRegistry_().sh;
+  const rows=sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,TENANT_HEADERS_.length).getValues().map(r=>({tenantId:String(r[0]||''),code:String(r[1]||'').toUpperCase(),name:String(r[2]||''),spreadsheetId:String(r[3]||''),folderId:String(r[4]||''),status:String(r[5]||'AKTIF').toUpperCase(),adminEmail:normalizeLicenseEmail_(r[8]||'')})):[];
+  _TENANT_ROWS_EXEC_CACHE=rows;
+  try{const json=JSON.stringify(rows);if(json.length<95000)CacheService.getScriptCache().put(TENANT_ROWS_CACHE_KEY_,json,60);}catch(e){}
+  return rows;
+}
 function registerLegacyTenant_(){
   const id=PropertiesService.getScriptProperties().getProperty(APP.DB_PROP);if(!id)return null;
   const rows=tenantRows_();let found=rows.find(x=>x.spreadsheetId===id);if(found)return found;
   const code='DEFAULT',tenantId='TENANT_DEFAULT';
   const sh=tenantRegistry_().sh;sh.appendRow([tenantId,code,getSettingSafeForSetup_('NAMA_APOTEK')||'Apotek Utama',id,PropertiesService.getScriptProperties().getProperty(APP.DB_FOLDER_PROP)||'','AKTIF',now_(),licenseOwnerEmail_(),licenseOwnerEmail_()]);
+  invalidateTenantRowsCache_();
   return {tenantId,code,name:'Apotek Utama',spreadsheetId:id,status:'AKTIF'};
 }
 
@@ -4223,7 +4386,8 @@ function resolveTenant_(code){
 function activateTenant_(tenant){
   if(!tenant||!tenant.spreadsheetId)throw new Error('Konteks toko tidak valid.');
   _ACTIVE_TENANT={tenantId:tenant.tenantId,code:tenant.code,name:tenant.name,spreadsheetId:tenant.spreadsheetId,folderId:tenant.folderId||''};
-  _DB_CONNECTION=null;_SETTINGS_LOOKUP=null;
+  _DB_CONNECTION=_DB_CACHE_BY_ID[tenant.spreadsheetId]||null;
+  _SETTINGS_LOOKUP=_SETTINGS_CACHE_BY_TENANT[tenant.tenantId]||null;
   return _ACTIVE_TENANT;
 }
 function activateDefaultTenantForMaintenance_(){
@@ -4265,6 +4429,8 @@ function createTenantDatabase_(name,adminEmail){
   const reg=tenantRegistry_().sh;reg.appendRow([tenant.tenantId,code,name,ss.getId(),'','AKTIF',now_(),owner,adminEmail]);
   activateTenant_(tenant);const loc=ensureApotekDatabaseLocation_(name);tenant.folderId=loc.folderId;
   reg.getRange(reg.getLastRow(),5).setValue(loc.folderId);
+  invalidateTenantRowsCache_();
+  bumpEmailTenantIdxRev_();
   return {ok:true,tenantId:tenant.tenantId,tenantCode:code,tenantName:name,spreadsheetId:ss.getId(),folderId:loc.folderId,adminEmail,adminPassword,
     message:'Toko berhasil dibuat. Password Admin hanya ditampilkan pada proses ini. Email Admin harus memiliki lisensi aktif pada Lisensi Penggunaan.'};
 }
@@ -4354,7 +4520,7 @@ function getTenantLicenseDetails(token,code){
   return {tenant:{code:tenant.code,name:tenant.name},licenseExpiry:expiries[0]?.date||null,daysRemaining:expiries[0]?.days??null,master,delegated,unlicensed};
 }
 
-function setTenantStatus(token,code,status){const s=requireSession_(token);if(!isLicenseOwner_(s))throw new Error('Akses ditolak.');status=String(status||'').toUpperCase();if(!['AKTIF','NONAKTIF'].includes(status))throw new Error('Status toko tidak valid.');const sh=tenantRegistry_().sh,rows=tenantRows_(),t=rows.find(x=>x.code===String(code||'').toUpperCase());if(!t)throw new Error('Toko tidak ditemukan.');if(t.code==='DEFAULT'&&status==='NONAKTIF')throw new Error('Tenant DEFAULT tidak dapat dinonaktifkan karena merupakan database awal/migrasi.');const row=rows.indexOf(t)+2;sh.getRange(row,6).setValue(status);return {ok:true,code:t.code,status};}
+function setTenantStatus(token,code,status){const s=requireSession_(token);if(!isLicenseOwner_(s))throw new Error('Akses ditolak.');status=String(status||'').toUpperCase();if(!['AKTIF','NONAKTIF'].includes(status))throw new Error('Status toko tidak valid.');const sh=tenantRegistry_().sh,rows=tenantRows_(),t=rows.find(x=>x.code===String(code||'').toUpperCase());if(!t)throw new Error('Toko tidak ditemukan.');if(t.code==='DEFAULT'&&status==='NONAKTIF')throw new Error('Tenant DEFAULT tidak dapat dinonaktifkan karena merupakan database awal/migrasi.');const row=rows.indexOf(t)+2;sh.getRange(row,6).setValue(status);invalidateTenantRowsCache_();bumpEmailTenantIdxRev_();return {ok:true,code:t.code,status};}
 
 function deleteTenant(token,code,confirmationCode){
   const s=requireSession_(token);if(!isLicenseOwner_(s))throw new Error('Hanya Admin Pemilik Skrip yang dapat menghapus toko.');
@@ -4377,6 +4543,8 @@ function deleteTenant(token,code,confirmationCode){
   const sh=tenantRegistry_().sh;
   const row=rows.indexOf(t)+2;
   sh.deleteRow(row);
+  invalidateTenantRowsCache_();
+  bumpEmailTenantIdxRev_();
   return {ok:true,code:t.code,message:'Toko '+t.code+' dihapus dari registry. Database dan folder dipindahkan ke Sampah Google Drive.'};
 }
 
@@ -4925,9 +5093,9 @@ function updateLicenseParentReference_(childLicenseId,parentLicenseId){
 }
 
 function centralLicenseRows_(){
-  const current=_ACTIVE_TENANT;
+  const current=_ACTIVE_TENANT,prevDb=_DB_CONNECTION,prevSettings=_SETTINGS_LOOKUP;
   try{activateDefaultTenantForMaintenance_();return rows_(APP.SHEETS.LICENSES);}
-  finally{if(current)activateTenant_(current);}
+  finally{if(current){_ACTIVE_TENANT=current;_DB_CONNECTION=prevDb;_SETTINGS_LOOKUP=prevSettings;}}
 }
 
 
@@ -6050,7 +6218,10 @@ function generateNo_(prefix){return prefix+'-'+Utilities.formatDate(new Date(),S
 let _SETTINGS_LOOKUP = null;
 function settingsMap_(){
   if(_SETTINGS_LOOKUP)return _SETTINGS_LOOKUP;
+  const tid=activeTenantId_();
+  if(_SETTINGS_CACHE_BY_TENANT[tid]){_SETTINGS_LOOKUP=_SETTINGS_CACHE_BY_TENANT[tid];return _SETTINGS_LOOKUP;}
   _SETTINGS_LOOKUP={};rows_(APP.SHEETS.SETTINGS).forEach(r=>{_SETTINGS_LOOKUP[String(r.Key||'')]=r.Value;});
+  _SETTINGS_CACHE_BY_TENANT[tid]=_SETTINGS_LOOKUP;
   return _SETTINGS_LOOKUP;
 }
 function getSetting_(key){const m=settingsMap_();return Object.prototype.hasOwnProperty.call(m,key)?m[key]:'';}
@@ -6064,6 +6235,7 @@ function setSetting_(key,value){
   if(hit>0)sh.getRange(hit,1,1,2).setValues([[key,value]]);
   else sh.getRange(last+1,1,1,2).setValues([[key,value]]);
   if(!_SETTINGS_LOOKUP)_SETTINGS_LOOKUP={};_SETTINGS_LOOKUP[key]=value;
+  _SETTINGS_CACHE_BY_TENANT[activeTenantId_()]=_SETTINGS_LOOKUP;
 }
 function log_(s,aksi,modul,detail){
   try{const sh=db_().getSheetByName(APP.SHEETS.LOG);sh.getRange(sh.getLastRow()+1,1,1,7).setValues([[uid_(),now_(),s.username,s.nama,aksi,modul,String(detail||'').slice(0,5000)]]);}catch(e){}
@@ -6397,8 +6569,7 @@ function getFefoAllocation(token,productId,qty){
   batches.forEach(b=>{if(remain<=0)return;const take=Math.min(remain,num_(b.Qty));if(take<=0)return;const days=Math.ceil((new Date(b.Expired+'T00:00:00').getTime()-new Date(today_()+'T00:00:00').getTime())/86400000);allocations.push({BatchID:b.ID,NoBatch:b.NoBatch,Qty:take,StokBatch:num_(b.Qty),Expired:b.Expired,HariTersisa:days,Lokasi:b.Lokasi,LokasiDetail:b.LokasiDetail||''});remain-=take;});
   return {ProdukID:p.ID,NamaProduk:p.NamaProduk,Diminta:qty,TersediaFEFO:batches.reduce((n,b)=>n+num_(b.Qty),0),Terpenuhi:remain<=0,SisaKebutuhan:Math.max(0,remain),Prioritas:allocations[0]||null,allocations};
 }
-function getNotifications(token){
-  requireSession_(token);
+function getNotificationsPayload_(){
   const cache=tenantCache_();
   const revKey=[productCacheRevision_(),cacheDomainRevision_('stock'),cacheDomainRevision_('masterRack'),cacheDomainRevision_('masterUnit')].join('_');
   const cKey=cacheKey_('stock','NOTIF_V1_'+revKey);
@@ -6428,6 +6599,10 @@ function getNotifications(token){
   const out={lowStock:lowStock.slice(0,50),lowStockCount:lowStock.length,expiring:expiring.slice(0,50),expired:expired.slice(0,50)};
   try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,300);}catch(e){}
   return out;
+}
+function getNotifications(token){
+  requireSession_(token);
+  return getNotificationsPayload_();
 }
 
 function parseReceiptPrefsSetting_(){
@@ -6475,9 +6650,7 @@ function sanitizeReceiptPrefsInput_(input){
     updatedAt:Date.now()
   };
 }
-function getApotekBranding(token){
-  // Branding tetap dapat dibaca saat proses setup profil.
-  requireSessionRaw_(token);
+function getApotekBrandingPayload_(){
   const cache=tenantCache_(),rev=String(tenantPropGet_('DATA_GLOBAL_REV')||'1');
   const cKey='BRANDING_V2_'+rev;
   const hit=cache.get(cKey);
@@ -6508,6 +6681,11 @@ function getApotekBranding(token){
   };
   try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,600);}catch(e){}
   return out;
+}
+function getApotekBranding(token){
+  // Branding tetap dapat dibaca saat proses setup profil.
+  requireSessionRaw_(token);
+  return getApotekBrandingPayload_();
 }
 
 function getApotekProfile(token){
@@ -11610,6 +11788,7 @@ function getSystemHealthHistory(token){
 var APOTEK_PWA_GATEWAY_ORIGINS_PROP_ = 'APOTEK_PWA_GATEWAY_ALLOWED_ORIGINS_V1';
 var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   'bootstrapShell', // Hotfix 4.9.1: progressive dashboard shell bootstrap
+  'bootstrapStartupBundle',
   'pullBarcodeQueue','acknowledgeBarcodeQueue',
   "bootstrap",
   "cancelSaleTransaction",
@@ -11937,12 +12116,30 @@ function pwaLoginV12_(email,password){
   if(!r||r.ok!==true)return r;
   var legacy=String(r.token||'');
   if(!legacy)throw new Error('Login berhasil tetapi sesi backend tidak terbentuk.');
-  var session=requireSessionRaw_(legacy);
+  var tenantId=String(r.tenant&&r.tenant.id||r.user&&r.user.tenantId||'DEFAULT');
+  var userId=String(r.user&&r.user.id||'');
   var access=pwaRandomTokenV12_(),refresh=pwaRandomTokenV12_(),now=Date.now();
-  pwaCacheV12_().put(APOTEK_PWA_V12_ACCESS_PREFIX_+access,JSON.stringify({legacyToken:legacy,tenantId:session.tenantId,userId:session.id,issuedAt:now}),APOTEK_PWA_V12_ACCESS_SECONDS_);
-  pwaCacheV12_().put(APOTEK_PWA_V12_REFRESH_PREFIX_+refresh,JSON.stringify({legacyToken:legacy,tenantId:session.tenantId,userId:session.id,issuedAt:now,expiresAt:now+APOTEK_PWA_V12_REFRESH_SECONDS_*1000,accessToken:access}),APOTEK_PWA_V12_REFRESH_SECONDS_);
+  var batch={};
+  batch[APOTEK_PWA_V12_ACCESS_PREFIX_+access]=JSON.stringify({legacyToken:legacy,tenantId:tenantId,userId:userId,issuedAt:now,expiresAt:now+APOTEK_PWA_V12_ACCESS_SECONDS_*1000});
+  batch[APOTEK_PWA_V12_REFRESH_PREFIX_+refresh]=JSON.stringify({legacyToken:legacy,tenantId:tenantId,userId:userId,issuedAt:now,expiresAt:now+APOTEK_PWA_V12_REFRESH_SECONDS_*1000,accessToken:access});
+  pwaCacheV12_().putAll(batch,APOTEK_PWA_V12_REFRESH_SECONDS_);
   // The legacy token is retained only in server cache and is never returned to the browser.
-  return {ok:true,accessToken:access,refreshToken:refresh,tokenType:'Bearer',accessExpiresIn:APOTEK_PWA_V12_ACCESS_SECONDS_,refreshExpiresIn:APOTEK_PWA_V12_REFRESH_SECONDS_,user:r.user,tenant:r.tenant,profileComplete:r.profileComplete,profileMissing:r.profileMissing};
+  return {
+    ok:true,
+    accessToken:access,
+    refreshToken:refresh,
+    tokenType:'Bearer',
+    accessExpiresIn:APOTEK_PWA_V12_ACCESS_SECONDS_,
+    refreshExpiresIn:APOTEK_PWA_V12_REFRESH_SECONDS_,
+    user:r.user,
+    tenant:r.tenant,
+    profileComplete:r.profileComplete,
+    profileMissing:r.profileMissing,
+    features:r.features,
+    permissions:r.permissions,
+    settings:r.settings,
+    dataRevision:r.dataRevision
+  };
 }
 function pwaRefreshV12_(refreshToken,lockAlreadyHeld){
   var lock=null;
@@ -11960,7 +12157,7 @@ function pwaRefreshV12_(refreshToken,lockAlreadyHeld){
   var session=requireSessionRaw_(rec.legacyToken);
   if(String(session.tenantId)!==String(rec.tenantId)||String(session.id)!==String(rec.userId))throw new Error('Konteks tenant atau pengguna sesi berubah. Silakan login kembali.');
   var access=pwaRandomTokenV12_(),refresh=pwaRandomTokenV12_(),now=Date.now();
-  cache.put(APOTEK_PWA_V12_ACCESS_PREFIX_+access,JSON.stringify({legacyToken:rec.legacyToken,tenantId:rec.tenantId,userId:rec.userId,issuedAt:now}),APOTEK_PWA_V12_ACCESS_SECONDS_);
+  cache.put(APOTEK_PWA_V12_ACCESS_PREFIX_+access,JSON.stringify({legacyToken:rec.legacyToken,tenantId:rec.tenantId,userId:rec.userId,issuedAt:now,expiresAt:now+APOTEK_PWA_V12_ACCESS_SECONDS_*1000}),APOTEK_PWA_V12_ACCESS_SECONDS_);
   var remaining=Math.max(1,Math.ceil((Number(rec.expiresAt)-now)/1000));
   cache.put(APOTEK_PWA_V12_REFRESH_PREFIX_+refresh,JSON.stringify({legacyToken:rec.legacyToken,tenantId:rec.tenantId,userId:rec.userId,issuedAt:now,expiresAt:rec.expiresAt,accessToken:access}),remaining);
   var issued={ok:true,accessToken:access,refreshToken:refresh,tokenType:'Bearer',accessExpiresIn:APOTEK_PWA_V12_ACCESS_SECONDS_,refreshExpiresIn:remaining,user:safeUser_(session),tenant:{id:session.tenantId,code:session.tenantCode,name:session.tenantName}};
@@ -11973,7 +12170,12 @@ function pwaRefreshV12_(refreshToken,lockAlreadyHeld){
 function pwaResolveAccessTokenV12_(accessToken){
   var raw=pwaCacheV12_().get(APOTEK_PWA_V12_ACCESS_PREFIX_+accessToken);
   if(!raw)throw new Error('Sesi PWA kedaluwarsa. Silakan perbarui sesi atau login kembali.');
-  var rec=JSON.parse(raw),session=requireSessionRaw_(rec.legacyToken);
+  var rec=JSON.parse(raw);
+  if(rec.expiresAt && Number(rec.expiresAt)<=Date.now()){
+    try{pwaCacheV12_().remove(APOTEK_PWA_V12_ACCESS_PREFIX_+accessToken);}catch(e){}
+    throw new Error('Sesi PWA kedaluwarsa. Silakan perbarui sesi atau login kembali.');
+  }
+  var session=requireSessionRaw_(rec.legacyToken);
   if(String(session.tenantId)!==String(rec.tenantId)||String(session.id)!==String(rec.userId))throw new Error('Sesi PWA tidak cocok dengan tenant aktif.');
   return rec.legacyToken;
 }
