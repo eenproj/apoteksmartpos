@@ -244,6 +244,15 @@ function pwaGatewayOpsRecord_(event,elapsedMs){
   try{
     event=String(event||'');
     if(APOTEK_PWA_GATEWAY_OPS_EVENTS_.indexOf(event)<0)return;
+    if(typeof _GATEWAY_OPS_BUF_!=='undefined'&&_GATEWAY_OPS_BUF_){
+      _GATEWAY_OPS_BUF_.counts[event]=(Number(_GATEWAY_OPS_BUF_.counts[event])||0)+1;
+      if(typeof elapsedMs==='number'&&isFinite(elapsedMs)&&elapsedMs>=0){
+        _GATEWAY_OPS_BUF_.samples+=1;
+        _GATEWAY_OPS_BUF_.totalMs+=elapsedMs;
+        _GATEWAY_OPS_BUF_.maxMs=Math.max(_GATEWAY_OPS_BUF_.maxMs,elapsedMs);
+      }
+      return;
+    }
     var hour=Math.floor(Date.now()/3600000),key=APOTEK_PWA_GATEWAY_OPS_CACHE_PREFIX_+hour;
     var cache=CacheService.getScriptCache(),raw=cache.get(key),bucket=null;
     try{bucket=raw?JSON.parse(raw):null;}catch(_){bucket=null;}
@@ -255,6 +264,25 @@ function pwaGatewayOpsRecord_(event,elapsedMs){
       bucket.latency.maxMs=Math.max(Number(bucket.latency.maxMs)||0,elapsedMs);
     }
     // Cache TTL 26h; no request arguments, IDs, tokens, tenant identifiers or payloads.
+    cache.put(key,JSON.stringify(bucket),26*3600);
+  }catch(_){/* Telemetry must never block Gateway or business operations. */}
+}
+function pwaGatewayOpsFlush_(){
+  try{
+    if(typeof _GATEWAY_OPS_BUF_==='undefined'||!_GATEWAY_OPS_BUF_)return;
+    var buf=_GATEWAY_OPS_BUF_;_GATEWAY_OPS_BUF_=null;
+    var keys=Object.keys(buf.counts||{});
+    if(!keys.length&&!buf.samples)return;
+    var hour=Math.floor(Date.now()/3600000),key=APOTEK_PWA_GATEWAY_OPS_CACHE_PREFIX_+hour;
+    var cache=CacheService.getScriptCache(),raw=cache.get(key),bucket=null;
+    try{bucket=raw?JSON.parse(raw):null;}catch(_){bucket=null;}
+    if(!bucket||bucket.hour!==hour)bucket={hour:hour,counts:{},latency:{samples:0,totalMs:0,maxMs:0}};
+    keys.forEach(function(ev){bucket.counts[ev]=(Number(bucket.counts[ev])||0)+(Number(buf.counts[ev])||0);});
+    if(buf.samples>0){
+      bucket.latency.samples=(Number(bucket.latency.samples)||0)+buf.samples;
+      bucket.latency.totalMs=(Number(bucket.latency.totalMs)||0)+buf.totalMs;
+      bucket.latency.maxMs=Math.max(Number(bucket.latency.maxMs)||0,buf.maxMs);
+    }
     cache.put(key,JSON.stringify(bucket),26*3600);
   }catch(_){/* Telemetry must never block Gateway or business operations. */}
 }
@@ -451,11 +479,15 @@ function pwaGatewayIdempotencyClaim_(requestId,method,fingerprint,keys){
       return {kind:'CAPACITY',record:null,reason:'REGISTRY_CAPACITY',activeRecords:index.length};
     }
     var record={version:2,requestIdHash:pwaGatewaySha256Hex_(requestId).slice(0,24),method:String(method).slice(0,80),fingerprint:fingerprint,state:'PROCESSING',createdAt:now,updatedAt:now,expiresAt:now+APOTEK_PWA_IDEMPOTENCY_TTL_MS_};
-    pwaGatewayIdempotencyWriteState_(keys.state,record);
     index.push({key:keys.state,createdAt:now,updatedAt:now,expiresAt:record.expiresAt,state:'PROCESSING'});
     var raw=JSON.stringify(index);
     if(raw.length<=APOTEK_PWA_IDEMPOTENCY_INDEX_MAX_CHARS_){
-      try{props.setProperty(APOTEK_PWA_IDEMPOTENCY_INDEX_,raw);}catch(indexError){/* durable state is authoritative; next claim rebuilds index */}
+      try{
+        var claimBatch={};claimBatch[keys.state]=JSON.stringify(record);claimBatch[APOTEK_PWA_IDEMPOTENCY_INDEX_]=raw;
+        props.setProperties(claimBatch,false);
+      }catch(indexError){pwaGatewayIdempotencyWriteState_(keys.state,record);}
+    }else{
+      pwaGatewayIdempotencyWriteState_(keys.state,record);
     }
     return {kind:'CLAIMED',record:record};
   }finally{lock.releaseLock();}
@@ -469,14 +501,28 @@ function pwaGatewayIdempotencyFinalize_(keys,record,state,result,reason){
     if(reason)next.reason=String(reason).slice(0,120);
     if(!cacheInfo.stored&&state==='COMPLETED')next.state='RECOVERY_REQUIRED';
     var props=PropertiesService.getScriptProperties();
+    // Fast-path: Claim_ just pruned expired entries; update the advisory index directly with 1 batch write.
+    var index=pwaGatewayIdempotencyReadIndex_(props);
+    if(index){
+      index=index.filter(function(x){return x&&x.key!==keys.state;});
+      index.push({key:keys.state,createdAt:Number(next.createdAt||now),updatedAt:now,expiresAt:next.expiresAt,state:next.state});
+      var rawFast=JSON.stringify(index);
+      if(rawFast.length<=APOTEK_PWA_IDEMPOTENCY_INDEX_MAX_CHARS_){
+        try{
+          var finBatch={};finBatch[keys.state]=JSON.stringify(next);finBatch[APOTEK_PWA_IDEMPOTENCY_INDEX_]=rawFast;
+          props.setProperties(finBatch,false);
+          return next;
+        }catch(batchErr){/* fall through to durable state first + full prune */}
+      }
+    }
     // Durable state first. Index is rebuildable and must never cause a completed
     // business operation to be reported as failed solely due to index storage.
     pwaGatewayIdempotencyWriteState_(keys.state,next);
     try{
-      var storage=pwaGatewayIdempotencyPruneExpired_(props,now),index=storage.index;
-      index=index.filter(function(x){return x&&x.key!==keys.state;});
-      index.push({key:keys.state,createdAt:Number(next.createdAt||now),updatedAt:now,expiresAt:next.expiresAt,state:next.state});
-      var raw=JSON.stringify(index);
+      var storage=pwaGatewayIdempotencyPruneExpired_(props,now),rebuiltIdx=storage.index;
+      rebuiltIdx=rebuiltIdx.filter(function(x){return x&&x.key!==keys.state;});
+      rebuiltIdx.push({key:keys.state,createdAt:Number(next.createdAt||now),updatedAt:now,expiresAt:next.expiresAt,state:next.state});
+      var raw=JSON.stringify(rebuiltIdx);
       if(raw.length<=APOTEK_PWA_IDEMPOTENCY_INDEX_MAX_CHARS_)props.setProperty(APOTEK_PWA_IDEMPOTENCY_INDEX_,raw);
     }catch(indexError){/* state remains durable; maintenance can rebuild the advisory index */}
     return next;
@@ -758,49 +804,54 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify({channel:'APOTEK_GATEWAY_E2E_TEST_V1',requestId:testRequestId,result:testResponse})).setMimeType(ContentService.MimeType.JSON);
   }
   if(String(p.mode||'').toLowerCase()==='pwa_api_v1'){
-    var pwaStartedAt=Date.now();
-    var pwaOrigin=String(p.origin||'').trim();
-    var pwaRequestId=String(p.requestId||'').trim();
-    pwaGatewayTrace_('DOPOST_ENTER',pwaRequestId,pwaStartedAt,{method:String(p.method||'').slice(0,60)});pwaGatewayOpsRecord_('request');
-    apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','REQUEST_RECEIVED',{method:String(p.method||'').slice(0,60)});
-    // Fail closed before reflecting any response into a caller-controlled frame.
-    if(!pwaOrigin || getPwaGatewayOrigins_().indexOf(pwaOrigin)<0){
-      pwaGatewayTrace_('ORIGIN_REJECTED',pwaRequestId,pwaStartedAt);
-      return HtmlService.createHtmlOutput('<!doctype html><meta charset="utf-8"><title>Forbidden</title>');
-    }
-    var closureContext=pwaGatewayClosureBeginV1_(pwaRequestId,p.method);
-    if(closureContext){closureContext.method=String(p.method||'').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,64)||'UNKNOWN_METHOD';}
-    var gatewayDispatchError=false;
-    var gatewayResult;
-    var gatewayDispatchStartedAt=Date.now(),gatewayDispatchFinishedAt=0;
+    _GATEWAY_OPS_BUF_={counts:Object.create(null),samples:0,totalMs:0,maxMs:0};
     try{
-      pwaGatewayTrace_('DISPATCH_START',pwaRequestId,gatewayDispatchStartedAt);
-      apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','DISPATCH_START');
-      gatewayResult=pwaGatewayExecuteIdempotent_(p);
-      gatewayDispatchFinishedAt=Date.now();
-      pwaGatewayTrace_('DISPATCH_COMPLETE',pwaRequestId,gatewayDispatchStartedAt,{ok:!!(gatewayResult&&gatewayResult.ok)});
-      apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','DISPATCH_COMPLETE',{ok:!!(gatewayResult&&gatewayResult.ok)});
-    } catch(gatewayError){
-      gatewayDispatchError=true;gatewayDispatchFinishedAt=Date.now();
-      pwaGatewayTrace_('DISPATCH_ERROR',pwaRequestId,gatewayDispatchStartedAt,{error:String(gatewayError&&gatewayError.message||gatewayError||'Gateway API gagal.').slice(0,240)});pwaGatewayOpsRecord_('dispatch_error');
-      apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','DISPATCH_ERROR');
-      gatewayResult={ok:false,requestId:pwaRequestId,message:String(gatewayError&&gatewayError.message||gatewayError||'Gateway API gagal.')};
+      var pwaStartedAt=Date.now();
+      var pwaOrigin=String(p.origin||'').trim();
+      var pwaRequestId=String(p.requestId||'').trim();
+      pwaGatewayTrace_('DOPOST_ENTER',pwaRequestId,pwaStartedAt,{method:String(p.method||'').slice(0,60)});pwaGatewayOpsRecord_('request');
+      apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','REQUEST_RECEIVED',{method:String(p.method||'').slice(0,60)});
+      // Fail closed before reflecting any response into a caller-controlled frame.
+      if(!pwaOrigin || getPwaGatewayOrigins_().indexOf(pwaOrigin)<0){
+        pwaGatewayTrace_('ORIGIN_REJECTED',pwaRequestId,pwaStartedAt);
+        return HtmlService.createHtmlOutput('<!doctype html><meta charset="utf-8"><title>Forbidden</title>');
+      }
+      var closureContext=pwaGatewayClosureBeginV1_(pwaRequestId,p.method);
+      if(closureContext){closureContext.method=String(p.method||'').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,64)||'UNKNOWN_METHOD';}
+      var gatewayDispatchError=false;
+      var gatewayResult;
+      var gatewayDispatchStartedAt=Date.now(),gatewayDispatchFinishedAt=0;
+      try{
+        pwaGatewayTrace_('DISPATCH_START',pwaRequestId,gatewayDispatchStartedAt);
+        apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','DISPATCH_START');
+        gatewayResult=pwaGatewayExecuteIdempotent_(p);
+        gatewayDispatchFinishedAt=Date.now();
+        pwaGatewayTrace_('DISPATCH_COMPLETE',pwaRequestId,gatewayDispatchStartedAt,{ok:!!(gatewayResult&&gatewayResult.ok)});
+        apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','DISPATCH_COMPLETE',{ok:!!(gatewayResult&&gatewayResult.ok)});
+      } catch(gatewayError){
+        gatewayDispatchError=true;gatewayDispatchFinishedAt=Date.now();
+        pwaGatewayTrace_('DISPATCH_ERROR',pwaRequestId,gatewayDispatchStartedAt,{error:String(gatewayError&&gatewayError.message||gatewayError||'Gateway API gagal.').slice(0,240)});pwaGatewayOpsRecord_('dispatch_error');
+        apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','DISPATCH_ERROR');
+        gatewayResult={ok:false,requestId:pwaRequestId,message:String(gatewayError&&gatewayError.message||gatewayError||'Gateway API gagal.')};
+      }
+      // Attach safe timing metadata to the lookup response. No request arguments,
+      // barcode values, tokens, or user identifiers are included.
+      var gatewayTrace={requestReceivedAt:pwaStartedAt,dispatchStartedAt:gatewayDispatchStartedAt,dispatchFinishedAt:gatewayDispatchFinishedAt||Date.now(),dispatchElapsedMs:Math.max(0,(gatewayDispatchFinishedAt||Date.now())-gatewayDispatchStartedAt),gatewayBeforeResponseMs:Math.max(0,Date.now()-pwaStartedAt)};
+      if(gatewayResult&&typeof gatewayResult==='object'){
+        if(gatewayResult.data&&typeof gatewayResult.data==='object'&&!Array.isArray(gatewayResult.data))gatewayResult.data._gatewayTrace=gatewayTrace;
+        else gatewayResult.gatewayTrace=gatewayTrace;
+      }
+      pwaGatewayTrace_('RESPONSE_BUILD_START',pwaRequestId,pwaStartedAt);
+      var pwaResponse=pwaGatewayResponse_(pwaOrigin,pwaRequestId,gatewayResult);
+      pwaGatewayClosureFinishV1_(closureContext,gatewayResult,pwaStartedAt,gatewayDispatchError);
+      pwaGatewayTrace_('RESPONSE_BUILD_COMPLETE',pwaRequestId,pwaStartedAt);var gatewayElapsed=Date.now()-pwaStartedAt;if(gatewayResult&&gatewayResult.ok===true)pwaGatewayOpsRecord_('success');pwaGatewayOpsRecord_('request_latency',gatewayElapsed);if(gatewayElapsed>=pwaGatewayOpsPolicy_().slowRequestWarningMs)pwaGatewayOpsRecord_('slow_request');
+      apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','RESPONSE_BUILD_COMPLETE',{responseBuildElapsedMs:Date.now()-gatewayDispatchFinishedAt});
+      pwaGatewayTrace_('RESPONSE_DELIVERY_READY',pwaRequestId,pwaStartedAt,{transport:'HtmlService postMessage ACK v1.1 C3.2'});
+      apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','RESPONSE_DELIVERY_READY',{transportVersion:'C3.2',responseReadyElapsedMs:Date.now()-pwaStartedAt});
+      return pwaResponse;
+    }finally{
+      pwaGatewayOpsFlush_();
     }
-    // Attach safe timing metadata to the lookup response. No request arguments,
-    // barcode values, tokens, or user identifiers are included.
-    var gatewayTrace={requestReceivedAt:pwaStartedAt,dispatchStartedAt:gatewayDispatchStartedAt,dispatchFinishedAt:gatewayDispatchFinishedAt||Date.now(),dispatchElapsedMs:Math.max(0,(gatewayDispatchFinishedAt||Date.now())-gatewayDispatchStartedAt),gatewayBeforeResponseMs:Math.max(0,Date.now()-pwaStartedAt)};
-    if(gatewayResult&&typeof gatewayResult==='object'){
-      if(gatewayResult.data&&typeof gatewayResult.data==='object'&&!Array.isArray(gatewayResult.data))gatewayResult.data._gatewayTrace=gatewayTrace;
-      else gatewayResult.gatewayTrace=gatewayTrace;
-    }
-    pwaGatewayTrace_('RESPONSE_BUILD_START',pwaRequestId,pwaStartedAt);
-    var pwaResponse=pwaGatewayResponse_(pwaOrigin,pwaRequestId,gatewayResult);
-    pwaGatewayClosureFinishV1_(closureContext,gatewayResult,pwaStartedAt,gatewayDispatchError);
-    pwaGatewayTrace_('RESPONSE_BUILD_COMPLETE',pwaRequestId,pwaStartedAt);var gatewayElapsed=Date.now()-pwaStartedAt;if(gatewayResult&&gatewayResult.ok===true)pwaGatewayOpsRecord_('success');pwaGatewayOpsRecord_('request_latency',gatewayElapsed);if(gatewayElapsed>=pwaGatewayOpsPolicy_().slowRequestWarningMs)pwaGatewayOpsRecord_('slow_request');
-    apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','RESPONSE_BUILD_COMPLETE',{responseBuildElapsedMs:Date.now()-gatewayDispatchFinishedAt});
-    pwaGatewayTrace_('RESPONSE_DELIVERY_READY',pwaRequestId,pwaStartedAt,{transport:'HtmlService postMessage ACK v1.1 C3.2'});
-    apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','RESPONSE_DELIVERY_READY',{transportVersion:'C3.2',responseReadyElapsedMs:Date.now()-pwaStartedAt});
-    return pwaResponse;
   }
   var serverReceivedAt=e2eStarted;
   var clientStartedAt=Number(p.clientStartedAt)||null;
@@ -884,7 +935,7 @@ function productLookupKey_(value){
  */
 var __UC_PERF_CONTEXT = null;
 function ucPerfNow_(){return Date.now();}
-function ucPerfEnabled_(){try{return PropertiesService.getScriptProperties().getProperty('APOTEK_UC_PERF_ENABLED')==='1';}catch(e){return false;}}
+function ucPerfEnabled_(){try{const map=typeof scriptPropsMap_==='function'?scriptPropsMap_():null;return (map?map['APOTEK_UC_PERF_ENABLED']:PropertiesService.getScriptProperties().getProperty('APOTEK_UC_PERF_ENABLED'))==='1';}catch(e){return false;}}
 function ucPerfRecord_(name,elapsed,meta){
   var sample={operation:name,elapsedMs:Math.max(0,Number(elapsed)||0),at:new Date().toISOString(),meta:meta||{}};
   if(__UC_PERF_CONTEXT){__UC_PERF_CONTEXT.samples.push(sample);return;}
@@ -2770,6 +2821,7 @@ function saveUser(token,data) {
         const duration=(exp&&st)?Math.max(1,Math.floor((exp.getTime()-st.getTime())/86400000)+1):1;
         const delegated={LicenseID:uid_(),Email:email,StartDate:String(parentLicense.StartDate||today_()),DurationDays:duration,ExpiryDate:String(parentLicense.ExpiryDate),Status:'AKTIF',CreatedAt:now_(),UpdatedAt:now_(),CreatedBy:s.email||s.username,ParentLicenseID:parentLicense.LicenseID,OwnerAdminEmail:normalizeLicenseEmail_(s.email),LicenseType:'DELEGATED'};
         appendObjectByHeaders_(licenseSheet_(),delegated,HEADERS.LICENSES);
+        invalidateCentralLicensesCache_();
         log_(s,'BUAT_LISENSI_DELEGASI','LICENSES',email+'; induk '+parentLicense.LicenseID+'; berlaku sampai '+delegated.ExpiryDate);
       }
     }
@@ -2892,6 +2944,7 @@ function deleteLicenseRecord(token,licenseId){
       }
     }
     groups.forEach(g=>sh.deleteRows(g.start,g.count));
+    invalidateCentralLicensesCache_();
 
     // Pertahankan perilaku lama: akun USERS tidak ikut dihapus.
     // Audit untuk seluruh record ditulis sekaligus dalam satu setValues().
@@ -2962,6 +3015,7 @@ function deleteManagedUser(token,userId){
       const lr=findPhysicalRowById_(licenseSheet,r.LicenseID,'LicenseID');
       if(lr)licenseSheet.deleteRow(lr);
     });
+    invalidateCentralLicensesCache_();
     // Cari ulang baris akun karena penghapusan sheet LICENSES tidak memengaruhi USERS.
     userSheet.deleteRow(userRow);
     bumpEmailTenantIdxRev_();
@@ -4327,6 +4381,10 @@ let _EXEC_SESSION_BY_TOKEN = Object.create(null);
 let _TX_EXEC_HINTS = Object.create(null);
 let _TX_DEFERRED_CACHE_ = null;
 let _LIFECYCLE_DIAG_MEM_ = Object.create(null);
+let _GATEWAY_OPS_BUF_ = null;
+let _SHEET_BY_KEY_ = Object.create(null);
+let _CENTRAL_LICENSES_EXEC_CACHE = null;
+let _DEFERRED_RECOVERY_AUDIT_ = null;
 function resetRequestExecutionCaches_(){
   _DB_CONNECTION = null;
   _SETTINGS_LOOKUP = null;
@@ -4337,6 +4395,17 @@ function resetRequestExecutionCaches_(){
   _TX_EXEC_HINTS = Object.create(null);
   _TX_DEFERRED_CACHE_ = null;
   _LIFECYCLE_DIAG_MEM_ = Object.create(null);
+  _GATEWAY_OPS_BUF_ = null;
+  _SHEET_BY_KEY_ = Object.create(null);
+  _CENTRAL_LICENSES_EXEC_CACHE = null;
+  _DEFERRED_RECOVERY_AUDIT_ = null;
+}
+function cachedSheet_(name){
+  const key = activeTenantId_() + '|' + String(name || '');
+  if (_SHEET_BY_KEY_[key]) return _SHEET_BY_KEY_[key];
+  const sh = db_().getSheetByName(name);
+  if (sh) _SHEET_BY_KEY_[key] = sh;
+  return sh;
 }
 function txBeginCacheDefer_(){
   _TX_DEFERRED_CACHE_ = { domains: new Set(), props: Object.create(null), clearDashAgg: false };
@@ -4648,11 +4717,10 @@ function sheetHeaderMap_(sh){
 }
 function appendRowsArray_(sh, objects, requiredHeaders){
   if(!objects||!objects.length)return 0;
-  if(requiredHeaders)ensureHeaders_(sh,requiredHeaders);
-  const meta=sheetHeaderMap_(sh);
-  const matrix=objects.map(o=>meta.headers.map(h=>h&&Object.prototype.hasOwnProperty.call(o,h)?o[h]:''));
+  const headers=requiredHeaders ? ensureHeaders_(sh,requiredHeaders) : sheetHeaderMap_(sh).headers;
+  const matrix=objects.map(o=>headers.map(h=>h&&Object.prototype.hasOwnProperty.call(o,h)?o[h]:''));
   const start=sh.getLastRow()+1;
-  sh.getRange(start,1,matrix.length,meta.headers.length).setValues(matrix);
+  sh.getRange(start,1,matrix.length,headers.length).setValues(matrix);
   return matrix.length;
 }
 /**
@@ -4727,18 +4795,20 @@ function rows_(sheetName) {
 function formatCell_(v){ return v instanceof Date ? Utilities.formatDate(v,Session.getScriptTimeZone(),'yyyy-MM-dd HH:mm:ss') : v; }
 function ensureHeaders_(sh,h) {
   // Jangan menimpa atau menggeser header lama: kolom yang sudah ada dipertahankan,
-  // sedangkan kolom baru ditambahkan di sebelah kanan.
+  // sedangkan kolom baru ditambahkan di sebelah kanan. Mengembalikan daftar header aktual.
   const lastCol=Math.max(sh.getLastColumn(),1);
   let existing=sh.getRange(1,1,1,lastCol).getDisplayValues()[0].map(v=>String(v||'').trim());
   if(!existing.some(Boolean)) {
     sh.getRange(1,1,1,h.length).setValues([h]);
-    return;
+    return h.slice();
   }
   const missing=h.filter(name=>!existing.includes(name));
   if(missing.length){
     const startCol=Math.max(sh.getLastColumn(),existing.length)+1;
     sh.getRange(1,startCol,1,missing.length).setValues([missing]);
+    return existing.slice(0,startCol-1).concat(missing);
   }
+  return existing;
 }
 
 // Tulis banyak objek dalam satu operasi Spreadsheet, mengikuti urutan header aktual.
@@ -5132,11 +5202,18 @@ function repairLicenseOwnerSetup_(){
 
 function normalizeLicenseEmail_(email){return String(email||'').trim().toLowerCase();}
 function licenseOwnerEmail_(){
-  return normalizeLicenseEmail_(PropertiesService.getScriptProperties().getProperty('APOTEK_LICENSE_OWNER_EMAIL')||'');
+  const map=typeof scriptPropsMap_==='function'?scriptPropsMap_():null;
+  const raw=(map&&Object.prototype.hasOwnProperty.call(map,'APOTEK_LICENSE_OWNER_EMAIL'))?map['APOTEK_LICENSE_OWNER_EMAIL']:(map?'':PropertiesService.getScriptProperties().getProperty('APOTEK_LICENSE_OWNER_EMAIL'));
+  return normalizeLicenseEmail_(raw||'');
 }
 function isLicenseOwner_(s){
   const owner=licenseOwnerEmail_();
   return !!(owner && normalizeLicenseEmail_(s&&s.email)===owner);
+}
+const CENTRAL_LICENSES_CACHE_KEY_='APOTEK_CENTRAL_LICENSES_V1';
+function invalidateCentralLicensesCache_(){
+  _CENTRAL_LICENSES_EXEC_CACHE=null;
+  try{CacheService.getScriptCache().remove(CENTRAL_LICENSES_CACHE_KEY_);}catch(e){}
 }
 function licenseSheet_(){
   // Registry lisensi selalu berada di database DEFAULT. Pulihkan konteks tenant
@@ -5176,12 +5253,24 @@ function updateLicenseParentReference_(childLicenseId,parentLicenseId){
       }
     }
   }
+  invalidateCentralLicensesCache_();
   return true;
 }
 
 function centralLicenseRows_(){
+  if(_CENTRAL_LICENSES_EXEC_CACHE)return _CENTRAL_LICENSES_EXEC_CACHE;
+  try{
+    const cached=CacheService.getScriptCache().get(CENTRAL_LICENSES_CACHE_KEY_);
+    if(cached){const parsed=JSON.parse(cached);if(Array.isArray(parsed)){_CENTRAL_LICENSES_EXEC_CACHE=parsed;return parsed;}}
+  }catch(e){}
   const current=_ACTIVE_TENANT,prevDb=_DB_CONNECTION,prevSettings=_SETTINGS_LOOKUP;
-  try{activateDefaultTenantForMaintenance_();return rows_(APP.SHEETS.LICENSES);}
+  try{
+    activateDefaultTenantForMaintenance_();
+    const rows=rows_(APP.SHEETS.LICENSES);
+    _CENTRAL_LICENSES_EXEC_CACHE=rows;
+    try{const json=JSON.stringify(rows);if(json.length<95000)CacheService.getScriptCache().put(CENTRAL_LICENSES_CACHE_KEY_,json,30);}catch(e){}
+    return rows;
+  }
   finally{if(current){_ACTIVE_TENANT=current;_DB_CONNECTION=prevDb;_SETTINGS_LOOKUP=prevSettings;}}
 }
 
@@ -5519,6 +5608,7 @@ function saveLicense(token,data){
 
     // Satu batch setValues per rentang baris berurutan; hanya baris target yang disentuh.
     const writeCount=writeLicenseRowsInRuns_(sh,rowUpdates);
+    invalidateCentralLicensesCache_();
     log_(s,existing?'PERBARUI_LISENSI':'BUAT_LISENSI','LICENSES',
       email+'; durasi '+days+' hari; berlaku sampai '+expiry+'; status '+obj.Status+
       (synced?'; sinkronisasi '+synced+' lisensi delegated':''));
@@ -5579,6 +5669,7 @@ function createDelegatedLicense(token,email){
     const sheet=licenseSheet_();
     // appendObjectByHeaders_ menggunakan setValues satu baris dan menghormati urutan header aktual.
     appendObjectByHeaders_(sheet,obj,HEADERS.LICENSES);
+    invalidateCentralLicensesCache_();
     log_(session,'BUAT_LISENSI_DELEGASI','LICENSES',
       email+'; induk '+parent.LicenseID+'; berlaku sampai '+expiry);
     return {ok:true,license:obj};
@@ -5645,6 +5736,7 @@ function reconcileMyDelegatedLicenses_(session,parentRecord,preloadedUsers,prelo
   if(toCreate.length){
     const sh=licenseSheet_();
     appendObjectsByHeaders_(sh,toCreate,HEADERS.LICENSES);
+    invalidateCentralLicensesCache_();
     toCreate.forEach(x=>{
       all.push(x);
       log_(session,'REKONSILIASI_LISENSI_DELEGASI','LICENSES',x.Email+'; induk '+parentId);
@@ -5719,6 +5811,7 @@ function setDelegatedLicenseStatus(token,id,status){
   if(matches.length!==1)throw new Error(matches.length?'LicenseID duplikat.':'Lisensi delegasi tidak ditemukan.');
   sh.getRange(matches[0],statusCol).setValue(status);
   sh.getRange(matches[0],updatedCol).setValue(now_());
+  invalidateCentralLicensesCache_();
   log_(s,status==='AKTIF'?'AKTIFKAN_LISENSI_DELEGASI':'NONAKTIFKAN_LISENSI_DELEGASI','LICENSES',target.Email+'; '+status);
   return {ok:true,licenseId:id,email:target.Email,status:status};
 }
@@ -5773,6 +5866,7 @@ function setLicenseStatus(token,id,status){
     statusUpdates[updatedCol]=now_();
     // Hanya dua kolom status yang berubah; helper menggabungkan bila bersebelahan.
     const statusWriteCount=writeLicenseRowsInRuns_(sh,{[rowNumber]:statusUpdates});
+    invalidateCentralLicensesCache_();
     log_(s,status==='AKTIF'?'AKTIFKAN_LISENSI':'NONAKTIFKAN_LISENSI',
          'LICENSES',email+'; '+status+(parentId?'; lisensi delegasi; induk '+parentId:'; lisensi utama'));
     return {ok:true,licenseId:id,email:email,status:status,licenseType:parentId?'DELEGATED':'MASTER',registryWriteBatches:statusWriteCount};
@@ -5781,7 +5875,7 @@ function setLicenseStatus(token,id,status){
   }
 }
 function session_(token){if(!token)return null;const x=CacheService.getScriptCache().get(APP.SESSION_PREFIX+token);return x?JSON.parse(x):null;}
-function touchSession_(token,s){s.lastActivity=Date.now();CacheService.getScriptCache().put(APP.SESSION_PREFIX+token,JSON.stringify(s),APP.SESSION_MINUTES*60);}
+function touchSession_(token,s){const now=Date.now();if(s&&s.lastActivity&&(now-Number(s.lastActivity)<60000))return;s.lastActivity=now;CacheService.getScriptCache().put(APP.SESSION_PREFIX+token,JSON.stringify(s),APP.SESSION_MINUTES*60);}
 function requireSessionRaw_(token){
   const tok=String(token||'');
   if(tok&&_EXEC_SESSION_BY_TOKEN[tok]){
@@ -7960,8 +8054,8 @@ function appendObjectsByHeadersFast_(sh, objects, requiredHeaders) {
    retry buta setelah kegagalan di tengah beberapa sheet. */
 const TX_JOURNAL_HEADERS_=['ID','IdempotencyKey','Jenis','Referensi','Fingerprint','Status','Tahap','Mulai','Selesai','User','HasilJSON','Error'];
 function txJournalSheet_(){
-  const ss=db_();let sh=ss.getSheetByName('TRANSACTION_JOURNAL');
-  if(!sh){sh=ss.insertSheet('TRANSACTION_JOURNAL');sh.getRange(1,1,1,TX_JOURNAL_HEADERS_.length).setValues([TX_JOURNAL_HEADERS_]);try{sh.hideSheet();}catch(e){}}
+  let sh=cachedSheet_('TRANSACTION_JOURNAL');
+  if(!sh){sh=db_().insertSheet('TRANSACTION_JOURNAL');sh.getRange(1,1,1,TX_JOURNAL_HEADERS_.length).setValues([TX_JOURNAL_HEADERS_]);try{sh.hideSheet();}catch(e){}_SHEET_BY_KEY_[activeTenantId_()+'|TRANSACTION_JOURNAL']=sh;}
   return sh;
 }
 function txFingerprint_(payload){
@@ -8084,9 +8178,9 @@ const TX_WAL_CHUNK_SIZE_=30000;
 const TX_WAL_MAX_SNAPSHOT_CHARS_=4000000;
 
 function transactionWalSheets_(){
- const ss=db_();let index=ss.getSheetByName(TX_WAL_INDEX_SHEET_),data=ss.getSheetByName(TX_WAL_DATA_SHEET_);
- if(!index){index=ss.insertSheet(TX_WAL_INDEX_SHEET_);index.getRange(1,1,1,TX_WAL_INDEX_HEADERS_.length).setValues([TX_WAL_INDEX_HEADERS_]);index.setFrozenRows(1);try{index.hideSheet();}catch(e){}}
- if(!data){data=ss.insertSheet(TX_WAL_DATA_SHEET_);data.getRange(1,1,1,TX_WAL_DATA_HEADERS_.length).setValues([TX_WAL_DATA_HEADERS_]);data.setFrozenRows(1);try{data.hideSheet();}catch(e){}}
+ let index=cachedSheet_(TX_WAL_INDEX_SHEET_),data=cachedSheet_(TX_WAL_DATA_SHEET_);
+ if(!index){index=db_().insertSheet(TX_WAL_INDEX_SHEET_);index.getRange(1,1,1,TX_WAL_INDEX_HEADERS_.length).setValues([TX_WAL_INDEX_HEADERS_]);index.setFrozenRows(1);try{index.hideSheet();}catch(e){}_SHEET_BY_KEY_[activeTenantId_()+'|'+TX_WAL_INDEX_SHEET_]=index;}
+ if(!data){data=db_().insertSheet(TX_WAL_DATA_SHEET_);data.getRange(1,1,1,TX_WAL_DATA_HEADERS_.length).setValues([TX_WAL_DATA_HEADERS_]);data.setFrozenRows(1);try{data.hideSheet();}catch(e){}_SHEET_BY_KEY_[activeTenantId_()+'|'+TX_WAL_DATA_SHEET_]=data;}
  return {index,data};
 }
 function transactionWalEncodeCell_(value,formula){
@@ -8430,8 +8524,8 @@ function txBegin_(session,kind,key,reference,payload){
 }
 const POST_TX_INTEGRITY_HEADERS_=['ID','Timestamp','TenantCode','Jenis','Referensi','Status','CheckedItems','Findings','DurationMs','DetailsJSON'];
 function postTxIntegrityLogSheet_(){
- const ss=db_();let sh=ss.getSheetByName('POST_TX_INTEGRITY_LOG');
- if(!sh){sh=ss.insertSheet('POST_TX_INTEGRITY_LOG');sh.getRange(1,1,1,POST_TX_INTEGRITY_HEADERS_.length).setValues([POST_TX_INTEGRITY_HEADERS_]);try{sh.hideSheet();}catch(e){}}
+ let sh=cachedSheet_('POST_TX_INTEGRITY_LOG');
+ if(!sh){sh=db_().insertSheet('POST_TX_INTEGRITY_LOG');sh.getRange(1,1,1,POST_TX_INTEGRITY_HEADERS_.length).setValues([POST_TX_INTEGRITY_HEADERS_]);try{sh.hideSheet();}catch(e){}_SHEET_BY_KEY_[activeTenantId_()+'|POST_TX_INTEGRITY_LOG']=sh;}
  return sh;
 }
 function postTxReadObjects_(sheetName){
@@ -8520,7 +8614,11 @@ function postTransactionIntegrityValidation_(kind,reference,result,journalId){
  }
  const status=findings.length?'FAIL':'PASS',out={status,checkedItems,findings,durationMs:Date.now()-started,checkedAt:new Date().toISOString(),message:findings.length?'Validasi pascatransaksi menemukan ketidaksesuaian. Jurnal tidak boleh ditandai COMMITTED.':'Transaksi, mutasi Kartu Stok, dan saldo Batch lolos validasi pascatransaksi.'};
  APOTEK_PWA_LAST_POST_TX_EVIDENCE_V1_={kind:k,status:status,checkedItems:checkedItems,findings:findings.length,durationMs:out.durationMs};
- try{postTxIntegrityLogSheet_().appendRow([journalId||uid_(),now_(),String(_ACTIVE_TENANT&&(_ACTIVE_TENANT.code||_ACTIVE_TENANT.tenantCode)||''),k,ref,status,checkedItems,findings.length,out.durationMs,JSON.stringify(out)]);}catch(logError){if(status==='PASS')throw new Error('Validasi pascatransaksi lulus, tetapi pencatatan log gagal: '+String(logError.message||logError));}
+ try{
+  const postLogSh=postTxIntegrityLogSheet_();
+  const postLogRow=[journalId||uid_(),now_(),String(_ACTIVE_TENANT&&(_ACTIVE_TENANT.code||_ACTIVE_TENANT.tenantCode)||''),k,ref,status,checkedItems,findings.length,out.durationMs,JSON.stringify(out)];
+  postLogSh.getRange(postLogSh.getLastRow()+1,1,1,postLogRow.length).setValues([postLogRow]);
+ }catch(logError){if(status==='PASS')throw new Error('Validasi pascatransaksi lulus, tetapi pencatatan log gagal: '+String(logError.message||logError));}
  try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION',entityId:String(journalId||ref),status:status==='PASS'?'POST_TX_VALIDATION_PASS':'POST_TX_VALIDATION_FAIL',details:{kind:k,reference:ref,checkedItems:checkedItems,findings:findings,durationMs:out.durationMs}});}catch(auditError){if(status==='PASS')throw new Error('Audit validasi pascatransaksi gagal dicatat: '+String(auditError.message||auditError));}
  if(result&&typeof result==='object'){result.postIntegrity=out;delete result.postIntegrityTargets;}
  if(findings.length)throw new Error('Post-Transaction Integrity Validation gagal untuk '+k+' '+ref+'. Jurnal ditandai PARTIAL untuk rekonsiliasi. '+findings.length+' temuan: '+findings.slice(0,3).map(x=>x.code).join(', '));
@@ -8550,33 +8648,39 @@ function txCommit_(id,result){
   const postStage=result&&result.postIntegrity&&result.postIntegrity.status==='NOT_APPLICABLE'?'POST_TX_NOT_APPLICABLE':'POST_TX_VALIDATED';
   sh.getRange(hitRow,6,1,6).setValues([['COMMITTED',postStage,row[7],now_(),row[9],JSON.stringify(result||{ok:true})]]);
   invalidateTransactionIndex_('journal');
-  try{transactionWalUpdateStatus_(id,'COMMITTED',{postIntegrity:result&&result.postIntegrity?result.postIntegrity.status:'NOT_APPLICABLE'},hint&&hint.walRow);}catch(walError){try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION_WAL',entityId:String(id),status:'WAL_STATUS_UPDATE_FAILED',details:{targetStatus:'COMMITTED',error:String(walError.message||walError)}});}catch(e){}}
-  const kind=String(row[2]||'').toUpperCase();
-  const domains={
-   PENJUALAN:['sales','stock','stockCard','dashboard'],
-   BATAL_PENJUALAN:['sales','stock','stockCard','dashboard'],
-   PEMBELIAN:['purchase','plan','stock','stockCard','dashboard'],
-   RETUR_PENJUALAN:['salesReturn','stock','stockCard','dashboard'],
-   RETUR_PEMBELIAN:['purchaseReturn','stock','stockCard','dashboard'],
-   STOK_OPNAME:['stock','stockCard','dashboard'],
-   STOK_OPNAME_BATCH:['stock','stockCard','dashboard']
-  }[kind]||[];
-  const extraProps={TX_JOURNAL_INDEX_REV:true};
-  if(domains.includes('stock'))extraProps.STOCK_CACHE_REV=true;
-  if(domains.includes('stockCard'))extraProps.STOCK_CARD_CACHE_REV=true;
-  const committedRevision=txFlushCacheDefer_(domains,extraProps);
-  const auditAction={PENJUALAN:'POST',PEMBELIAN:'POST',BATAL_PENJUALAN:'CANCEL',RETUR_PENJUALAN:'POST',RETUR_PEMBELIAN:'POST',STOK_OPNAME:'POST',STOK_OPNAME_BATCH:'POST'}[kind]||'TRANSAKSI_COMMIT';
-  const info=result||{},detail=[String(row[3]||'')];
-  if(info.noFaktur)detail.push('Faktur '+info.noFaktur);
-  if(info.noRetur)detail.push('Retur '+info.noRetur);
-  if(info.noStruk)detail.push('Struk '+info.noStruk);
-  if(Array.isArray(info.items))detail.push('Item '+info.items.length);else if(info.items!==undefined)detail.push('Item '+info.items);
-  if(info.processed!==undefined)detail.push('Baris '+info.processed);
-  if(info.barisDibatalkan!==undefined)detail.push('Baris dibatalkan '+info.barisDibatalkan);
-  detail.push('jurnal '+id+' | rev '+committedRevision);
-  // Satu audit event per transaksi committed; rincian item tetap ada di jurnal/transaksi.
-  appendAuditFast_({username:row[9],nama:row[9]},auditAction,kind,detail.join(' | '));
-  try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION',entityId:String(id),actor:String(row[9]||''),status:'TRANSACTION_COMMITTED',details:{kind:kind,reference:String(row[3]||''),postIntegrity:info.postIntegrity||{status:'NOT_APPLICABLE'},revision:committedRevision}});}catch(auditError){}
+  _DEFERRED_RECOVERY_AUDIT_=[];
+  let committedRevision='';
+  try{
+   try{transactionWalUpdateStatus_(id,'COMMITTED',{postIntegrity:result&&result.postIntegrity?result.postIntegrity.status:'NOT_APPLICABLE'},hint&&hint.walRow);}catch(walError){try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION_WAL',entityId:String(id),status:'WAL_STATUS_UPDATE_FAILED',details:{targetStatus:'COMMITTED',error:String(walError.message||walError)}});}catch(e){}}
+   const kind=String(row[2]||'').toUpperCase();
+   const domains={
+    PENJUALAN:['sales','stock','stockCard','dashboard'],
+    BATAL_PENJUALAN:['sales','stock','stockCard','dashboard'],
+    PEMBELIAN:['purchase','plan','stock','stockCard','dashboard'],
+    RETUR_PENJUALAN:['salesReturn','stock','stockCard','dashboard'],
+    RETUR_PEMBELIAN:['purchaseReturn','stock','stockCard','dashboard'],
+    STOK_OPNAME:['stock','stockCard','dashboard'],
+    STOK_OPNAME_BATCH:['stock','stockCard','dashboard']
+   }[kind]||[];
+   const extraProps={TX_JOURNAL_INDEX_REV:true};
+   if(domains.includes('stock'))extraProps.STOCK_CACHE_REV=true;
+   if(domains.includes('stockCard'))extraProps.STOCK_CARD_CACHE_REV=true;
+   committedRevision=txFlushCacheDefer_(domains,extraProps);
+   const auditAction={PENJUALAN:'POST',PEMBELIAN:'POST',BATAL_PENJUALAN:'CANCEL',RETUR_PENJUALAN:'POST',RETUR_PEMBELIAN:'POST',STOK_OPNAME:'POST',STOK_OPNAME_BATCH:'POST'}[kind]||'TRANSAKSI_COMMIT';
+   const info=result||{},detail=[String(row[3]||'')];
+   if(info.noFaktur)detail.push('Faktur '+info.noFaktur);
+   if(info.noRetur)detail.push('Retur '+info.noRetur);
+   if(info.noStruk)detail.push('Struk '+info.noStruk);
+   if(Array.isArray(info.items))detail.push('Item '+info.items.length);else if(info.items!==undefined)detail.push('Item '+info.items);
+   if(info.processed!==undefined)detail.push('Baris '+info.processed);
+   if(info.barisDibatalkan!==undefined)detail.push('Baris dibatalkan '+info.barisDibatalkan);
+   detail.push('jurnal '+id+' | rev '+committedRevision);
+   // Satu audit event per transaksi committed; rincian item tetap ada di jurnal/transaksi.
+   appendAuditFast_({username:row[9],nama:row[9]},auditAction,kind,detail.join(' | '));
+   try{integrityAppendRecoveryAudit_({entityType:'TRANSACTION',entityId:String(id),actor:String(row[9]||''),status:'TRANSACTION_COMMITTED',details:{kind:kind,reference:String(row[3]||''),postIntegrity:info.postIntegrity||{status:'NOT_APPLICABLE'},revision:committedRevision}});}catch(auditError){}
+  }finally{
+   flushDeferredRecoveryAudit_();
+  }
   delete _TX_EXEC_HINTS[id];
   return committedRevision;
  }
@@ -8919,9 +9023,42 @@ function getBatchStockIntegrity(token){
 
 function appendAuditFast_(session, aksi, modul, detail) {
   try {
-    const sh = db_().getSheetByName(APP.SHEETS.LOG);
+    const sh = cachedSheet_(APP.SHEETS.LOG);
+    if (!sh) return;
     sh.getRange(sh.getLastRow()+1,1,1,7).setValues([[uid_(), now_(), session.username, session.nama, aksi, modul, String(detail || '').slice(0, 5000)]]);
   } catch (e) {}
+}
+function readBatchRowsForProductsDirect_(batchSheet, batchHeaders, lastRow, lastCol, productIds, pidColIdx) {
+  const out = Object.create(null);
+  const pidSet = new Set((productIds || []).map(String).filter(Boolean));
+  if (!batchSheet || lastRow < 2 || lastCol < 1 || !pidSet.size || pidColIdx < 0) return out;
+  const pidVals = batchSheet.getRange(2, pidColIdx + 1, lastRow - 1, 1).getValues();
+  const matchedRows = [];
+  for (let i = 0; i < pidVals.length; i++) {
+    const val = pidVals[i][0];
+    const pid = String(val === undefined || val === null ? '' : val);
+    if (pidSet.has(pid)) matchedRows.push(i + 2);
+  }
+  if (!matchedRows.length) return out;
+  let k = 0;
+  while (k < matchedRows.length) {
+    let end = k + 1;
+    while (end < matchedRows.length && matchedRows[end] === matchedRows[end - 1] + 1) end++;
+    const startRow = matchedRows[k];
+    const count = end - k;
+    const rows = batchSheet.getRange(startRow, 1, count, lastCol).getValues();
+    for (let j = 0; j < count; j++) {
+      const obj = { __row: startRow + j };
+      for (let c = 0; c < batchHeaders.length; c++) {
+        const h = batchHeaders[c];
+        if (h) obj[h] = formatCell_(rows[j][c]);
+      }
+      const pid = String(obj.ProdukID || '');
+      if (pid) (out[pid] || (out[pid] = [])).push(obj);
+    }
+    k = end;
+  }
+  return out;
 }
 function _ucPerfOriginal_saveSale(token, data) {
   const s = requireSession_(token);
@@ -8949,11 +9086,9 @@ function _ucPerfOriginal_saveSale(token, data) {
   try {
     const tx=txBegin_(s,'PENJUALAN',data.idempotencyKey||('PENJUALAN:'+noStruk),noStruk,data);
     if(tx.duplicate)return tx.result; txJournalId=tx.id;
-    const ss = db_();
-    const saleSheet = ss.getSheetByName(APP.SHEETS.PENJUALAN);
-    const batchSheet = ss.getSheetByName(APP.SHEETS.BATCH);
-    const stockCardSheet = ss.getSheetByName(APP.SHEETS.KARTU_STOK);
-    const priceSheet = ensurePriceHistorySheet_();
+    const saleSheet = cachedSheet_(APP.SHEETS.PENJUALAN);
+    const batchSheet = cachedSheet_(APP.SHEETS.BATCH);
+    const stockCardSheet = cachedSheet_(APP.SHEETS.KARTU_STOK);
 
     // Idempotensi ringan: cek kolom NoStruk langsung tanpa membangun ulang seluruh cache PENJUALAN.
     const prior = findPostedSalesByReceiptDirect_(saleSheet, noStruk);
@@ -9002,10 +9137,13 @@ function _ucPerfOriginal_saveSale(token, data) {
     });
     const today = today_();
     const requestedProductIds = Array.from(new Set(items.map(it => String(it && it.ProdukID || '')).filter(Boolean)));
-    const batchIndex = batchIndex_();
+    const warmBatchIdx = readBatchIndexCache_(tenantCache_(), cacheDomainRevision_('stock'));
+    const batchesByProductSource = warmBatchIdx
+      ? warmBatchIdx.batchesByProduct
+      : readBatchRowsForProductsDirect_(batchSheet, batchHeaders, batchLastRow, batchLastCol, requestedProductIds, batchCol.ProdukID);
     const batchesByProduct = {}, availableByProduct = {}, expiredStockByProduct = {}, batchRowById = {}, batchQtyById = {}, initialStockByProduct = {};
     requestedProductIds.forEach(pid => {
-      const source = batchIndex.batchesByProduct[pid] || [];
+      const source = batchesByProductSource[pid] || [];
       source.forEach(b => {
         const qty = num_(b.Qty), id = String(b.ID || ''), physicalRow = Number(b.__row || 0);
         initialStockByProduct[pid] = (initialStockByProduct[pid] || 0) + qty;
@@ -9151,7 +9289,10 @@ function _ucPerfOriginal_saveSale(token, data) {
 
     appendObjectsByHeadersFast_(saleSheet, saleObjects, HEADERS.PENJUALAN);
     appendObjectsByHeadersFast_(stockCardSheet, stockObjects, HEADERS.KARTU_STOK);
-    if (priceObjects.length) appendObjectsByHeadersFast_(priceSheet, priceObjects, HEADERS.PRICE_HISTORY);
+    if (priceObjects.length) {
+      const priceSheet = ensurePriceHistorySheet_();
+      appendObjectsByHeadersFast_(priceSheet, priceObjects, HEADERS.PRICE_HISTORY);
+    }
     invalidateTransactionCache_('sales');invalidateStockCache_();
 
     const saleResult={
@@ -10693,6 +10834,7 @@ function recoverMissingLicenseRecords(token,snapshotId,confirmation) {
     if(!additions.length)return {ok:true,restored:0,message:'Tidak ada record yang hilang. Tidak ada perubahan.'};
     const start=Math.max(sh.getLastRow()+1,2);
     sh.getRange(start,1,additions.length,headers.length).setValues(additions);
+    invalidateCentralLicensesCache_();
     log_( {username:'LICENSE_OWNER',nama:'Script Owner'},'RECOVERY_APPEND_LICENSES','LICENSES',
       'Snapshot '+snapshotId+'; record ditambahkan '+additions.length+'; histori existing tidak ditimpa.');
     return {ok:true,restored:additions.length,snapshotId:snapshotId,mode:'APPEND_ONLY',
@@ -11018,15 +11160,34 @@ function restorePitrSnapshot(token,tenantCode,fileId,confirmation){
 const INTEGRITY_RECOVERY_AUDIT_SHEET_='INTEGRITY_RECOVERY_AUDIT';
 const INTEGRITY_RECOVERY_AUDIT_HEADERS_=['Timestamp','EventID','TenantCode','Actor','EntityType','EntityID','Status','DetailsJSON'];
 function integrityRecoveryAuditSheet_(){
- const ss=db_();let sh=ss.getSheetByName(INTEGRITY_RECOVERY_AUDIT_SHEET_);
- if(!sh){sh=ss.insertSheet(INTEGRITY_RECOVERY_AUDIT_SHEET_);sh.getRange(1,1,1,8).setValues([INTEGRITY_RECOVERY_AUDIT_HEADERS_]);sh.setFrozenRows(1);try{sh.hideSheet();}catch(e){}}
+ let sh=cachedSheet_(INTEGRITY_RECOVERY_AUDIT_SHEET_);
+ if(!sh){sh=db_().insertSheet(INTEGRITY_RECOVERY_AUDIT_SHEET_);sh.getRange(1,1,1,8).setValues([INTEGRITY_RECOVERY_AUDIT_HEADERS_]);sh.setFrozenRows(1);try{sh.hideSheet();}catch(e){}_SHEET_BY_KEY_[activeTenantId_()+'|'+INTEGRITY_RECOVERY_AUDIT_SHEET_]=sh;}
  return sh;
 }
-function integrityAppendRecoveryAudit_(e){
- e=e||{};const sh=integrityRecoveryAuditSheet_();
- sh.getRange(sh.getLastRow()+1,1,1,8).setValues([[new Date(),Utilities.getUuid(),
+function buildRecoveryAuditRow_(e){
+ e=e||{};
+ return [new Date(),Utilities.getUuid(),
  String(e.tenantCode||(_ACTIVE_TENANT&&(_ACTIVE_TENANT.code||_ACTIVE_TENANT.tenantCode))||''),
- String(e.actor||'SYSTEM'),String(e.entityType||''),String(e.entityId||''),String(e.status||''),JSON.stringify(e.details||{}).slice(0,45000)]]);
+ String(e.actor||'SYSTEM'),String(e.entityType||''),String(e.entityId||''),String(e.status||''),JSON.stringify(e.details||{}).slice(0,45000)];
+}
+function integrityAppendRecoveryAudit_(e){
+ const row=buildRecoveryAuditRow_(e);
+ if(typeof _DEFERRED_RECOVERY_AUDIT_!=='undefined'&&Array.isArray(_DEFERRED_RECOVERY_AUDIT_)){
+  _DEFERRED_RECOVERY_AUDIT_.push(row);
+  return;
+ }
+ const sh=integrityRecoveryAuditSheet_();
+ sh.getRange(sh.getLastRow()+1,1,1,8).setValues([row]);
+}
+function flushDeferredRecoveryAudit_(){
+ if(typeof _DEFERRED_RECOVERY_AUDIT_==='undefined'||!Array.isArray(_DEFERRED_RECOVERY_AUDIT_))return;
+ const rows=_DEFERRED_RECOVERY_AUDIT_;
+ _DEFERRED_RECOVERY_AUDIT_=null;
+ if(!rows.length)return;
+ try{
+  const sh=integrityRecoveryAuditSheet_();
+  sh.getRange(sh.getLastRow()+1,1,rows.length,8).setValues(rows);
+ }catch(e){}
 }
 function getIntegrityRecoveryAudit(token,tenantCode,limit){
  const ctx=integrityOwnerContext_(token,tenantCode),p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
@@ -12879,6 +13040,7 @@ var APOTEK_PWA_GW_CLOSURE_MAX_CHARS_V1_=8500;
 var APOTEK_PWA_GW_CLOSURE_SHARD_SIZE_V1_=25;
 var APOTEK_PWA_GW_CLOSURE_META_V1_='APOTEK_PWA_GW_CLOSURE_V2_META';
 var APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_='APOTEK_PWA_GW_CLOSURE_V2_SHARD_';
+var APOTEK_PWA_GW_CLOSURE_PENDING_V1_='APOTEK_PWA_GW_CLOSURE_V2_PENDING';
 var APOTEK_PWA_GW_CLOSURE_TTL_MS_V1_=26*60*60*1000;
 var APOTEK_PWA_GW_CLOSURE_STALE_MS_V1_=10*60*1000;
 
@@ -12893,8 +13055,42 @@ function pwaGatewayClosureOutcomeV1_(result,dispatchError){
   return 'UNKNOWN';
 }
 
+function pwaGatewayClosureReadPendingMap_(raw){
+  if(!raw)return {};
+  try{
+    var parsed=JSON.parse(raw);
+    if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))return parsed;
+  }catch(_){}
+  return {};
+}
+function pwaGatewayClosureMergePending_(records,allProps,now){
+  var pendingMap=pwaGatewayClosureReadPendingMap_(allProps[APOTEK_PWA_GW_CLOSURE_PENDING_V1_]);
+  var keys=Object.keys(pendingMap);
+  if(!keys.length)return records;
+  var byAttempt=Object.create(null);
+  records.forEach(function(r){if(r&&r.attemptKey)byAttempt[r.attemptKey]=r;});
+  var added=false;
+  keys.forEach(function(k){
+    var rec=pendingMap[k];
+    if(!rec||!rec.attemptKey||Number(rec.expiresAt||0)<=now)return;
+    if(!byAttempt[rec.attemptKey]){records.push(rec);byAttempt[rec.attemptKey]=rec;added=true;}
+  });
+  if(added){
+    records.sort(function(a,b){return Number(a.receivedAt||0)-Number(b.receivedAt||0);});
+    if(records.length>APOTEK_PWA_GW_CLOSURE_MAX_RECORDS_V1_){
+      var keep=records.slice(),dropNeeded=keep.length-APOTEK_PWA_GW_CLOSURE_MAX_RECORDS_V1_;
+      var filtered=[];
+      for(var i=0;i<keep.length;i++){
+        if(dropNeeded>0&&String(keep[i].status||'').toUpperCase()==='TERMINAL'){dropNeeded--;continue;}
+        filtered.push(keep[i]);
+      }
+      records=filtered.slice(-APOTEK_PWA_GW_CLOSURE_MAX_RECORDS_V1_);
+    }
+  }
+  return records;
+}
 function pwaGatewayClosureReadV1_(withPropsSnapshot){
-  var props=PropertiesService.getScriptProperties(),all=props.getProperties(),metaRaw=all[APOTEK_PWA_GW_CLOSURE_META_V1_];
+  var props=PropertiesService.getScriptProperties(),all=props.getProperties(),now=Date.now(),metaRaw=all[APOTEK_PWA_GW_CLOSURE_META_V1_];
   if(metaRaw){
     var meta=JSON.parse(metaRaw);
     if(!meta||meta.version!==2||!/^[a-f0-9]{16,32}$/.test(String(meta.generation||''))||!Number.isInteger(Number(meta.shardCount))||Number(meta.shardCount)<0||Number(meta.shardCount)>20||!isFinite(Number(meta.dropped)))throw new Error('GATEWAY_CLOSURE_META_CORRUPT');
@@ -12906,6 +13102,7 @@ function pwaGatewayClosureReadV1_(withPropsSnapshot){
       records=records.concat(part);
     }
     if(records.length>APOTEK_PWA_GW_CLOSURE_MAX_RECORDS_V1_)throw new Error('GATEWAY_CLOSURE_RECORD_LIMIT');
+    records=pwaGatewayClosureMergePending_(records,all,now);
     var res={version:2,generation:meta.generation,shardCount:meta.shardCount,records:records,dropped:Number(meta.dropped)||0,capacityDropped:Number(meta.capacityDropped)||0,adaptiveStats:meta.adaptiveStats||null,updatedAt:Number(meta.updatedAt)||0};
     if(withPropsSnapshot)res._allProps=all;
     return res;
@@ -12913,13 +13110,15 @@ function pwaGatewayClosureReadV1_(withPropsSnapshot){
   // One-time compatibility migration from the v1 single-property ledger.
   var legacy=all[APOTEK_PWA_GW_CLOSURE_STORE_V1_];
   if(!legacy){
-    var empty={version:2,generation:'',shardCount:0,records:[],dropped:0,capacityDropped:0};
+    var emptyRecords=pwaGatewayClosureMergePending_([],all,now);
+    var empty={version:2,generation:'',shardCount:0,records:emptyRecords,dropped:0,capacityDropped:0};
     if(withPropsSnapshot)empty._allProps=all;
     return empty;
   }
   var parsed=JSON.parse(legacy);
   if(!parsed||parsed.version!==1||!Array.isArray(parsed.records)||!isFinite(Number(parsed.dropped)))throw new Error('GATEWAY_CLOSURE_STORE_CORRUPT');
-  var migrated={version:2,generation:'',shardCount:0,records:parsed.records,dropped:Number(parsed.dropped)||0,capacityDropped:0};
+  var migratedRecords=pwaGatewayClosureMergePending_(parsed.records,all,now);
+  var migrated={version:2,generation:'',shardCount:0,records:migratedRecords,dropped:Number(parsed.dropped)||0,capacityDropped:0};
   if(withPropsSnapshot)migrated._allProps=all;
   return migrated;
 }
@@ -12949,6 +13148,21 @@ function pwaGatewayClosureWriteV1_(store){
   if(shardCount>0)props.setProperties(shardBatch,false);
   var meta={version:2,generation:generation,shardCount:shardCount,dropped:Number(store.dropped)||0,capacityDropped:Number(store.capacityDropped)||0,adaptiveStats:store.adaptiveStats||null,updatedAt:Date.now()};
   props.setProperty(APOTEK_PWA_GW_CLOSURE_META_V1_,JSON.stringify(meta));
+  // Keep only fresh active PENDING attempts after promoting finished/stale attempts into shards.
+  if(Object.prototype.hasOwnProperty.call(allProps,APOTEK_PWA_GW_CLOSURE_PENDING_V1_)){
+    var now=Date.now(),pendingMap=pwaGatewayClosureReadPendingMap_(allProps[APOTEK_PWA_GW_CLOSURE_PENDING_V1_]),nextPending={},hasPending=false;
+    var promoted=Object.create(null);records.forEach(function(r){if(r&&r.attemptKey)promoted[r.attemptKey]=r;});
+    Object.keys(pendingMap).forEach(function(k){
+      var rec=pendingMap[k];
+      if(!rec||!rec.attemptKey||Number(rec.expiresAt||0)<=now)return;
+      if(String(rec.status||'').toUpperCase()==='TERMINAL')return;
+      if(promoted[rec.attemptKey]&&String(promoted[rec.attemptKey].status||'').toUpperCase()==='TERMINAL')return;
+      if(now-Number(rec.receivedAt||now)>=APOTEK_PWA_GW_CLOSURE_STALE_MS_V1_)return;
+      nextPending[k]=rec;hasPending=true;
+    });
+    if(hasPending)props.setProperty(APOTEK_PWA_GW_CLOSURE_PENDING_V1_,JSON.stringify(nextPending));
+    else props.deleteProperty(APOTEK_PWA_GW_CLOSURE_PENDING_V1_);
+  }
   // Metadata is now committed. Old generation and v1 monolith are safe to remove.
   oldShardKeys.forEach(function(k){props.deleteProperty(k);});
   if(Object.prototype.hasOwnProperty.call(allProps,APOTEK_PWA_GW_CLOSURE_STORE_V1_))props.deleteProperty(APOTEK_PWA_GW_CLOSURE_STORE_V1_);
@@ -13039,12 +13253,40 @@ function runPwaGatewayAdaptiveCapacityPureVerificationV1_0_0_(){
 }
 
 
+function pwaGatewayClosureBeginPendingV1_(record){
+  var lock=LockService.getScriptLock();
+  lock.waitLock(8000);
+  try{
+    var props=PropertiesService.getScriptProperties(),now=Date.now();
+    var map=pwaGatewayClosureReadPendingMap_(props.getProperty(APOTEK_PWA_GW_CLOSURE_PENDING_V1_));
+    var next={};
+    Object.keys(map).forEach(function(k){
+      var r=map[k];
+      if(r&&r.attemptKey&&Number(r.expiresAt||0)>now&&String(r.status||'').toUpperCase()!=='TERMINAL')next[k]=r;
+    });
+    next[record.attemptKey]=record;
+    var raw=JSON.stringify(next);
+    if(Object.keys(next).length<=20&&raw.length<=APOTEK_PWA_GW_CLOSURE_MAX_CHARS_V1_){
+      props.setProperty(APOTEK_PWA_GW_CLOSURE_PENDING_V1_,raw);
+      return {ok:true,pendingMode:true,pendingCount:Object.keys(next).length};
+    }
+  }finally{lock.releaseLock();}
+  return pwaGatewayClosureUpsertV1_(record);
+}
+
 /** Atomic upsert of one request attempt. Stores only a one-way request hash and safe metadata. */
 function pwaGatewayClosureUpsertV1_(record){
   var lock=LockService.getScriptLock();
   lock.waitLock(8000);
   try{
     var now=Date.now(),store=pwaGatewayClosureReadV1_(true);
+    if(store._allProps&&Object.prototype.hasOwnProperty.call(store._allProps,APOTEK_PWA_GW_CLOSURE_PENDING_V1_)&&String(record.status||'').toUpperCase()==='TERMINAL'){
+      var pmap=pwaGatewayClosureReadPendingMap_(store._allProps[APOTEK_PWA_GW_CLOSURE_PENDING_V1_]);
+      if(Object.prototype.hasOwnProperty.call(pmap,record.attemptKey)){
+        delete pmap[record.attemptKey];
+        store._allProps[APOTEK_PWA_GW_CLOSURE_PENDING_V1_]=JSON.stringify(pmap);
+      }
+    }
     store.records=store.records.filter(function(x){return x&&Number(x.expiresAt)>now;});
     var idx=store.records.findIndex(function(x){return x.attemptKey===record.attemptKey;});
     if(idx>=0)store.records[idx]=Object.assign({},store.records[idx],record);
@@ -13064,7 +13306,7 @@ function pwaGatewayClosureBeginV1_(requestId,method){
   var safeMethod=String(method||'').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,64)||'UNKNOWN_METHOD';
   var idemKeys=pwaGatewayIdempotencyKeys_(requestId);
   var record={attemptKey:attemptKey,requestHash:hash,method:safeMethod,idempotencyStateKey:idemKeys.state,status:'STARTED',outcome:'PENDING',receivedAt:now,terminalAt:0,elapsedMs:0,expiresAt:now+pwaGatewayAdaptiveTtlForV1_0_0_({method:safeMethod,status:'STARTED',outcome:'PENDING'})};
-  try{pwaGatewayClosureUpsertV1_(record);return {attemptKey:attemptKey,requestHash:hash,idempotencyStateKey:idemKeys.state,receivedAt:now,recorded:true};}
+  try{pwaGatewayClosureBeginPendingV1_(record);return {attemptKey:attemptKey,requestHash:hash,idempotencyStateKey:idemKeys.state,receivedAt:now,recorded:true};}
   catch(e){try{pwaGatewayOpsRecord_('correlation_write_failure');}catch(_){}return {attemptKey:attemptKey,requestHash:hash,receivedAt:now,recorded:false,error:String(e&&e.message||e).slice(0,100)};}
 }
 
@@ -13342,7 +13584,7 @@ function auditPwaGatewayTelemetryClosureIntegrityV1(){
   try{store=pwaGatewayClosureReadV1_();}catch(e){issues.push('STORE_UNREADABLE');store={records:[],dropped:0};}
   var records=store&&Array.isArray(store.records)?store.records:[];
   if(records.length>APOTEK_PWA_GW_CLOSURE_MAX_RECORDS_V1_)issues.push('RECORD_LIMIT_EXCEEDED');
-  Object.keys(all).forEach(function(k){if(k.indexOf(APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_)===0||k===APOTEK_PWA_GW_CLOSURE_META_V1_||k===APOTEK_PWA_GW_CLOSURE_STORE_V1_)storedChars+=String(all[k]||'').length;});
+  Object.keys(all).forEach(function(k){if(k.indexOf(APOTEK_PWA_GW_CLOSURE_SHARD_PREFIX_V1_)===0||k===APOTEK_PWA_GW_CLOSURE_META_V1_||k===APOTEK_PWA_GW_CLOSURE_PENDING_V1_||k===APOTEK_PWA_GW_CLOSURE_STORE_V1_)storedChars+=String(all[k]||'').length;});
   records.forEach(function(r){if(!r||!/^[a-f0-9]{32}$/.test(String(r.requestHash||''))||!/^[a-f0-9]{32}$/.test(String(r.attemptKey||'')))issues.push('RECORD_SCHEMA_INVALID');if(r&&/requestId|tenantId|email|token|payload|receipt|transactionId|customer|product/i.test(Object.keys(r).join(',')))issues.push('SENSITIVE_FIELD_NAME_FOUND');if(r&&r.evidence&&(!['NOT_APPLICABLE','VERIFIED','FAILED','EVIDENCE_UNAVAILABLE','INDETERMINATE'].includes(String(r.evidence.status||''))))issues.push('EVIDENCE_SCHEMA_INVALID');});
   var report={ok:issues.length===0,engine:'Gateway Telemetry Closure Integrity Audit',version:2,hotfix:'Gateway Transaction Evidence Integration & Reconciliation Closure Hotfix v1.0.2',store:'ScriptProperties sharded generations + ScriptLock',counterModel:'ATOMIC_UPSERT_PER_ATTEMPT_GENERATION_COMMIT',recordCount:records.length,maxRecords:APOTEK_PWA_GW_CLOSURE_MAX_RECORDS_V1_,shardSize:APOTEK_PWA_GW_CLOSURE_SHARD_SIZE_V1_,storedChars:storedChars,dropped:store?Number(store.dropped)||0:0,capacityDropped:store?Number(store.capacityDropped)||0:0,issues:issues,privacy:{rawRequestIdsStored:false,tenantIdentifiersStored:false,userIdentifiersStored:false,tokensStored:false,payloadsStored:false,businessDataStored:false,receiptIdentifiersStored:false},businessOperationsExecuted:false,tenantDataModified:false};
   Logger.log(JSON.stringify(report,null,2));return report;

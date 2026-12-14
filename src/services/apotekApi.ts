@@ -780,6 +780,11 @@ class ApotekSecureClient {
       const attachResponseLoadListener = () => {
         frame.addEventListener('load', () => {
           if (!dispatched) return;
+          try {
+            if (frame.contentWindow?.location?.href === 'about:blank') return;
+          } catch {
+            // Cross-origin frame indicates Apps Script response loaded.
+          }
           const entry = this.pending.get(requestId);
           if (!entry || entry.responseAccepted) return;
           if (entry.postLoadTimer) window.clearTimeout(entry.postLoadTimer);
@@ -810,20 +815,9 @@ class ApotekSecureClient {
         });
       };
 
-      frame.addEventListener(
-        'load',
-        () => {
-          window.setTimeout(() => {
-            if (!this.pending.has(requestId)) return;
-            attachResponseLoadListener();
-            submitAttempt();
-          }, 0);
-        },
-        {once: true},
-      );
-
-      frame.src = 'about:blank';
       document.body.appendChild(frame);
+      attachResponseLoadListener();
+      submitAttempt();
     });
   }
 
