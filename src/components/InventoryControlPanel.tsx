@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {InventoryRopSimulator} from './InventoryRopSimulator';
+import {ParetoAbcChart} from './ParetoAbcChart';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {
@@ -892,6 +893,16 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
           </div>
         )}
       </section>
+
+      {/* 1b. Visualisasi Distribusi Pareto ABC (Diagram Batang & Pie Chart Interaktif) */}
+      <ParetoAbcChart
+        items={analysis?.items || []}
+        summary={summary}
+        abcBasis={cfg.abcBasis}
+        activeFilter={abcFilter}
+        onSelectClass={setAbcFilter}
+        loading={loading}
+      />
 
       {/* 2. Tabel Analisis & Aksi Massal */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
