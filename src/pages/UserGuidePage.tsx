@@ -9,6 +9,7 @@ import {
   ListChecks,
   LogIn,
   ShieldAlert,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   KasirFlowchart,
@@ -60,6 +61,12 @@ const TABLE_OF_CONTENTS: TocItem[] = [
     code: 'Bab 5',
     title: 'Panduan Mengatasi Masalah',
     subtitle: 'Langkah perbaikan cepat jika lupa password, error, atau kamera macet',
+  },
+  {
+    id: 'bab-6',
+    code: 'Bab 6',
+    title: 'Kontrol Persediaan (FEFO · Min-Max · Pareto ABC)',
+    subtitle: 'Teori sederhana kombinasi metode dan panduan lengkap penggunaan fiturnya',
   },
 ];
 
@@ -966,6 +973,301 @@ export const UserGuidePage: React.FC = () => {
               </li>
             </ol>
           </div>
+        </div>
+      </section>
+
+      {/* BAB 6: KONTROL PERSEDIAAN (FEFO · MIN-MAX/ROP · PARETO ABC) */}
+      <section
+        id="bab-6"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
+          <SlidersHorizontal className="h-4 w-4" />
+          <span>Bab 6</span>
+        </div>
+        <h2 className="mt-1 text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+          Kontrol Persediaan (FEFO · Min-Max/ROP · Pareto ABC)
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+          Bab ini menjelaskan teori sederhana di balik penggabungan tiga metode manajemen stok apotek
+          sekaligus panduan praktis menggunakan menu{' '}
+          <strong>Kontrol Persediaan (FEFO · Min-Max/ROP · Pareto ABC)</strong> agar stok obat selalu
+          seimbang: tidak kehabisan obat laris, tidak menumpuk modal, dan bebas kerugian obat
+          kedaluwarsa.
+        </p>
+
+        {/* 6.1 Teori Sederhana Kombinasi Metode */}
+        <div className="mt-6 space-y-4 border-t border-slate-100 pt-6 dark:border-slate-800">
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            6.1 Mengenal Teori Kombinasi FEFO + Min-Max (ROP &amp; Safety Stock) + Pareto/ABC
+          </h3>
+          <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            Mengelola stok apotek tidak cukup hanya menghitung jumlah dus atau tablet di rak. Satu
+            metode saja punya kelemahan: menghitung stok tanpa melihat tanggal kedaluwarsa bisa
+            menipu, dan menyamaratakan semua obat membuat modal apotek terkunci pada obat yang jarang
+            laku. Karena itu, aplikasi memadukan <strong>tiga metode yang saling melengkapi</strong>:
+          </p>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="text-sm font-bold text-slate-900 dark:text-white">
+                1. FEFO (First Expired, First Out)
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                <strong>Fokus: Umur &amp; Kelayakan Batch.</strong> Obat dengan tanggal kedaluwarsa
+                (ED) paling dekat dijual terlebih dahulu. Dalam perhitungan rencana beli, stok yang
+                sudah ED (dan secara bawaan stok yang mendekati ED &le; 60 hari) otomatis{' '}
+                <strong>dikeluarkan dari Stok Efektif</strong> agar sistem tidak mengira rak masih
+                aman padahal isinya hampir kedaluwarsa.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="text-sm font-bold text-slate-900 dark:text-white">
+                2. Pareto / Klasifikasi ABC
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                <strong>Fokus: Skala Prioritas Produk.</strong> Mengacu pada hukum Pareto (80/20),
+                sebagian kecil obat menyumbang mayoritas omzet apotek. Obat dikelompokkan menjadi{' '}
+                <strong>Kelas A</strong> (kontribusi ~80%, prioritas utama, cadangan pengaman 7
+                hari), <strong>Kelas B</strong> (~15%, menengah, cadangan 5 hari), dan{' '}
+                <strong>Kelas C</strong> (~5%, lambat bergerak, cadangan tipis 3 hari).
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="text-sm font-bold text-slate-900 dark:text-white">
+                3. Min-Max (ROP &amp; Safety Stock)
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                <strong>Fokus: Waktu &amp; Jumlah Belanja.</strong> Menjawab dua pertanyaan penting:{' '}
+                <em>kapan harus memesan ulang</em> (saat stok menyentuh titik{' '}
+                <strong>ROP / Min</strong>) dan <em>berapa banyak yang harus dibeli</em> (isi ulang
+                hingga batas <strong>Max Stok</strong>) dengan memperhitungkan rata-rata penjualan
+                harian serta lama kirim pemasok (<em>Lead Time PBF</em>).
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+              Rumus Sederhana di Balik Layar Sistem
+            </h4>
+            <ul className="mt-2 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <li>
+                <strong>Stok Efektif (FEFO):</strong> Total stok layak pakai yang belum kedaluwarsa,
+                dikurangi stok batch yang hampir ED (bila opsi pengamanan dekat ED diaktifkan).
+              </li>
+              <li>
+                <strong>Pemakaian Harian Rata-rata:</strong> Total jumlah terjual selama periode
+                histori (bawaan 60 hari terakhir) dibagi jumlah hari periode tersebut.
+              </li>
+              <li>
+                <strong>Safety Stock (Stok Pengaman):</strong>{' '}
+                <span className="font-mono tabular-nums">
+                  Pemakaian/Hari &times; Hari Pengaman Kelas ABC
+                </span>{' '}
+                (Kelas A = 7 hari, B = 5 hari, C = 3 hari) sebagai bantalan jika mendadak ramai atau
+                pengiriman PBF terhambat.
+              </li>
+              <li>
+                <strong>ROP / Stok Minimal (Titik Pesan Ulang):</strong>{' '}
+                <span className="font-mono tabular-nums">
+                  (Pemakaian/Hari &times; Lead Time PBF) + Safety Stock
+                </span>
+                . Begitu Stok Efektif turun menyentuh atau di bawah angka ini, obat wajib masuk
+                daftar pesan.
+              </li>
+              <li>
+                <strong>Max Stok (Batas Atas):</strong>{' '}
+                <span className="font-mono tabular-nums">
+                  ROP + (Pemakaian/Hari &times; Siklus Belanja)
+                </span>{' '}
+                (bawaan siklus 14 hari). Ketika status perlu order,{' '}
+                <strong>Saran Order = Max Stok &minus; Stok Efektif</strong>.
+              </li>
+            </ul>
+            <p className="mt-3 border-t border-slate-200 pt-3 text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:text-slate-300">
+              <strong>Contoh Kasus Praktis:</strong> Obat X termasuk <strong>Kelas A</strong> dengan
+              rata-rata laku <span className="font-mono tabular-nums">10</span> strip/hari dan waktu
+              kirim PBF <span className="font-mono tabular-nums">3</span> hari. Maka Safety Stock ={' '}
+              <span className="font-mono tabular-nums">70</span> strip (7 hari), ROP ={' '}
+              <span className="font-mono tabular-nums">100</span> strip, dan Max Stok (siklus 14
+              hari) = <span className="font-mono tabular-nums">240</span> strip. Jika total fisik
+              di rak ada <span className="font-mono tabular-nums">110</span> strip tetapi{' '}
+              <span className="font-mono tabular-nums">30</span> strip di antaranya akan ED bulan
+              depan, maka <strong>Stok Efektif FEFO = 80 strip</strong>. Karena{' '}
+              <span className="font-mono tabular-nums">80 &le; 100</span> (ROP), sistem otomatis
+              menandai status <strong>Perlu Order</strong> dengan saran pesan{' '}
+              <strong className="font-mono tabular-nums">+160 strip</strong> (240 &minus; 80).
+            </p>
+          </div>
+        </div>
+
+        {/* 6.2 Cara Membuka & Memahami Tampilan */}
+        <div className="mt-6 space-y-3 border-t border-slate-100 pt-6 dark:border-slate-800">
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            6.2 Cara Membuka Menu &amp; Membaca Ringkasan Indikator
+          </h3>
+          <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            Fitur ini dapat diakses dari dua pintu sesuai kebutuhan kerja Anda:
+          </p>
+          <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            <li>
+              <strong>Dari Menu Gudang/Stok:</strong> Buka <em>Persediaan &rarr; Stok &amp; Batch</em>{' '}
+              lalu klik tab <strong>Kontrol Persediaan (ABC · ROP · Min-Max)</strong> untuk
+              mengevaluasi kesehatan seluruh stok apotek.
+            </li>
+            <li>
+              <strong>Dari Menu Pembelian:</strong> Buka <em>Pembelian &rarr; Rencana Pembelian</em>{' '}
+              lalu klik tombol <strong>Ambil Saran Order (ABC &amp; ROP)</strong> untuk langsung
+              melihat daftar produk yang stoknya berada di bawah ROP dan siap dipesan.
+            </li>
+          </ul>
+          <p className="pt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            Di bagian atas halaman terdapat <strong>4 ringkasan angka cepat</strong> yang juga bisa
+            diklik langsung sebagai penyaring tabel:
+          </p>
+          <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            <li>
+              <strong>Perlu Segera Dipesan (&le; ROP):</strong> Jumlah produk berstatus <em>Kritis</em>{' '}
+              dan <em>Perlu Order</em> lengkap dengan perkiraan total biaya belanjanya.
+            </li>
+            <li>
+              <strong>Risiko Batch FEFO (ED / Dekat ED):</strong> Jumlah produk yang memiliki batch
+              sudah kedaluwarsa maupun mendekati kedaluwarsa agar segera ditindaklanjuti.
+            </li>
+            <li>
+              <strong>Klasifikasi Pareto ABC:</strong> Sebaran jumlah produk dan persentase omzet
+              Kelas A, B, dan C. Klik angka ini untuk langsung menyaring produk Kelas A.
+            </li>
+            <li>
+              <strong>Keseimbangan Stok (Min-Max):</strong> Jumlah produk yang stoknya sudah{' '}
+              <em>Aman</em> dibanding yang kelebihan stok (<em>Overstock</em>) beserta total omzet
+              periode analisis.
+            </li>
+          </ol>
+
+          <div className="pt-2">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+              Arti Status Stok pada Tabel Analisis
+            </h4>
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    <th className="py-2 pr-4 font-semibold">Status</th>
+                    <th className="py-2 pr-4 font-semibold">Kondisi Stok Efektif</th>
+                    <th className="py-2 font-semibold">Tindakan yang Disarankan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-600 dark:divide-slate-800 dark:text-slate-300">
+                  <tr>
+                    <td className="py-2 pr-4 font-bold text-rose-600 dark:text-rose-400">Kritis</td>
+                    <td className="py-2 pr-4">
+                      Stok efektif 0 atau sudah menembus ke bawah batas <em>Safety Stock</em>.
+                    </td>
+                    <td className="py-2">Prioritaskan order hari ini agar tidak kehabisan obat.</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-4 font-bold text-amber-600 dark:text-amber-400">
+                      Perlu Order
+                    </td>
+                    <td className="py-2 pr-4">
+                      Stok efektif berada di antara <em>Safety Stock</em> dan <em>ROP</em>.
+                    </td>
+                    <td className="py-2">Masukkan ke Rencana Pembelian sesuai Saran Order.</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-4 font-bold text-emerald-600 dark:text-emerald-400">
+                      Aman
+                    </td>
+                    <td className="py-2 pr-4">
+                      Stok efektif berada di atas <em>ROP</em> dan tidak melebihi <em>Max Stok</em>.
+                    </td>
+                    <td className="py-2">Tidak perlu order; cukup pantau kolom Hari Cukup (Cover).</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-4 font-bold text-indigo-600 dark:text-indigo-400">
+                      Overstock
+                    </td>
+                    <td className="py-2 pr-4">
+                      Stok efektif melebihi batas <em>Max Stok</em>.
+                    </td>
+                    <td className="py-2">
+                      Tunda pembelian baru dan utamakan pengeluaran batch terdekat ED (FEFO).
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        {/* 6.3 Panduan Langkah-demi-Langkah Menggunakan Fitur */}
+        <div className="mt-6 space-y-3 border-t border-slate-100 pt-6 dark:border-slate-800">
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            6.3 Panduan Penggunaan Fitur Kontrol Persediaan
+          </h3>
+          <ol className="list-decimal space-y-2.5 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+            <li>
+              <strong>Atur atau Simulasikan Parameter Apotek:</strong> Klik tombol{' '}
+              <strong>Parameter &amp; Simulasi</strong> di kanan atas untuk menyesuaikan{' '}
+              <em>Periode Histori</em> (bawaan 60 hari), <em>Lead Time Default PBF</em> (bawaan 3
+              hari), <em>Siklus Belanja Max</em> (bawaan 14 hari), <em>Ambang Dekat ED</em> (bawaan
+              60 hari), basis Pareto (<em>Nilai Omzet Rp</em> atau <em>Volume Keluar Qty</em>),
+              persentase batas Kelas A/B, serta hari <em>Safety Stock</em> tiap kelas.
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs">
+                <li>
+                  Klik <strong>Simulasikan Hasil</strong> jika ingin melihat dampak perubahan angka
+                  tanpa langsung mengubah aturan tetap apotek.
+                </li>
+                <li>
+                  Klik <strong>Simpan Parameter</strong> bila angka sudah sesuai agar menjadi aturan
+                  baku apotek (tersedia juga tombol <strong>Reset ke Bawaan</strong>).
+                </li>
+              </ul>
+            </li>
+            <li>
+              <strong>Saring, Urutkan, dan Periksa Batch FEFO:</strong> Gunakan tombol filter{' '}
+              <strong>Semua Kelas / Kelas A / B / C</strong>, dropdown status stok, pilihan urutkan
+              (<em>Prioritas Order</em>, <em>Kelas ABC &amp; Omzet</em>, <em>Saran Qty Terbesar</em>,{' '}
+              <em>Pemakaian/Hari</em>, <em>ED Terdekat FEFO</em>, atau{' '}
+              <em>Stok Efektif Terendah</em>), serta kotak pencarian. Untuk melihat rincian nomor
+              batch suatu obat, klik tombol <strong>Batch</strong> di kolom Aksi.
+            </li>
+            <li>
+              <strong>Sesuaikan Kebijakan Khusus per Produk (Mode Otomatis vs Manual):</strong> Klik
+              tombol <strong>Atur</strong> pada baris produk tertentu bila ingin mengganti{' '}
+              <em>Lead Time PBF</em> khusus produk tersebut, atau memindahkannya ke mode{' '}
+              <strong>Manual</strong> (cocok untuk obat baru yang belum punya riwayat penjualan atau
+              obat wajib dengan target stok tetap) agar angka ROP, Safety Stock, dan Max Stok
+              produk tersebut tidak tertimpa oleh pembaruan massal.
+            </li>
+            <li>
+              <strong>Sinkronkan Hasil Analisis ke Master Produk:</strong> Centang produk pilihan
+              atau biarkan tanpa centang lalu klik <strong>Terapkan Semua ROP &amp; ABC ke Master</strong>.
+              Batas <em>Stok Minimal (ROP)</em>, <em>Safety Stock</em>, <em>Stok Maksimal</em>, dan{' '}
+              <em>Kelas ABC</em> akan tersimpan ke Master Produk sehingga ikut memicu peringatan
+              lonceng di bilah atas (produk bermode <em>Manual</em> otomatis tidak diubah).
+            </li>
+            <li>
+              <strong>Kirim Saran Order ke Rencana Pembelian:</strong> Klik tombol{' '}
+              <strong>Order</strong> pada satu obat, atau centang beberapa obat sekaligus lalu klik{' '}
+              <strong>Buat Rencana Beli</strong>. Jendela{' '}
+              <em>Review &amp; Kirim ke Rencana Pembelian</em> akan terbuka dengan pilihan{' '}
+              <em>Supplier PBF</em> dan <em>Harga Beli</em> terakhir yang sudah terisi otomatis—Anda
+              tetap bebas mengganti PBF, mengubah <em>Qty Order</em>, atau menghapus item sebelum
+              menekan <strong>Posting ke Rencana Pembelian</strong>. Sistem juga memberi penanda
+              jika produk sudah ada dalam daftar rencana aktif agar tidak terjadi pesanan ganda.
+            </li>
+            <li>
+              <strong>Ekspor CSV &amp; Hitung Ulang Data Terbaru:</strong> Gunakan tombol{' '}
+              <strong>Ekspor CSV</strong> untuk mengunduh laporan analisis lengkap ke Excel sebagai
+              bahan rapat pengadaan, dan klik <strong>Hitung Ulang</strong> kapan saja setelah ada
+              transaksi penjualan atau faktur masuk terbaru untuk menyegarkan kalkulasi.
+            </li>
+          </ol>
         </div>
       </section>
     </div>
