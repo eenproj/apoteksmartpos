@@ -82,6 +82,11 @@ export interface Product {
   SifatHarga?: 'FLEKSIBEL' | 'KHUSUS' | string;
   Stok?: number;
   StokMinimal: number;
+  LeadTimeHari?: number;
+  SafetyStock?: number;
+  StokMaksimal?: number;
+  KelasABC?: 'A' | 'B' | 'C' | string;
+  ModeInventory?: 'OTOMATIS' | 'MANUAL' | string;
   Status?: 'AKTIF' | 'NONAKTIF' | string;
 }
 
@@ -529,3 +534,98 @@ export interface DataArchiveStatus {
   eligibleCounts?: Record<string, number>;
   note?: string;
 }
+
+export interface InventoryControlConfig {
+  lookbackDays: number;
+  defaultLeadTimeDays: number;
+  orderCycleDays: number;
+  nearExpiryDays: number;
+  excludeNearExpiryFromAvailableStock: boolean;
+  abcBasis: 'REVENUE' | 'QTY';
+  abcThresholdA: number;
+  abcThresholdB: number;
+  safetyDaysA: number;
+  safetyDaysB: number;
+  safetyDaysC: number;
+  updatedAt?: string;
+}
+
+export interface InventoryControlItem {
+  ProdukID: string;
+  KodeProduk: string;
+  Barcode?: string;
+  NamaProduk: string;
+  Kategori?: string;
+  Satuan?: string;
+  SatuanID?: string;
+  JenisObat?: string;
+  HargaBeli: number;
+  HargaJual: number;
+  ModeInventory: 'OTOMATIS' | 'MANUAL';
+  LeadTimeHari: number;
+  // FEFO & Batch health
+  totalStok: number;
+  expiredQty: number;
+  nearExpiryQty: number;
+  usableStok: number;
+  effectiveStock: number;
+  nearestBatch?: string;
+  nearestExpiry?: string;
+  nearestExpiryDays?: number | null;
+  expiryRiskStatus: 'AMAN' | 'DEKAT_ED' | 'ADA_EXPIRED';
+  // Pareto / ABC
+  soldQty: number;
+  salesRevenue: number;
+  avgDailyUsage: number;
+  revenueSharePct: number;
+  cumulativeSharePct: number;
+  kelasABC: 'A' | 'B' | 'C';
+  savedKelasABC?: string;
+  // Min-Max (ROP & Safety Stock)
+  currentStokMinimal: number;
+  currentSafetyStock: number;
+  currentStokMaksimal: number;
+  recommendedSafetyStock: number;
+  recommendedROP: number;
+  recommendedMaxStock: number;
+  effectiveSafetyStock: number;
+  effectiveROP: number;
+  effectiveMaxStock: number;
+  stockStatus: 'KRITIS' | 'PERLU_ORDER' | 'AMAN' | 'OVERSTOCK';
+  daysOfCover: number | null;
+  suggestedOrderQty: number;
+  estimatedOrderCost: number;
+  inActivePlanQty: number;
+  lastSupplierId?: string;
+  lastSupplierName?: string;
+  lastBuyPrice?: number;
+}
+
+export interface InventoryControlSummary {
+  totalActiveProducts: number;
+  totalSalesRevenue: number;
+  totalSoldQty: number;
+  classACount: number;
+  classARevenuePct: number;
+  classBCount: number;
+  classBRevenuePct: number;
+  classCCount: number;
+  classCRevenuePct: number;
+  criticalCount: number;
+  reorderCount: number;
+  overstockCount: number;
+  safeCount: number;
+  nearExpiryProductCount: number;
+  expiredProductCount: number;
+  totalSuggestedOrderItems: number;
+  totalEstimatedOrderValue: number;
+}
+
+export interface InventoryControlAnalysisResponse {
+  ok: boolean;
+  generatedAt: string;
+  config: InventoryControlConfig;
+  summary: InventoryControlSummary;
+  items: InventoryControlItem[];
+}
+

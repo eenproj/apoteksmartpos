@@ -47,7 +47,7 @@ const HEADERS = {
   SATUAN: ['ID','Nama','Status','Dibuat','Diubah'],
   RAK: ['ID','Nama','Status','Dibuat','Diubah'],
   SUPPLIER: ['ID','IDSupplier','Nama','Kontak','Telepon','Alamat','Email','Status','Dibuat','Diubah'],
-  PRODUK: ['ID','KodeProduk','NamaProduk','KategoriID','SatuanID','HargaBeli','HargaJual','SifatHarga','StokMinimal','RakID','Status','Dibuat','Diubah','Barcode','JenisObat'],
+  PRODUK: ['ID','KodeProduk','NamaProduk','KategoriID','SatuanID','HargaBeli','HargaJual','SifatHarga','StokMinimal','RakID','Status','Dibuat','Diubah','Barcode','JenisObat','LeadTimeHari','SafetyStock','StokMaksimal','KelasABC','ModeInventory'],
   BATCH: ['ID','ProdukID','NoBatch','Expired','Qty','HargaBeli','TanggalMasuk','Sumber','Ref','LokasiDetail'],
   RENCANA: ['ID','Tanggal','ProdukID','SupplierID','Qty','SatuanID','SisaStok','HargaBeli','Status','DibuatOleh','Dibuat'],
   PESANAN: ['ID','NoPesanan','Tanggal','SupplierID','PlanID','ProdukID','Qty','SatuanID','HargaBeli','Status','DibuatOleh','Dibuat'],
@@ -2393,6 +2393,7 @@ function saveMaster(token,type,data) {
   const lock=LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    if(sn==='PRODUK')ensureHeaders_(sh,headers);
     // Satu pembacaan tabel untuk mencari ID, data lama, dan validasi duplikasi.
     const table=readSheetTable_(sh);
     const id=String(d.ID||uid_());
@@ -2451,6 +2452,13 @@ function saveMaster(token,type,data) {
       if(!['bebas','keras'].includes(jenisObat))throw new Error('Jenis Obat harus Bebas atau Keras.');
       rowObj.JenisObat=jenisObat==='keras'?'Keras':'Bebas';
       rowObj.StokMinimal=num_(d.StokMinimal);rowObj.Status=d.Status||'AKTIF';
+      rowObj.LeadTimeHari=d.LeadTimeHari!==undefined&&String(d.LeadTimeHari).trim()!==''?Math.max(0,Math.floor(num_(d.LeadTimeHari))):(existing&&existing.LeadTimeHari!==undefined?existing.LeadTimeHari:'');
+      rowObj.SafetyStock=d.SafetyStock!==undefined&&String(d.SafetyStock).trim()!==''?Math.max(0,num_(d.SafetyStock)):(existing&&existing.SafetyStock!==undefined?existing.SafetyStock:'');
+      rowObj.StokMaksimal=d.StokMaksimal!==undefined&&String(d.StokMaksimal).trim()!==''?Math.max(0,num_(d.StokMaksimal)):(existing&&existing.StokMaksimal!==undefined?existing.StokMaksimal:'');
+      const incomingAbc=String(d.KelasABC||'').trim().toUpperCase();
+      rowObj.KelasABC=['A','B','C'].includes(incomingAbc)?incomingAbc:(existing&&existing.KelasABC?existing.KelasABC:'');
+      const incomingMode=String(d.ModeInventory||'').trim().toUpperCase();
+      rowObj.ModeInventory=incomingMode==='MANUAL'?'MANUAL':(incomingMode==='OTOMATIS'?'OTOMATIS':(existing&&existing.ModeInventory?existing.ModeInventory:'OTOMATIS'));
       if(!rowObj.KodeProduk||!rowObj.NamaProduk)throw new Error('Kode dan nama produk wajib diisi.');
       if(!d.KategoriID||!d.SatuanID)throw new Error('Kategori dan satuan wajib dipilih.');
       for(let i=0;i<table.rows.length;i++){
@@ -2913,6 +2921,496 @@ function getStockHistory(token, limit) {
   }
   try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,180);}catch(e){}
   return out;
+}
+
+/* ========================= INVENTORY CONTROL (FEFO + MIN-MAX/ROP + PARETO ABC) ========================= */
+
+function defaultInventoryControlConfig_(){
+  return {
+    lookbackDays:60,
+    defaultLeadTimeDays:3,
+    orderCycleDays:14,
+    nearExpiryDays:60,
+    excludeNearExpiryFromAvailableStock:true,
+    abcBasis:'REVENUE',
+    abcThresholdA:80,
+    abcThresholdB:95,
+    safetyDaysA:7,
+    safetyDaysB:5,
+    safetyDaysC:3,
+    updatedAt:''
+  };
+}
+
+function sanitizeInventoryControlConfig_(input, base){
+  const def=base||defaultInventoryControlConfig_();
+  const src=(input&&typeof input==='object')?input:{};
+  const clampInt=(v,min,max,fb)=>{
+    const n=Math.round(Number(v));
+    if(!isFinite(n))return fb;
+    return Math.max(min,Math.min(max,n));
+  };
+  const abcThresholdA=clampInt(src.abcThresholdA!==undefined?src.abcThresholdA:def.abcThresholdA,50,95,80);
+  const abcThresholdB=clampInt(src.abcThresholdB!==undefined?src.abcThresholdB:def.abcThresholdB,Math.min(99,abcThresholdA+5),99,95);
+  return {
+    lookbackDays:clampInt(src.lookbackDays!==undefined?src.lookbackDays:def.lookbackDays,7,365,60),
+    defaultLeadTimeDays:clampInt(src.defaultLeadTimeDays!==undefined?src.defaultLeadTimeDays:def.defaultLeadTimeDays,1,60,3),
+    orderCycleDays:clampInt(src.orderCycleDays!==undefined?src.orderCycleDays:def.orderCycleDays,1,90,14),
+    nearExpiryDays:clampInt(src.nearExpiryDays!==undefined?src.nearExpiryDays:def.nearExpiryDays,7,365,60),
+    excludeNearExpiryFromAvailableStock:src.excludeNearExpiryFromAvailableStock!==undefined?Boolean(src.excludeNearExpiryFromAvailableStock):Boolean(def.excludeNearExpiryFromAvailableStock),
+    abcBasis:String(src.abcBasis||def.abcBasis||'REVENUE').toUpperCase()==='QTY'?'QTY':'REVENUE',
+    abcThresholdA:abcThresholdA,
+    abcThresholdB:abcThresholdB,
+    safetyDaysA:clampInt(src.safetyDaysA!==undefined?src.safetyDaysA:def.safetyDaysA,0,30,7),
+    safetyDaysB:clampInt(src.safetyDaysB!==undefined?src.safetyDaysB:def.safetyDaysB,0,30,5),
+    safetyDaysC:clampInt(src.safetyDaysC!==undefined?src.safetyDaysC:def.safetyDaysC,0,30,3),
+    updatedAt:String(src.updatedAt||def.updatedAt||'')
+  };
+}
+
+function parseInventoryControlConfig_(override){
+  const def=defaultInventoryControlConfig_();
+  let saved={};
+  const raw=getSetting_('INVENTORY_CONTROL_CONFIG_JSON')||'';
+  if(raw){try{saved=JSON.parse(raw)||{};}catch(e){saved={};}}
+  const base=sanitizeInventoryControlConfig_(saved,def);
+  if(override&&typeof override==='object')return sanitizeInventoryControlConfig_(override,base);
+  return base;
+}
+
+function saveInventoryControlConfig(token, data){
+  const s=requireSession_(token);
+  const role=String(s.role||'').toUpperCase();
+  if(role!=='ADMIN'&&!permissions_(role).includes('PURCHASE')&&!permissions_(role).includes('MASTER_EDIT')){
+    throw new Error('Anda tidak memiliki izin mengubah parameter kontrol persediaan.');
+  }
+  const current=parseInventoryControlConfig_();
+  const next=sanitizeInventoryControlConfig_(data||{},current);
+  next.updatedAt=now_();
+  setSetting_('INVENTORY_CONTROL_CONFIG_JSON',JSON.stringify(next));
+  nextDataRevision_();
+  invalidateStockCache_();
+  log_(s,'EDIT','KONTROL_PERSEDIAAN','Parameter ABC/ROP/FEFO diperbarui: periode '+next.lookbackDays+'h, LT '+next.defaultLeadTimeDays+'h, siklus '+next.orderCycleDays+'h');
+  return {ok:true,config:next};
+}
+
+function readInventoryControlCache_(cache, key){
+  try{
+    const metaRaw=cache.get(key+'_META');
+    if(!metaRaw)return null;
+    const meta=JSON.parse(metaRaw);
+    if(!meta||!Number.isInteger(meta.chunks)||meta.chunks<1||meta.chunks>50)return null;
+    const keys=[];for(let i=0;i<meta.chunks;i++)keys.push(key+'_C'+i);
+    const map=cache.getAll(keys)||{},parts=[];
+    for(let i=0;i<keys.length;i++){if(typeof map[keys[i]]!=='string')return null;parts.push(map[keys[i]]);}
+    return JSON.parse(parts.join(''));
+  }catch(e){return null;}
+}
+
+function writeInventoryControlCache_(cache, key, payload){
+  try{
+    const packed=JSON.stringify(payload),size=18000,chunks=[];
+    for(let i=0;i<packed.length;i+=size)chunks.push(packed.slice(i,i+size));
+    if(!chunks.length||chunks.length>50)return;
+    const entries={};chunks.forEach((part,i)=>{entries[key+'_C'+i]=part;});
+    cache.putAll(entries,120);
+    cache.put(key+'_META',JSON.stringify({chunks:chunks.length}),120);
+  }catch(e){}
+}
+
+function getInventoryControlAnalysis(token, options){
+  requireSession_(token);
+  const opts=(options&&typeof options==='object')?options:{};
+  const hasOverride=Boolean(opts.configOverride&&typeof opts.configOverride==='object');
+  const config=parseInventoryControlConfig_(hasOverride?opts.configOverride:null);
+  const cache=tenantCache_();
+  const revSig=[
+    cacheDomainRevision_('stock'),
+    cacheDomainRevision_('sales'),
+    productCacheRevision_(),
+    cacheDomainRevision_('plan'),
+    cacheDomainRevision_('purchase'),
+    String(config.updatedAt||'0')
+  ].join('_');
+  const cKey=cacheKey_('stock','INV_CTRL_V1_'+revSig);
+  if(!opts.forceRefresh&&!hasOverride){
+    const hit=readInventoryControlCache_(cache,cKey);
+    if(hit&&hit.ok)return hit;
+  }
+
+  const productIndex=productIndex_();
+  const allProducts=productIndex.list||[];
+  const activeProducts=allProducts.filter(p=>String(p.Status||'AKTIF').toUpperCase()!=='NONAKTIF');
+  const cats=map_(masterRows_(APP.SHEETS.KATEGORI));
+  const units=map_(masterRows_(APP.SHEETS.SATUAN));
+  const suppliers=map_(masterRows_(APP.SHEETS.SUPPLIER));
+
+  // 1. FEFO & Batch aggregation
+  const batches=batchIndex_().rows||[];
+  const todayStr=today_();
+  const todayDate=new Date(todayStr+'T00:00:00');
+  todayDate.setHours(0,0,0,0);
+  const batchAgg=Object.create(null);
+  for(let i=0;i<batches.length;i++){
+    const b=batches[i],pid=String(b.ProdukID||'');
+    if(!pid)continue;
+    const qty=num_(b.Qty);
+    const agg=batchAgg[pid]||(batchAgg[pid]={totalStok:0,expiredQty:0,nearExpiryQty:0,usableStok:0,nearestExpiry:'',nearestBatch:'',nearestExpiryDays:null});
+    agg.totalStok+=qty;
+    if(qty<=0)continue;
+    const expStr=b.Expired?dateStr_(b.Expired):'';
+    const expDate=expStr?parseDate_(expStr):null;
+    if(expDate){
+      expDate.setHours(0,0,0,0);
+      const days=Math.ceil((expDate.getTime()-todayDate.getTime())/86400000);
+      if(days<0){
+        agg.expiredQty+=qty;
+        continue;
+      }
+      agg.usableStok+=qty;
+      if(days<=config.nearExpiryDays)agg.nearExpiryQty+=qty;
+      if(!agg.nearestExpiry||expStr<agg.nearestExpiry){
+        agg.nearestExpiry=expStr;
+        agg.nearestBatch=String(b.NoBatch||'');
+        agg.nearestExpiryDays=days;
+      }
+    }else{
+      agg.usableStok+=qty;
+    }
+  }
+
+  // 2. Sales aggregation within lookbackDays
+  const fromDateObj=new Date(todayDate);
+  fromDateObj.setDate(fromDateObj.getDate()-Math.max(1,config.lookbackDays-1));
+  const fromDateStr=Utilities.formatDate(fromDateObj,Session.getScriptTimeZone(),'yyyy-MM-dd');
+  const salesAgg=Object.create(null);
+  forEachReportFilteredRow_(APP.SHEETS.PENJUALAN,fromDateStr,todayStr,'',true,r=>{
+    const pid=String(r.ProdukID||'');
+    if(!pid)return;
+    const qty=num_(r.Qty);
+    const rev=Math.max(0,num_(r.Subtotal)-num_(r.Discount))||(qty*num_(r.HargaJual));
+    const entry=salesAgg[pid]||(salesAgg[pid]={qty:0,revenue:0});
+    entry.qty+=qty;
+    entry.revenue+=rev;
+  });
+
+  // 3. Active Purchase Plan Qty per product
+  const activePlanQty=Object.create(null);
+  rows_(APP.SHEETS.RENCANA).forEach(r=>{
+    const st=String(r.Status||'RENCANA').toUpperCase();
+    if(st==='RENCANA'||st==='DIPESAN'){
+      const pid=String(r.ProdukID||'');
+      if(pid)activePlanQty[pid]=(activePlanQty[pid]||0)+num_(r.Qty);
+    }
+  });
+
+  // 4. Last purchase supplier & price per product
+  const lastPurchaseByProd=Object.create(null);
+  transactionRowsCached_(APP.SHEETS.PEMBELIAN,'purchase').forEach(r=>{
+    if(String(r.Status||'POSTED').toUpperCase()==='DIBATALKAN')return;
+    const pid=String(r.ProdukID||'');
+    if(!pid||!r.SupplierID)return;
+    const d=String(r.Tanggal||'');
+    const prev=lastPurchaseByProd[pid];
+    if(!prev||d>=prev.date){
+      lastPurchaseByProd[pid]={date:d,supplierId:String(r.SupplierID),price:num_(r.HargaBeli)};
+    }
+  });
+
+  // 5. Build initial rows and compute Pareto/ABC metric totals
+  let totalBasisMetric=0,totalSalesRevenue=0,totalSoldQty=0;
+  const preliminary=activeProducts.map(p=>{
+    const pid=String(p.ID);
+    const sAgg=salesAgg[pid]||{qty:0,revenue:0};
+    totalSalesRevenue+=sAgg.revenue;
+    totalSoldQty+=sAgg.qty;
+    const basisVal=config.abcBasis==='QTY'?sAgg.qty:sAgg.revenue;
+    totalBasisMetric+=basisVal;
+    return {p,pid,sAgg,basisVal};
+  });
+
+  preliminary.sort((a,b)=>b.basisVal-a.basisVal||String(a.p.NamaProduk||'').localeCompare(String(b.p.NamaProduk||'')));
+
+  let cumulative=0;
+  let classACount=0,classARev=0,classBCount=0,classBRev=0,classCCount=0,classCRev=0;
+  let criticalCount=0,reorderCount=0,overstockCount=0,safeCount=0,nearExpiryProductCount=0,expiredProductCount=0;
+  let totalSuggestedOrderItems=0,totalEstimatedOrderValue=0;
+
+  const items=preliminary.map(({p,pid,sAgg,basisVal})=>{
+    const sharePct=totalBasisMetric>0?(basisVal/totalBasisMetric)*100:0;
+    cumulative+=sharePct;
+    let kelasABC='C';
+    if(basisVal>0){
+      if(cumulative<=config.abcThresholdA||classACount===0&&sharePct>0)kelasABC='A';
+      else if(cumulative<=config.abcThresholdB)kelasABC='B';
+      else kelasABC='C';
+    }
+    if(kelasABC==='A'){classACount++;classARev+=sAgg.revenue;}
+    else if(kelasABC==='B'){classBCount++;classBRev+=sAgg.revenue;}
+    else{classCCount++;classCRev+=sAgg.revenue;}
+
+    const bAgg=batchAgg[pid]||{totalStok:0,expiredQty:0,nearExpiryQty:0,usableStok:0,nearestExpiry:'',nearestBatch:'',nearestExpiryDays:null};
+    const effectiveStock=bAgg.usableStok-(config.excludeNearExpiryFromAvailableStock?bAgg.nearExpiryQty:0);
+    if(bAgg.expiredQty>0)expiredProductCount++;
+    if(bAgg.nearExpiryQty>0)nearExpiryProductCount++;
+    const expiryRiskStatus=bAgg.expiredQty>0?'ADA_EXPIRED':(bAgg.nearExpiryQty>0?'DEKAT_ED':'AMAN');
+
+    const avgDailyUsage=sAgg.qty/config.lookbackDays;
+    const savedLead=num_(p.LeadTimeHari);
+    const leadTimeDays=savedLead>0?savedLead:config.defaultLeadTimeDays;
+    const safetyDays=kelasABC==='A'?config.safetyDaysA:(kelasABC==='B'?config.safetyDaysB:config.safetyDaysC);
+
+    const recommendedSafetyStock=avgDailyUsage>0?Math.ceil(avgDailyUsage*safetyDays):0;
+    const recommendedROP=avgDailyUsage>0?(Math.ceil(avgDailyUsage*leadTimeDays)+recommendedSafetyStock):Math.max(0,num_(p.StokMinimal));
+    const recommendedMaxStock=avgDailyUsage>0?Math.max(recommendedROP,Math.ceil(recommendedROP+avgDailyUsage*config.orderCycleDays)):Math.max(recommendedROP*2,recommendedROP);
+
+    const modeInv=String(p.ModeInventory||'OTOMATIS').toUpperCase()==='MANUAL'?'MANUAL':'OTOMATIS';
+    const currentStokMinimal=num_(p.StokMinimal);
+    const currentSafetyStock=num_(p.SafetyStock);
+    const currentStokMaksimal=num_(p.StokMaksimal);
+
+    let effectiveSafetyStock=recommendedSafetyStock;
+    let effectiveROP=recommendedROP;
+    let effectiveMaxStock=recommendedMaxStock;
+    if(modeInv==='MANUAL'||sAgg.qty===0){
+      effectiveROP=currentStokMinimal;
+      effectiveSafetyStock=currentSafetyStock>0?currentSafetyStock:Math.ceil(effectiveROP*0.4);
+      effectiveMaxStock=currentStokMaksimal>effectiveROP?currentStokMaksimal:Math.max(effectiveROP*2,effectiveROP);
+    }else{
+      if(currentSafetyStock>0)effectiveSafetyStock=currentSafetyStock;
+      if(currentStokMaksimal>effectiveROP)effectiveMaxStock=currentStokMaksimal;
+    }
+
+    let stockStatus='AMAN';
+    if(effectiveStock<=0||(effectiveROP>0&&effectiveStock<=effectiveSafetyStock))stockStatus='KRITIS';
+    else if(effectiveStock<=effectiveROP)stockStatus='PERLU_ORDER';
+    else if(effectiveMaxStock>0&&effectiveStock>effectiveMaxStock)stockStatus='OVERSTOCK';
+
+    if(stockStatus==='KRITIS')criticalCount++;
+    else if(stockStatus==='PERLU_ORDER')reorderCount++;
+    else if(stockStatus==='OVERSTOCK')overstockCount++;
+    else safeCount++;
+
+    const suggestedOrderQty=(stockStatus==='KRITIS'||stockStatus==='PERLU_ORDER')?Math.max(0,Math.ceil(effectiveMaxStock-effectiveStock)):0;
+    const lp=lastPurchaseByProd[pid]||null;
+    const buyPrice=(lp&&lp.price>0)?lp.price:num_(p.HargaBeli);
+    const estimatedOrderCost=suggestedOrderQty*buyPrice;
+    if(suggestedOrderQty>0){
+      totalSuggestedOrderItems++;
+      totalEstimatedOrderValue+=estimatedOrderCost;
+    }
+
+    const daysOfCover=avgDailyUsage>0?Math.round((Math.max(0,effectiveStock)/avgDailyUsage)*10)/10:null;
+
+    return {
+      ProdukID:pid,
+      KodeProduk:p.KodeProduk||'',
+      Barcode:p.Barcode||'',
+      NamaProduk:p.NamaProduk||'',
+      Kategori:cats[p.KategoriID]||'',
+      Satuan:units[p.SatuanID]||'',
+      SatuanID:String(p.SatuanID||''),
+      JenisObat:p.JenisObat||'Bebas',
+      HargaBeli:num_(p.HargaBeli),
+      HargaJual:num_(p.HargaJual),
+      ModeInventory:modeInv,
+      LeadTimeHari:leadTimeDays,
+      totalStok:bAgg.totalStok,
+      expiredQty:bAgg.expiredQty,
+      nearExpiryQty:bAgg.nearExpiryQty,
+      usableStok:bAgg.usableStok,
+      effectiveStock:effectiveStock,
+      nearestBatch:bAgg.nearestBatch,
+      nearestExpiry:bAgg.nearestExpiry,
+      nearestExpiryDays:bAgg.nearestExpiryDays,
+      expiryRiskStatus:expiryRiskStatus,
+      soldQty:sAgg.qty,
+      salesRevenue:Math.round(sAgg.revenue),
+      avgDailyUsage:Math.round(avgDailyUsage*100)/100,
+      revenueSharePct:Math.round(sharePct*100)/100,
+      cumulativeSharePct:Math.min(100,Math.round(cumulative*100)/100),
+      kelasABC:kelasABC,
+      savedKelasABC:String(p.KelasABC||''),
+      currentStokMinimal:currentStokMinimal,
+      currentSafetyStock:currentSafetyStock,
+      currentStokMaksimal:currentStokMaksimal,
+      recommendedSafetyStock:recommendedSafetyStock,
+      recommendedROP:recommendedROP,
+      recommendedMaxStock:recommendedMaxStock,
+      effectiveSafetyStock:effectiveSafetyStock,
+      effectiveROP:effectiveROP,
+      effectiveMaxStock:effectiveMaxStock,
+      stockStatus:stockStatus,
+      daysOfCover:daysOfCover,
+      suggestedOrderQty:suggestedOrderQty,
+      estimatedOrderCost:Math.round(estimatedOrderCost),
+      inActivePlanQty:activePlanQty[pid]||0,
+      lastSupplierId:lp?lp.supplierId:'',
+      lastSupplierName:lp?(suppliers[lp.supplierId]||''):'',
+      lastBuyPrice:buyPrice
+    };
+  });
+
+  const payload={
+    ok:true,
+    generatedAt:now_(),
+    config:config,
+    summary:{
+      totalActiveProducts:activeProducts.length,
+      totalSalesRevenue:Math.round(totalSalesRevenue),
+      totalSoldQty:totalSoldQty,
+      classACount:classACount,
+      classARevenuePct:totalSalesRevenue>0?Math.round((classARev/totalSalesRevenue)*1000)/10:0,
+      classBCount:classBCount,
+      classBRevenuePct:totalSalesRevenue>0?Math.round((classBRev/totalSalesRevenue)*1000)/10:0,
+      classCCount:classCCount,
+      classCRevenuePct:totalSalesRevenue>0?Math.round((classCRev/totalSalesRevenue)*1000)/10:0,
+      criticalCount:criticalCount,
+      reorderCount:reorderCount,
+      overstockCount:overstockCount,
+      safeCount:safeCount,
+      nearExpiryProductCount:nearExpiryProductCount,
+      expiredProductCount:expiredProductCount,
+      totalSuggestedOrderItems:totalSuggestedOrderItems,
+      totalEstimatedOrderValue:Math.round(totalEstimatedOrderValue)
+    },
+    items:items
+  };
+
+  if(!hasOverride)writeInventoryControlCache_(cache,cKey,payload);
+  return payload;
+}
+
+function applyInventoryControlRecommendations(token, items){
+  const s=requireSession_(token);
+  checkPermission_(s,'MASTER_EDIT');
+  const list=Array.isArray(items)?items:[];
+  if(!list.length)throw new Error('Tidak ada produk yang dipilih untuk diterapkan.');
+  const updatesById=Object.create(null);
+  list.forEach(item=>{
+    if(!item||!item.ProdukID)return;
+    updatesById[String(item.ProdukID)]=item;
+  });
+  const targetIds=Object.keys(updatesById);
+  if(!targetIds.length)throw new Error('Produk tidak valid.');
+
+  const sh=db_().getSheetByName(APP.SHEETS.PRODUK);
+  if(!sh)throw new Error('Sheet PRODUK tidak ditemukan.');
+  const lock=LockService.getScriptLock();
+  lock.waitLock(20000);
+  try{
+    ensureHeaders_(sh,HEADERS.PRODUK);
+    const table=readSheetTable_(sh);
+    const idx=table.headerIndex;
+    const idCol=idx.ID;
+    if(idCol===undefined)throw new Error('Kolom ID pada sheet PRODUK tidak ditemukan.');
+    const minCol=idx.StokMinimal,ltCol=idx.LeadTimeHari,ssCol=idx.SafetyStock,maxCol=idx.StokMaksimal,abcCol=idx.KelasABC,modeCol=idx.ModeInventory,updCol=idx.Diubah;
+    const nowStamp=now_();
+    let updatedCount=0;
+    const updatedRows=[];
+    for(let i=0;i<table.rows.length;i++){
+      const rowMeta=table.rows[i],vals=rowMeta.values.slice(),pid=String(vals[idCol]||'');
+      const u=updatesById[pid];
+      if(!u)continue;
+      if(minCol!==undefined&&u.StokMinimal!==undefined)vals[minCol]=Math.max(0,Math.round(num_(u.StokMinimal)));
+      if(ssCol!==undefined&&u.SafetyStock!==undefined)vals[ssCol]=Math.max(0,Math.round(num_(u.SafetyStock)));
+      if(maxCol!==undefined&&u.StokMaksimal!==undefined)vals[maxCol]=Math.max(0,Math.round(num_(u.StokMaksimal)));
+      if(ltCol!==undefined&&u.LeadTimeHari!==undefined&&num_(u.LeadTimeHari)>0)vals[ltCol]=Math.max(1,Math.floor(num_(u.LeadTimeHari)));
+      if(abcCol!==undefined&&['A','B','C'].includes(String(u.KelasABC||'').toUpperCase()))vals[abcCol]=String(u.KelasABC).toUpperCase();
+      if(modeCol!==undefined&&u.ModeInventory)vals[modeCol]=String(u.ModeInventory).toUpperCase()==='MANUAL'?'MANUAL':'OTOMATIS';
+      if(updCol!==undefined)vals[updCol]=nowStamp;
+      updatedRows.push({rowNumber:rowMeta.rowNumber,values:vals});
+      updatedCount++;
+    }
+    if(updatedRows.length){
+      const lastCol=table.headers.length;
+      updatedRows.sort((a,b)=>a.rowNumber-b.rowNumber);
+      let start=0;
+      while(start<updatedRows.length){
+        let end=start;
+        while(end+1<updatedRows.length&&updatedRows[end+1].rowNumber===updatedRows[end].rowNumber+1)end++;
+        const block=updatedRows.slice(start,end+1).map(r=>r.values);
+        sh.getRange(updatedRows[start].rowNumber,1,block.length,lastCol).setValues(block);
+        start=end+1;
+      }
+      invalidateMasterCache_(APP.SHEETS.PRODUK);
+      invalidateStockCache_();
+      log_(s,'EDIT','KONTROL_PERSEDIAAN','Terapkan parameter ROP/Safety/Max/ABC pada '+updatedCount+' produk');
+    }
+    return {ok:true,updatedCount:updatedCount};
+  }finally{lock.releaseLock();}
+}
+
+function createPurchasePlansFromRecommendations(token, items){
+  const s=requireSession_(token);
+  checkPermission_(s,'PURCHASE');
+  const list=Array.isArray(items)?items:[];
+  if(!list.length)throw new Error('Pilih minimal satu produk untuk dimasukkan ke Rencana Pembelian.');
+
+  const lock=LockService.getScriptLock();
+  lock.waitLock(20000);
+  try{
+    const planSheet=db_().getSheetByName(APP.SHEETS.RENCANA);
+    if(!planSheet)throw new Error('Sheet RENCANA_BELI tidak ditemukan.');
+    ensureHeaders_(planSheet,HEADERS.RENCANA);
+
+    const existingActive=new Set();
+    rows_(APP.SHEETS.RENCANA).forEach(r=>{
+      if(String(r.Status||'RENCANA').toUpperCase()==='RENCANA'&&r.ProdukID){
+        existingActive.add(String(r.ProdukID));
+      }
+    });
+
+    const productById=productIndex_().byId||Object.create(null);
+    const stockByProduct=bootstrapStockSnapshot_().stockByProduct;
+    const suppliers=masterRows_(APP.SHEETS.SUPPLIER).filter(x=>String(x.Status||'AKTIF').toUpperCase()!=='NONAKTIF');
+    const supplierById=Object.create(null);
+    suppliers.forEach(x=>{supplierById[String(x.ID)]=x;});
+    const fallbackSupplierId=suppliers[0]?String(suppliers[0].ID):'';
+
+    const todayStr=today_(),nowStamp=now_();
+    const toInsert=[],skippedNames=[];
+
+    list.forEach(item=>{
+      const pid=String(item&&item.ProdukID||'');
+      const p=productById[pid];
+      const qty=Math.ceil(num_(item&&item.Qty));
+      if(!p||qty<=0)return;
+      if(existingActive.has(pid)){
+        skippedNames.push(p.NamaProduk||pid);
+        return;
+      }
+      let sid=String(item.SupplierID||'');
+      if(!sid||!supplierById[sid])sid=fallbackSupplierId;
+      if(!sid){
+        skippedNames.push((p.NamaProduk||pid)+' (belum ada supplier)');
+        return;
+      }
+      const harga=item.HargaBeli!==undefined?Math.max(0,num_(item.HargaBeli)):num_(p.HargaBeli);
+      const sisaStok=num_(stockByProduct[pid]||0);
+      toInsert.push({
+        ID:uid_(),
+        Tanggal:todayStr,
+        ProdukID:pid,
+        SupplierID:sid,
+        Qty:qty,
+        SatuanID:item.SatuanID||p.SatuanID||'',
+        SisaStok:sisaStok,
+        HargaBeli:harga,
+        Status:'RENCANA',
+        DibuatOleh:s.username,
+        Dibuat:nowStamp
+      });
+      existingActive.add(pid);
+    });
+
+    if(toInsert.length){
+      appendObjectsByHeaders_(planSheet,toInsert,HEADERS.RENCANA);
+      invalidateTransactionCache_('plan');
+      log_(s,'TAMBAH','PEMBELIAN_RENCANA','Buat '+toInsert.length+' rencana pembelian otomatis dari analisis ROP & ABC');
+    }
+    return {ok:true,createdCount:toInsert.length,skippedCount:skippedNames.length,skippedNames:skippedNames};
+  }finally{lock.releaseLock();}
 }
 
 /* ========================= LIST TRANSACTIONS ========================= */
@@ -6725,7 +7223,7 @@ function terbilangRupiah_(n){
 }
 
 function invoke(fn,args){
-  const allowed=['login','logout','getSession','getInitialData','getInventory','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','getPurchasePriceSummary','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getStockCardPage','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
+  const allowed=['login','logout','getSession','getInitialData','getInventory','getInventoryControlAnalysis','saveInventoryControlConfig','applyInventoryControlRecommendations','createPurchasePlansFromRecommendations','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','getPurchasePriceSummary','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getStockCardPage','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
   if(allowed.indexOf(String(fn))<0)throw new Error('Fungsi tidak diizinkan: '+fn);
   const f=globalThis[fn];
   if(typeof f!=='function')throw new Error('Backend function tidak ditemukan: '+fn);
@@ -11106,8 +11604,12 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "getIntegrityMonitoringStatus",
   "getIntegrityRecoveryAudit",
   "getIntegrityRepairHistory",
+  "applyInventoryControlRecommendations",
+  "createPurchasePlansFromRecommendations",
   "getInventory",
+  "getInventoryControlAnalysis",
   "getInventoryPage",
+  "saveInventoryControlConfig",
   "getKasirRecentTransactions",
   "getMyFeatureAccess",
   "getMyLicenseInfo",

@@ -628,6 +628,20 @@ export const MasterDataPage: React.FC<{
         SifatHarga: prodModal.SifatHarga || 'FLEKSIBEL',
         JenisObat: prodModal.JenisObat || 'Bebas',
         StokMinimal: Number(prodModal.StokMinimal || 0),
+        LeadTimeHari:
+          prodModal.LeadTimeHari !== undefined && String(prodModal.LeadTimeHari) !== ''
+            ? Number(prodModal.LeadTimeHari)
+            : '',
+        SafetyStock:
+          prodModal.SafetyStock !== undefined && String(prodModal.SafetyStock) !== ''
+            ? Number(prodModal.SafetyStock)
+            : '',
+        StokMaksimal:
+          prodModal.StokMaksimal !== undefined && String(prodModal.StokMaksimal) !== ''
+            ? Number(prodModal.StokMaksimal)
+            : '',
+        KelasABC: prodModal.KelasABC || '',
+        ModeInventory: prodModal.ModeInventory || 'OTOMATIS',
         RakID: prodModal.RakID || '',
         Status: prodModal.Status || 'AKTIF',
         AlasanPerubahan: prodModal.AlasanPerubahan || '',
@@ -1054,6 +1068,8 @@ export const MasterDataPage: React.FC<{
                     HargaBeli: 0,
                     HargaJual: 0,
                     StokMinimal: 5,
+                    LeadTimeHari: 3,
+                    ModeInventory: 'OTOMATIS',
                     JenisObat: 'Bebas',
                     SifatHarga: 'FLEKSIBEL',
                     Status: 'AKTIF',
@@ -1324,7 +1340,7 @@ export const MasterDataPage: React.FC<{
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold">Stok Minimal</label>
+                  <label className="block text-xs font-semibold">Stok Minimal / ROP</label>
                   <input
                     type="number"
                     min={0}
@@ -1334,6 +1350,78 @@ export const MasterDataPage: React.FC<{
                     }
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold">Mode Kontrol Stok</label>
+                  <select
+                    value={String(prodModal.ModeInventory || 'OTOMATIS')}
+                    onChange={(e) => setProdModal({...prodModal, ModeInventory: e.target.value})}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="OTOMATIS">Otomatis (Pareto ABC &amp; ROP)</option>
+                    <option value="MANUAL">Manual (Kunci nilai sendiri)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold">Lead Time PBF (Hari)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={prodModal.LeadTimeHari ?? ''}
+                    placeholder="Default global"
+                    onChange={(e) =>
+                      setProdModal({
+                        ...prodModal,
+                        LeadTimeHari: e.target.value === '' ? undefined : Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold">Safety Stock</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={prodModal.SafetyStock ?? ''}
+                    placeholder="Otomatis"
+                    onChange={(e) =>
+                      setProdModal({
+                        ...prodModal,
+                        SafetyStock: e.target.value === '' ? undefined : Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold">Stok Maksimal</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={prodModal.StokMaksimal ?? ''}
+                    placeholder="Otomatis"
+                    onChange={(e) =>
+                      setProdModal({
+                        ...prodModal,
+                        StokMaksimal: e.target.value === '' ? undefined : Number(e.target.value),
+                      })
+                    }
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold">Kelas Pareto ABC</label>
+                  <select
+                    value={String(prodModal.KelasABC || '')}
+                    onChange={(e) => setProdModal({...prodModal, KelasABC: e.target.value})}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <option value="">Belum diklasifikasi</option>
+                    <option value="A">Kelas A (Fast / Nilai Tinggi)</option>
+                    <option value="B">Kelas B (Menengah)</option>
+                    <option value="C">Kelas C (Slow Moving)</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold">Harga Beli</label>

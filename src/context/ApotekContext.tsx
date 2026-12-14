@@ -35,6 +35,7 @@ export interface StockFilterPreset {
   expiry?: string;
   search?: string;
   lowStock?: boolean;
+  tab?: 'batches' | 'control';
 }
 
 interface ConfirmOptions {

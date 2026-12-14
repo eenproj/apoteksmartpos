@@ -25,6 +25,7 @@ import {
   Zap,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import {InventoryControlPanel} from '../components/InventoryControlPanel';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {createBarcodeDetector, openCameraMediaStream} from '../services/barcodeScanner';
@@ -133,6 +134,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
   const canKartuActions = hasFeature('kartuStokKebabAction');
 
   // Stok & Batch state
+  const [stokTab, setStokTab] = useState<'batches' | 'control'>('batches');
   const [search, setSearch] = useState('');
   const [expiryFilter, setExpiryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -264,6 +266,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
 
   useEffect(() => {
     if (mode === 'stok' && stockPreset) {
+      if (stockPreset.tab) setStokTab(stockPreset.tab);
       if (stockPreset.search !== undefined) setSearch(stockPreset.search);
       if (stockPreset.expiry !== undefined) setExpiryFilter(stockPreset.expiry);
       if (stockPreset.status !== undefined) setStatusFilter(stockPreset.status);
@@ -2873,7 +2876,46 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
 
   return (
     <div className="space-y-4">
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+          <button
+            type="button"
+            onClick={() => setStokTab('batches')}
+            className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+              stokTab === 'batches'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            }`}
+          >
+            Stok &amp; Batch (FEFO)
+          </button>
+          <button
+            type="button"
+            onClick={() => setStokTab('control')}
+            className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+              stokTab === 'control'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            }`}
+          >
+            Kontrol Persediaan (ABC · ROP · Min-Max)
+          </button>
+        </div>
+      </div>
+
+      {stokTab === 'control' ? (
+        <InventoryControlPanel
+          onJumpToBatches={(q) => {
+            setSearch(q);
+            setExpiryFilter('all');
+            setStatusFilter('all');
+            setLowStockOnly(false);
+            setStokTab('batches');
+          }}
+        />
+      ) : (
+        <>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
             Ringkasan Kondisi Persediaan
@@ -3121,6 +3163,8 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
           </div>
         </div>
       </section>
+        </>
+      )}
 
       {locModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">

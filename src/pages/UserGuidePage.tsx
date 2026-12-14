@@ -82,7 +82,17 @@ const GLOSSARY_TERMS: GlossaryItem[] = [
   {
     term: 'FEFO (First Expired, First Out)',
     meaning:
-      'Aturan penjualan otomatis di mana obat yang tanggal kedaluwarsanya paling dekat akan dipotong dan dikeluarkan lebih dahulu.',
+      'Aturan penjualan otomatis di mana obat yang tanggal kedaluwarsanya paling dekat akan dipotong dan dikeluarkan lebih dahulu, sekaligus dipakai untuk mengecualikan stok kedaluwarsa dari stok efektif.',
+  },
+  {
+    term: 'Pareto / Klasifikasi ABC',
+    meaning:
+      'Pengelompokan obat berdasarkan kontribusi omzet atau pemakaian: Kelas A (~80% kontribusi, prioritas utama), Kelas B (menengah), dan Kelas C (pergerakan lambat agar stok tetap ramping).',
+  },
+  {
+    term: 'Min-Max, ROP & Safety Stock',
+    meaning:
+      'Batas kendali stok agar tidak kehabisan maupun menumpuk: Safety Stock adalah stok pengaman, ROP (Reorder Point / Min) adalah titik pemicu order ulang sesuai Lead Time PBF, dan Max Stok adalah batas pengisian maksimal.',
   },
   {
     term: 'Stok Opname',
@@ -128,9 +138,15 @@ const FAQ_ITEMS: FaqItem[] = [
       'Jika transaksi belum dibayar, ubah langsung jumlah atau hapus item di keranjang kasir. Namun jika transaksi sudah terlanjur selesai dan tercetak struknya, gunakan menu Retur Penjualan agar riwayat pembatalan tercatat rapi dan stok kembali bertambah secara resmi.',
   },
   {
-    question: 'Apakah kertas struk termal ukuran kecil (58 mm) dan sedang (80 mm) sama-sama didukung?',
+    question: 'Apakah kertas struk termal ukuran kecil (58 mm) dan sedang (80 mm) sama-sama didukung, termasuk cetak langsung Bluetooth/USB?',
     answer:
-      'Ya. Admin atau petugas bisa memilih lebar kertas 58 mm atau 80 mm serta mengatur ukuran huruf dan catatan kaki struk melalui menu Laporan & Pengaturan → Printer & Struk.',
+      'Ya. Melalui menu Laporan & Pengaturan → Printer & Struk, Admin dapat memilih lebar kertas 58 mm atau 80 mm, mengatur header/footer kustom apotek (logo, judul, subjudul, info SIA/SIPA/Apoteker, hingga catatan footer multi-baris), serta menghubungkan printer thermal ESC/POS langsung via Bluetooth (BLE), USB, atau Serial COM lengkap dengan opsi cetak otomatis setelah transaksi kasir.',
+  },
+  {
+    question:
+      'Bagaimana cara menggunakan kombinasi FEFO + Min-Max (ROP & Safety Stock) + Pareto/ABC untuk menentukan rencana pembelian?',
+    answer:
+      'Buka Persediaan → Stok & Batch lalu pilih tab Kontrol Persediaan (ABC · ROP · Min-Max). Sistem otomatis menghitung rata-rata pemakaian harian, mengelompokkan obat ke Kelas A/B/C, menghitung Safety Stock, ROP, dan batas Max dengan mengecualikan stok kedaluwarsa FEFO, lalu menampilkan saran jumlah order. Anda bisa langsung klik Buat Rencana Beli atau membuka Pembelian → Rencana Pembelian → Ambil Saran Order (ABC & ROP).',
   },
   {
     question: 'Bagaimana membedakan tugas akun Admin, Kasir, Pembelian, dan Gudang?',
@@ -147,7 +163,7 @@ const FAQ_ITEMS: FaqItem[] = [
     question:
       'Apakah saat mencetak struk atau surat pesanan halaman menu aplikasi ikut tercetak?',
     answer:
-      'Tidak. Sistem cetak telah dirancang agar hanya konten struk (ukuran pas untuk kertas termal 58 mm atau 80 mm) maupun dokumen resmi saja yang tercetak bersih pada jendela printer tanpa tampilan menu aplikasi di belakangnya.',
+      'Tidak. Jika memakai cetak langsung printer thermal (Bluetooth/USB/Serial), data struk langsung dikirim ke printer thermal tanpa dialog browser. Untuk cetak browser maupun surat pesanan, sistem sudah dirancang agar hanya konten struk/dokumen resmi saja yang tercetak bersih tanpa tampilan menu aplikasi di belakangnya.',
   },
   {
     question:
@@ -268,25 +284,28 @@ export const UserGuidePage: React.FC = () => {
           </p>
           <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             <li>
-              <strong className="text-slate-900 dark:text-white">Kasir &amp; Cetak Struk:</strong>{' '}
+              <strong className="text-slate-900 dark:text-white">Kasir &amp; Cetak Struk Thermal:</strong>{' '}
               Melayani penjualan obat dengan cepat menggunakan pencarian nama atau pemindai barcode,
-              mendukung transaksi tanpa resep maupun dengan resep dokter, serta mencetak struk termal
-              ukuran 58 mm atau 80 mm.
+              mendukung transaksi tanpa resep maupun dengan resep dokter, serta mendukung cetak
+              langsung ke printer thermal ESC/POS via Bluetooth, USB, atau Serial COM (ukuran 58 mm
+              atau 80 mm) maupun cetak browser dengan header dan footer apotek kustom.
             </li>
             <li>
               <strong className="text-slate-900 dark:text-white">
-                Pengawasan Stok &amp; Tanggal Kedaluwarsa:
+                Pengawasan Stok FEFO, Pareto ABC &amp; Min-Max (ROP/Safety Stock):
               </strong>{' '}
-              Mencatat setiap kiriman obat beserta nomor batch dan tanggal kedaluwarsanya, serta
-              memberi peringatan dini sebelum obat melewati batas pakai.
+              Mencatat setiap kiriman obat beserta nomor batch dan tanggal kedaluwarsanya, memberi
+              peringatan dini sebelum obat melewati batas pakai, serta menghitung klasifikasi Pareto
+              A/B/C, Safety Stock, Reorder Point (ROP), dan batas Max secara otomatis.
             </li>
             <li>
               <strong className="text-slate-900 dark:text-white">
                 Pembelian &amp; Evaluasi Pemasok (Supplier):
               </strong>{' '}
-              Menyusun rencana kebutuhan obat dengan perbandingan harga beli terakhir tiap pemasok,
-              mencetak Surat Pesanan (PO), mencatat faktur pembelian masuk agar stok bertambah
-              otomatis, serta memantau riwayat belanja per supplier berdasarkan periode tanggal.
+              Menyusun rencana kebutuhan obat secara manual maupun otomatis dari saran order
+              ABC &amp; ROP dengan perbandingan harga beli terakhir tiap pemasok, mencetak Surat
+              Pesanan (PO), mencatat faktur pembelian masuk agar stok bertambah otomatis, serta
+              memantau riwayat belanja per supplier berdasarkan periode tanggal.
             </li>
             <li>
               <strong className="text-slate-900 dark:text-white">Retur &amp; Stok Opname:</strong>{' '}
@@ -448,10 +467,13 @@ export const UserGuidePage: React.FC = () => {
             <li>
               <strong>Daftarkan Obat di Master Produk:</strong> Buka <em>Master Data → Master Produk</em>,
               klik tambah produk, lalu isi kode produk, kode barcode kemasan (jika ada), nama obat,
-              kategori, satuan, rak, harga beli dasar, harga jual, dan batas stok minimal. Jika
-              jumlah obat sudah banyak, Anda juga bisa memakai tombol <strong>Unduh Template</strong>{' '}
-              dan <strong>Impor Produk</strong> Excel di halaman Master Produk untuk mendaftarkan
-              banyak obat sekaligus sebelum mengisi stok awal per batch.
+              kategori, satuan, rak, harga beli dasar, harga jual, serta batas stok minimal / ROP.
+              Anda juga dapat mengatur <strong>Mode Kontrol Stok</strong> (<em>Otomatis</em>{' '}
+              mengikuti analisis Pareto ABC &amp; ROP atau <em>Manual</em>),{' '}
+              <strong>Lead Time PBF</strong>, <strong>Safety Stock</strong>,{' '}
+              <strong>Stok Maksimal</strong>, dan <strong>Kelas Pareto ABC</strong>. Jika jumlah
+              obat sudah banyak, gunakan tombol <strong>Unduh Template</strong> dan{' '}
+              <strong>Impor Produk</strong> Excel untuk mendaftarkan banyak obat sekaligus.
             </li>
             <li>
               <strong>Tambahkan Akun Petugas (Khusus Admin):</strong> Buka{' '}
@@ -468,14 +490,14 @@ export const UserGuidePage: React.FC = () => {
           </h3>
           <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             <li>
-              <strong>Buat Rencana Pembelian &amp; Pilih Supplier Terbaik:</strong> Buka menu{' '}
-              <em>Pembelian → Rencana Pembelian</em> lalu pilih produk yang hendak dipesan. Setelah
-              produk dipilih, aplikasi otomatis menampilkan sisa stok saat ini beserta tabel{' '}
-              <strong>Informasi Supplier &amp; Harga Beli Terakhir</strong> berdasarkan riwayat
-              faktur pembelian sebelumnya (diurutkan otomatis dari <em>Harga Terendah</em>). Klik
-              tombol <strong>Pilih Supplier</strong> pada pemasok terbaik yang Anda pilih (atau pilih
-              lewat daftar dropdown supplier) agar nama supplier dan harga beli terakhir langsung
-              terisi ke form sebelum menekan <strong>Simpan Rencana</strong>.
+              <strong>Buat Rencana Pembelian (Manual atau Ambil Saran Order ABC &amp; ROP):</strong>{' '}
+              Buka menu <em>Pembelian → Rencana Pembelian</em>. Untuk pengisian cepat otomatis, klik{' '}
+              <strong>Ambil Saran Order (ABC &amp; ROP)</strong> guna melihat daftar produk di
+              bawah ROP lengkap dengan saran jumlah order, lalu kirim langsung ke antrean Rencana
+              Pembelian. Untuk input satu per satu, pilih produk agar sisa stok dan tabel{' '}
+              <strong>Informasi Supplier &amp; Harga Beli Terakhir</strong> muncul (diurutkan dari{' '}
+              <em>Harga Terendah</em>), klik <strong>Pilih Supplier</strong>, lalu tekan{' '}
+              <strong>Simpan Rencana</strong>.
             </li>
             <li>
               <strong>Terbitkan Pesanan (PO):</strong> Buka <em>Pembelian → Pesanan (PO)</em>, pilih
@@ -526,11 +548,12 @@ export const UserGuidePage: React.FC = () => {
               menghitung uang kembalian otomatis, lalu klik <strong>Proses &amp; Bayar</strong>.
             </li>
             <li>
-              <strong>Cetak Struk Pembelian:</strong> Setelah pembayaran berhasil, jendela pratinjau
-              struk dapat langsung dicetak menggunakan tombol <strong>Cetak Struk</strong>. Cetakan
-              sudah disesuaikan agar hanya isi struk saja yang tercetak bersih dalam ukuran pas
-              mengikuti kertas termal pilihan Anda (58 mm atau 80 mm) tanpa halaman aplikasi ikut
-              tampil.
+              <strong>Cetak Struk Pembelian (Thermal Langsung atau Browser):</strong> Jika printer
+              thermal sudah terhubung di bar kasir (Bluetooth/USB) dan opsi{' '}
+              <strong>Auto-Cetak</strong> aktif, struk akan tercetak otomatis begitu transaksi
+              selesai. Anda juga dapat menekan tombol <strong>Cetak Thermal</strong> pada jendela
+              pratinjau struk untuk mengirim langsung ke printer thermal ESC/POS (58 mm / 80 mm),
+              atau memilih <strong>Cetak Browser</strong> sebagai cadangan.
             </li>
             <li>
               <strong>Pantau Transaksi Terakhir:</strong> Di bagian paling bawah Menu Kasir terdapat
@@ -545,14 +568,25 @@ export const UserGuidePage: React.FC = () => {
         {/* 2.4 Stok, Opname & Kartu Stok */}
         <div className="mt-6 space-y-3 border-t border-slate-100 pt-6 dark:border-slate-800">
           <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            2.4 Mengontrol Stok, Melakukan Stok Opname, dan Membaca Kartu Stok
+            2.4 Mengontrol Stok (FEFO, ABC &amp; Min-Max), Stok Opname, dan Kartu Stok
           </h3>
           <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             <li>
-              <strong>Memantau Stok &amp; Batch:</strong> Buka <em>Persediaan → Stok &amp; Batch</em>{' '}
-              untuk melihat sisa stok tiap obat beserta rincian nomor batch dan sisa hari menuju
-              tanggal kedaluwarsa. Anda bisa menyaring daftar hanya untuk stok menipis, dekat
-              kedaluwarsa, atau sudah kedaluwarsa.
+              <strong>Memantau Stok &amp; Batch (FEFO):</strong> Buka <em>Persediaan → Stok &amp; Batch</em>{' '}
+              pada tab <strong>Stok &amp; Batch (FEFO)</strong> untuk melihat sisa stok tiap obat
+              beserta rincian nomor batch dan tanggal kedaluwarsa. Anda bisa menyaring daftar hanya
+              untuk stok menipis, dekat kedaluwarsa, atau sudah kedaluwarsa.
+            </li>
+            <li>
+              <strong>Analisis Kontrol Persediaan (Pareto ABC · ROP · Min-Max):</strong> Masih di{' '}
+              <em>Persediaan → Stok &amp; Batch</em>, pindah ke tab{' '}
+              <strong>Kontrol Persediaan (ABC · ROP · Min-Max)</strong> untuk memantau prioritas
+              obat Kelas A/B/C, stok efektif FEFO, rata-rata pemakaian harian, Safety Stock, ROP,
+              dan saran order. Gunakan <strong>Parameter &amp; Simulasi</strong> untuk menyesuaikan
+              periode histori (misal 60 hari), lead time PBF, siklus belanja, dan ambang dekat ED,
+              klik <strong>Terapkan ROP &amp; ABC ke Master</strong> untuk menyinkronkan batas stok,
+              lalu klik <strong>Buat Rencana Beli</strong> untuk mengirim kebutuhan ke antrean
+              pembelian.
             </li>
             <li>
               <strong>Melakukan Stok Opname (Pemindai Barcode / Satuan):</strong> Buka{' '}
@@ -624,10 +658,15 @@ export const UserGuidePage: React.FC = () => {
               <em>Pembelian → Retur Pembelian</em> lalu cetak blanko retur jika diperlukan.
             </li>
             <li>
-              <strong>Atur Kertas Printer Struk:</strong> Masuk ke{' '}
-              <em>Laporan &amp; Pengaturan → Printer &amp; Struk</em> untuk memilih lebar kertas{' '}
-              <strong>58 mm</strong> atau <strong>80 mm</strong>, ukuran teks struk, serta ucapan
-              terima kasih di bagian bawah struk.
+              <strong>Atur Printer Thermal &amp; Header/Footer Struk:</strong> Masuk ke{' '}
+              <em>Laporan &amp; Pengaturan → Printer &amp; Struk</em> untuk menghubungkan printer
+              thermal (<strong>Bluetooth BLE</strong>, <strong>USB</strong>, atau{' '}
+              <strong>Serial COM</strong>), mengatur lebar kertas (<strong>58 mm</strong> atau{' '}
+              <strong>80 mm</strong>), mengaktifkan pemotong otomatis (<em>auto-cut</em>) dan cetak
+              otomatis kasir, serta menyesuaikan logo, judul, subjudul, baris header tambahan, info
+              izin SIA/SIPA/Apoteker, info kasir/batch, dan catatan footer dengan pratinjau langsung.
+              Setelah disimpan oleh Admin, tampilan header dan footer otomatis sinkron ke semua
+              perangkat kasir.
             </li>
             <li>
               <strong>Unduh Laporan &amp; Cadangkan Data:</strong> Buka{' '}
@@ -714,11 +753,22 @@ export const UserGuidePage: React.FC = () => {
           </li>
           <li>
             <strong className="text-slate-900 dark:text-white">
-              Coba Pengaturan Cetak Struk Satu Kali di Awal:
+              Hubungkan Printer Thermal &amp; Uji Cetak Sebelum Shift Kasir Dimulai:
             </strong>{' '}
-            Setelah memilih ukuran kertas 58 mm atau 80 mm di menu <em>Printer &amp; Struk</em>,
-            lakukan satu kali uji cetak dari menu Daftar Penjualan. Pastikan di jendela dialog cetak
-            browser opsi header/footer bawaan browser dimatikan agar hasilnya bersih.
+            Atur header/footer apotek, ukuran kertas (58 mm / 80 mm), serta sambungkan printer
+            Bluetooth/USB melalui menu <em>Printer &amp; Struk</em> lalu klik{' '}
+            <strong>Uji Cetak</strong> sekali di awal. Setelah terhubung, Anda bisa mengaktifkan{' '}
+            <em>Auto-Cetak</em> langsung di halaman Kasir agar struk keluar seketika setelah
+            pembayaran selesai.
+          </li>
+          <li>
+            <strong className="text-slate-900 dark:text-white">
+              Evaluasi Tab Kontrol Persediaan (ABC · ROP · Min-Max) Secara Berkala:
+            </strong>{' '}
+            Lakukan pengecekan tab <em>Kontrol Persediaan</em> setiap minggu atau awal bulan, klik{' '}
+            <strong>Hitung Ulang</strong> lalu terapkan batas ROP &amp; Kelas ABC ke Master Produk
+            agar obat fast-moving (Kelas A) tidak pernah kekosongan stok dan obat slow-moving
+            (Kelas C) tidak menumpuk hingga kedaluwarsa.
           </li>
         </ul>
       </section>
@@ -889,6 +939,30 @@ export const UserGuidePage: React.FC = () => {
                 <strong>Sinkronkan</strong> atau tekan ikon <strong>Muat Ulang Data</strong> di
                 bilah atas agar seluruh transaksi terkirim ke server dan stok kembali akurat di semua
                 perangkat.
+              </li>
+            </ol>
+          </div>
+
+          <div className="pt-5">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              5.6 Printer Thermal Bluetooth / USB Tidak Terdeteksi atau Gagal Mencetak
+            </h3>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              <li>
+                Pastikan aplikasi dibuka melalui browser berbasis Chromium (<strong>Google Chrome</strong>{' '}
+                atau <strong>Microsoft Edge</strong>) pada alamat <strong>HTTPS</strong>, karena fitur
+                koneksi langsung Web Bluetooth/WebUSB/Serial tidak didukung pada semua browser.
+              </li>
+              <li>
+                Untuk koneksi <strong>Bluetooth</strong>, pastikan printer dalam kondisi menyala,
+                Bluetooth perangkat aktif, dan baterai/kertas printer terpasang baik sebelum menekan
+                tombol hubungkan.
+              </li>
+              <li>
+                Untuk koneksi <strong>USB</strong> di Windows jika driver bawaan mengunci perangkat,
+                coba beralih ke opsi transport <strong>Serial COM</strong> pada menu{' '}
+                <em>Printer &amp; Struk</em> dan pilih baud rate printer (umumnya 9600 atau 115200),
+                atau gunakan tombol <strong>Cetak Browser</strong> sebagai cadangan instan.
               </li>
             </ol>
           </div>

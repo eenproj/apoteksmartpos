@@ -11,9 +11,11 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
+import {InventoryControlPanel} from '../components/InventoryControlPanel';
 import {PrintDocumentModal} from '../components/PrintDocumentModal';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
@@ -401,6 +403,7 @@ export const PembelianPage: React.FC<{
 }> = ({mode}) => {
   const {
     data,
+    openStockWithPreset,
     purchaseReturnPresetInvoice,
     clearPurchaseReturnPreset,
     openPurchaseReturnFromInvoice,
@@ -432,6 +435,7 @@ export const PembelianPage: React.FC<{
   const [purchaseHistoryLoading, setPurchaseHistoryLoading] = useState(false);
   const [purchaseHistoryLoaded, setPurchaseHistoryLoaded] = useState(false);
   const [purchaseHistoryError, setPurchaseHistoryError] = useState('');
+  const [showRopSuggestions, setShowRopSuggestions] = useState(false);
 
   // Pesanan Pembelian (PO) state
   const [poTab, setPoTab] = useState<'create' | 'history'>('create');
@@ -1544,9 +1548,29 @@ export const PembelianPage: React.FC<{
       {mode === 'rencana' && (
         <>
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Tambah Rencana Pembelian
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Tambah Rencana Pembelian
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRopSuggestions((v) => !v)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    showRopSuggestions
+                      ? 'border-cyan-700 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-300'
+                      : 'border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>
+                    {showRopSuggestions
+                      ? 'Tutup Saran Order (ABC & ROP)'
+                      : 'Ambil Saran Order (ABC & ROP)'}
+                  </span>
+                </button>
+              </div>
+            </div>
             <form
               onSubmit={submitPlan}
               className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
@@ -1888,6 +1912,14 @@ export const PembelianPage: React.FC<{
               </div>
             )}
           </section>
+
+          {showRopSuggestions && (
+            <InventoryControlPanel
+              defaultStatusFilter="reorder"
+              onPlansCreated={() => void loadList()}
+              onJumpToBatches={(q) => openStockWithPreset({search: q, tab: 'batches'})}
+            />
+          )}
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-3">
