@@ -16,8 +16,9 @@ import {todayInputDate} from '../services/security';
 import type {BackupStatusInfo} from '../types/apotek';
 
 export const BackupRestorePage: React.FC = () => {
-  const {user, showToast, askConfirm, refreshBootstrap} = useApotek();
+  const {user, hasFeature, showToast, askConfirm, refreshBootstrap} = useApotek();
   const isAdmin = String(user?.role || '').toUpperCase() === 'ADMIN';
+  const canBackupRestore = isAdmin || hasFeature('backupRestore');
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
 
   const [busy, setBusy] = useState(false);
@@ -27,14 +28,14 @@ export const BackupRestorePage: React.FC = () => {
   const dryRunInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadBackupStatus = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!canBackupRestore) return;
     try {
       const st = await apotekApi.call<BackupStatusInfo>('getBackupStatus');
       setBackupStatus(st);
     } catch {
       // Optional depending on tenant permissions
     }
-  }, [isAdmin]);
+  }, [canBackupRestore]);
 
   useEffect(() => {
     void loadBackupStatus();
@@ -159,22 +160,30 @@ export const BackupRestorePage: React.FC = () => {
             <span>Ekspor Full Backup (.json)</span>
           </button>
 
-          <input
-            ref={restoreInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={(e) => void handleRestoreFile(e)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => restoreInputRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-5 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
-          >
-            <Upload className="h-4 w-4" />
-            <span>Restore dari File JSON</span>
-          </button>
+          {isAdmin ? (
+            <>
+              <input
+                ref={restoreInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => void handleRestoreFile(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => restoreInputRef.current?.click()}
+                className="inline-flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-5 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+              >
+                <Upload className="h-4 w-4" />
+                <span>Restore dari File JSON</span>
+              </button>
+            </>
+          ) : (
+            <span className="inline-flex items-center rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-[11px] font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+              Pemulihan (Restore) database penuh hanya dapat dijalankan oleh Admin.
+            </span>
+          )}
         </div>
 
         {backupStatus && (

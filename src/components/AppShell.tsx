@@ -103,7 +103,7 @@ const NAV_GROUPS: NavGroup[] = [
       {id: 'satuan', label: 'Satuan', icon: Scale},
       {id: 'rak', label: 'Rak', icon: Warehouse},
       {id: 'supplier', label: 'Supplier', icon: Truck},
-      {id: 'users', label: 'Pengguna', icon: Users, adminOnly: true},
+      {id: 'users', label: 'Pengguna', icon: Users},
     ],
   },
   {
@@ -112,10 +112,10 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       {id: 'laporan', label: 'Laporan PDF / Excel', icon: FileSpreadsheet},
       {id: 'profilApotek', label: 'Profil Apotek', icon: Building2},
-      {id: 'pengaturan', label: 'Pajak & Diskon', icon: Percent, adminOnly: true},
-      {id: 'backupRestore', label: 'Backup & Restore', icon: DatabaseBackup, adminOnly: true},
+      {id: 'pengaturan', label: 'Pajak & Diskon', icon: Percent},
+      {id: 'backupRestore', label: 'Backup & Restore', icon: DatabaseBackup},
       {id: 'printerStruk', label: 'Printer & Struk', icon: Printer},
-      {id: 'auditLog', label: 'Audit Log', icon: Activity, adminOnly: true},
+      {id: 'auditLog', label: 'Audit Log', icon: Activity},
       {id: 'panduan', label: 'Panduan Aplikasi', icon: BookOpen},
       {id: 'hostingModular', label: 'GitHub & Modul GAS', icon: Code2, ownerOnly: true},
     ],
@@ -247,8 +247,8 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
           if (item.ownerOnly || item.id === 'hostingModular') return isAdmin;
           if (item.id === 'panduan') return true;
           if (!profileComplete && item.id !== 'profilApotek') return false;
-          if (item.id === 'kasir' && role === 'GUDANG') {
-            return hasFeature('kasirRecent');
+          if (item.id === 'kasir') {
+            return hasFeature('kasir') || hasFeature('kasirRecent');
           }
           return hasFeature(item.id);
         }),
@@ -746,36 +746,42 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
       {/* Mobile Bottom Nav */}
       <nav
         aria-label="Navigasi cepat mobile"
-        className="no-print fixed right-0 bottom-0 left-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        className="no-print fixed right-0 bottom-0 left-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
         {[
           {id: 'kasir' as AppPageId, label: 'Kasir', icon: ShoppingCart},
           {id: 'stok' as AppPageId, label: 'Stok', icon: Boxes},
           {id: 'dashboard' as AppPageId, label: 'Ringkasan', icon: BarChart3},
           {id: 'penjualan' as AppPageId, label: 'Riwayat', icon: ReceiptText},
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = activePage === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => navigateTo(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[11px] font-semibold ${
-                active
-                  ? 'text-cyan-700 dark:text-cyan-400'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
+        ]
+          .filter((item) => {
+            if (!profileComplete) return false;
+            if (item.id === 'kasir') return hasFeature('kasir') || hasFeature('kasirRecent');
+            return hasFeature(item.id);
+          })
+          .map((item) => {
+            const Icon = item.icon;
+            const active = activePage === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[11px] font-semibold ${
+                  active
+                    ? 'text-cyan-700 dark:text-cyan-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
-          className="flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+          className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"
         >
           <Menu className="h-4 w-4" />
           <span>Menu</span>

@@ -157,9 +157,9 @@ const FAQ_ITEMS: FaqItem[] = [
       'Buka Persediaan → Stok & Batch lalu pilih tab Kontrol Persediaan (ABC · ROP · Min-Max). Sistem otomatis menghitung rata-rata pemakaian harian, mengelompokkan obat ke Kelas A/B/C, menghitung Safety Stock, ROP, dan batas Max dengan mengecualikan stok kedaluwarsa FEFO, lalu menampilkan saran jumlah order. Anda bisa langsung klik Buat Rencana Beli atau membuka Pembelian → Rencana Pembelian → Ambil Saran Order (ABC & ROP).',
   },
   {
-    question: 'Bagaimana membedakan tugas akun Admin, Kasir, Pembelian, dan Gudang?',
+    question: 'Bagaimana membedakan tugas akun Admin, Apoteker, Kasir, Pembelian, dan Gudang?',
     answer:
-      'Setiap petugas sebaiknya diberi akun masing-masing sesuai tugasnya. Kasir fokus pada penjualan dan retur jual; Pembelian fokus pada rencana, pesanan (PO), dan faktur masuk; Gudang memantau stok batch, stok opname, dan kartu stok; sedangkan Admin mengelola seluruh sistem termasuk laporan, pajak, pengguna, dan cadangan data.',
+      'Setiap petugas sebaiknya diberi akun masing-masing sesuai tugasnya. Apoteker (untuk Apoteker Pendamping di luar Admin) dapat menjalankan seluruh operasional klinis, kasir, pembelian, stok, hingga laporan tanpa menyentuh pengaturan inti sistem; Kasir fokus pada penjualan dan retur jual; Pembelian fokus pada rencana, pesanan (PO), dan faktur masuk; Gudang memantau stok batch, stok opname, dan kartu stok; sedangkan Admin memegang kendali penuh sistem termasuk Manajemen Hak Akses Fitur per Peran yang langsung berlaku baik di tampilan maupun di server.',
   },
   {
     question:
@@ -398,10 +398,13 @@ export const UserGuidePage: React.FC = () => {
           </h3>
           <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             Untuk menjaga keamanan data, setiap petugas masuk memakai email dan password masing-masing.
-            Hak akses dibagi menjadi empat peran utama: <strong>Admin</strong> (akses penuh),{' '}
-            <strong>Kasir</strong> (layanan kasir &amp; penjualan), <strong>Pembelian</strong>{' '}
-            (pesanan &amp; faktur masuk), dan <strong>Gudang</strong> (kontrol stok, opname, &amp;
-            kartu stok).
+            Hak akses dibagi menjadi lima peran utama: <strong>Admin</strong> (kendali penuh sistem &amp;
+            pengaturan RBAC), <strong>Apoteker</strong> (Apoteker Pendamping — operasional kasir,
+            pembelian, stok, dan laporan lengkap), <strong>Kasir</strong> (layanan kasir &amp; penjualan),{' '}
+            <strong>Pembelian</strong> (pesanan &amp; faktur masuk), dan <strong>Gudang</strong>{' '}
+            (kontrol stok, opname, &amp; kartu stok). Setiap perubahan centang pada{' '}
+            <strong>Manajemen Hak Akses Fitur per Peran</strong> oleh Admin langsung berlaku secara
+            sinkron di sisi tampilan aplikasi maupun validasi server.
           </p>
           <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             <li>
@@ -484,9 +487,10 @@ export const UserGuidePage: React.FC = () => {
               <strong>Impor Produk</strong> Excel untuk mendaftarkan banyak obat sekaligus.
             </li>
             <li>
-              <strong>Tambahkan Akun Petugas (Khusus Admin):</strong> Buka{' '}
-              <em>Master Data → Pengguna</em> untuk membuat akun Kasir, Petugas Pembelian, atau
-              Petugas Gudang sesuai pembagian kerja di apotek Anda.
+              <strong>Tambahkan Akun Petugas &amp; Atur Hak Akses (Khusus Admin):</strong> Buka{' '}
+              <em>Master Data → Pengguna</em> untuk membuat akun Apoteker, Kasir, Petugas Pembelian,
+              atau Petugas Gudang, lalu sesuaikan izin tiap menu dan tombol melalui{' '}
+              <strong>Manajemen Akses</strong>.
             </li>
           </ol>
         </div>

@@ -943,7 +943,7 @@ function barcodeBridgeSubmit_(token,requestId,mode,payload){
   var s=requireSessionRaw_(token), clientId=String(payload.clientId||'').trim();
   if(!/^[A-Za-z0-9_-]{12,100}$/.test(clientId))throw new Error('Identitas perangkat scanner tidak valid. Tutup dan buka kembali scanner dari aplikasi.');
   if(mode==='kasir_api'){
-    checkPermission_(s,'SALES');
+    requireFeatureAccess_(s,'kasir','Anda tidak memiliki hak akses Menu Kasir.');
     var action=String(payload.action||'').toLowerCase();
     if(action==='config'){
       return {ok:true,requestId:requestId,mode:mode,status:'CONFIG_OK',config:getConfig(token)};
@@ -982,7 +982,7 @@ function barcodeBridgeSubmit_(token,requestId,mode,payload){
     throw new Error('Aksi Unified Cashier tidak dikenal.');
   }
   if(mode==='product'){
-    checkPermission_(s,'MASTER_EDIT');
+    requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
     var existing=barcodeFindRequest_(requestId);
     if(existing&&existing.status==='COMPLETED')return {ok:true,requestId:requestId,mode:mode,status:'COMPLETED',result:existing.result||{ok:true},message:'Produk telah tersimpan sebelumnya.'};
     var product=Object.assign({},payload,{AutoGenerateKodeProduk:!String(payload.KodeProduk||'').trim()});
@@ -1000,7 +1000,7 @@ function barcodeBridgeSubmit_(token,requestId,mode,payload){
     barcodeRecordCompleted_(requestId,mode,out,s,clientId);
     return {ok:true,requestId:requestId,mode:mode,status:'COMPLETED',result:out,message:'Produk berhasil disimpan.'};
   }
-  checkPermission_(s,'SALES');
+  requireFeatureAccess_(s,'kasir','Anda tidak memiliki hak akses Menu Kasir.');
   var barcode=String(payload.barcode||'').trim().replace(/\s+/g,'').toUpperCase();
   if(!barcode||barcode.length>128)throw new Error('Barcode tidak valid.');
   var lock=LockService.getScriptLock();lock.waitLock(15000);
@@ -1115,7 +1115,7 @@ function barcodeQueueRowByRequest_(requestId,tenantId,userId){
   return {row:rowNo,values:r,status:String(r[3]||''),result:r[6]?JSON.parse(String(r[6])):null};
 }
 function barcodeQueueRebuildIndex(){
-  const s=requireSessionRaw_(arguments[0]);checkPermission_(s,'SALES');
+  const s=requireSessionRaw_(arguments[0]);requireFeatureAccess_(s,'kasir','Anda tidak memiliki hak akses Menu Kasir.');
   invalidateBarcodeQueueIndex_();const idx=buildBarcodeQueueIndex_();writeBarcodeQueueIndex_(idx);
   return {ok:true,rowCount:idx.meta.rowCount,lastRow:idx.meta.lastRow,clientCount:Object.keys(idx.byClient).length};
 }
@@ -1143,7 +1143,7 @@ function barcodeRecordCompleted_(requestId,mode,result,s,clientId){
   }finally{lock.releaseLock();}
 }
 function pullBarcodeQueue(token,clientId){
-  const s=requireSessionRaw_(token);checkPermission_(s,'SALES');clientId=String(clientId||'').trim();
+  const s=requireSessionRaw_(token);requireFeatureAccess_(s,'kasir','Anda tidak memiliki hak akses Menu Kasir.');clientId=String(clientId||'').trim();
   if(!/^[A-Za-z0-9_-]{12,100}$/.test(clientId))return {items:[]};
   const queueStartedAt=Date.now();
   const lock=LockService.getScriptLock();
@@ -1203,7 +1203,7 @@ function pullBarcodeQueue(token,clientId){
   }finally{if(acquired)lock.releaseLock();}
 }
 function _ucPerfOriginal_acknowledgeBarcodeQueue(token,requestId,success,message,clientId){
-  const s=requireSessionRaw_(token);checkPermission_(s,'SALES');clientId=String(clientId||'').trim();
+  const s=requireSessionRaw_(token);requireFeatureAccess_(s,'kasir','Anda tidak memiliki hak akses Menu Kasir.');clientId=String(clientId||'').trim();
   if(!/^[A-Za-z0-9_-]{12,100}$/.test(clientId))return {ok:false};
   const lock=LockService.getScriptLock();lock.waitLock(10000);
   try{
@@ -1485,7 +1485,7 @@ function validateBackupPayload_(backup) {
 /** Dry-run validasi backup: tidak ada operasi tulis ke database. */
 function validateBackupDryRun(token, backup) {
   const session=requireSession_(token);
-  if(String(session.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat menjalankan Backup Dry-Run.');
+  requireFeatureAccess_(session,'backupRestore','Anda tidak memiliki hak akses Backup & Restore.');
   const started=Date.now(),v=validateBackupPayload_(backup);
   return {ok:true,mode:'DRY_RUN_READ_ONLY',checksumValid:v.checksumValid,checksumRequired:v.checksumRequired,
     counts:v.counts,totalRows:v.totalRows,totalCells:v.totalCells,plan:v.plan,durationMs:Date.now()-started,
@@ -1613,7 +1613,7 @@ function runTahap4DFailureInjectionSuite(token) {
 
 function exportFullBackup(token) {
   const s = requireSession_(token);
-  if (String(s.role || '').toUpperCase() !== 'ADMIN') throw new Error('Hanya ADMIN yang dapat mengunduh cadangan lengkap.');
+  requireFeatureAccess_(s, 'backupRestore', 'Anda tidak memiliki hak akses mengekspor cadangan lengkap.');
   const ss = db_();
   const backup = {aplikasi:'Apotek Transaction System',format:'apotek-full-backup',versiFormat:3,dibuatPada:now_(),dibuatOleh:s.username||s.Username||'',spreadsheetId:ss.getId(),data:{}};
   Object.keys(APP.SHEETS).forEach(key => {
@@ -2128,9 +2128,7 @@ function getDashboard(token) {
  */
 function getUsersPage(token, query, page, pageSize) {
   const s = requireSession_(token);
-  if (String(s.role || '').toUpperCase() !== 'ADMIN') {
-    throw new Error('Hanya ADMIN yang dapat mengakses data pengguna.');
-  }
+  requireFeatureAccess_(s, 'users', 'Anda tidak memiliki hak akses data pengguna.');
 
   const sh = db_().getSheetByName(APP.SHEETS.USERS);
   if (!sh) throw new Error('Sheet pengguna tidak ditemukan.');
@@ -2244,7 +2242,7 @@ function getMaster(token, type) {
   if (type==='rak') return listMaster_(APP.SHEETS.RAK);
   if (type==='supplier') return rows_(APP.SHEETS.SUPPLIER);
   if (type==='users') {
-    if(String(s.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat mengakses data pengguna.');
+    requireFeatureAccess_(s,'users','Anda tidak memiliki hak akses data pengguna.');
     const ownerEmail=licenseOwnerEmail_();
     return rows_(APP.SHEETS.USERS)
       .filter(r=>isLicenseOwner_(s) || normalizeLicenseEmail_(r.Email||'')!==ownerEmail)
@@ -2381,7 +2379,10 @@ function repairMissingPriceHistory_Promaag_20261109(){
 
 function saveMaster(token,type,data) {
   const s=requireSession_(token);
-  checkPermission_(s,'MASTER_EDIT');
+  const masterFeatureMap={kategori:'kategori',satuan:'satuan',rak:'rak',supplier:'supplier',produk:'produk'};
+  const masterFeature=masterFeatureMap[String(type||'').toLowerCase()];
+  if(!masterFeature) throw new Error('Master tidak dikenal.');
+  requireFeatureAccess_(s,masterFeature,'Anda tidak memiliki izin mengelola Master '+String(type||'')+'.');
   const map={kategori:'KATEGORI',satuan:'SATUAN',rak:'RAK',supplier:'SUPPLIER',produk:'PRODUK'};
   const sn=map[String(type||'').toLowerCase()];
   if(!sn) throw new Error('Master tidak dikenal.');
@@ -2489,8 +2490,11 @@ function saveMaster(token,type,data) {
 
 function deleteMaster(token,type,id,desiredStatus) {
   const s=requireSession_(token);
-  checkPermission_(s,'MASTER_EDIT');
   const normalizedType=String(type||'').toLowerCase();
+  const masterFeatureMap={kategori:'kategori',satuan:'satuan',rak:'rak',supplier:'supplier',produk:'produk'};
+  const masterFeature=masterFeatureMap[normalizedType];
+  if(!masterFeature)throw new Error('Master tidak dikenal.');
+  requireFeatureAccess_(s,masterFeature,'Anda tidak memiliki izin mengubah status Master '+String(type||'')+'.');
   const map={kategori:'KATEGORI',satuan:'SATUAN',rak:'RAK',supplier:'SUPPLIER',produk:'PRODUK'};
   const sn=map[normalizedType];
   if(!sn)throw new Error('Master tidak dikenal.');
@@ -2532,7 +2536,7 @@ function deleteMaster(token,type,id,desiredStatus) {
   }finally{lock.releaseLock();}
 }
 function saveUser(token,data) {
-  const s=requireSession_(token);checkPermission_(s,'USER_MANAGE');
+  const s=requireSession_(token);requireFeatureAccess_(s,'users','Anda tidak memiliki hak akses Manajemen Pengguna.');
   const d=data||{},sh=db_().getSheetByName(APP.SHEETS.USERS);
   if(!sh)throw new Error('Sheet pengguna tidak ditemukan.');
   ensureHeaders_(sh,HEADERS.USERS);
@@ -2548,12 +2552,18 @@ function saveUser(token,data) {
     const found=all.find(x=>String(x.row.ID)===id);
     const existing=found?found.row:null;
     if(!d.Username||!d.Nama||!d.Role)throw new Error('Username, nama, role wajib diisi.');
+    const callerRole=String(s.role||'').toUpperCase();
+    const targetRole=String(d.Role||'').trim().toUpperCase();
+    if(!['ADMIN','APOTEKER','KASIR','PEMBELIAN','GUDANG'].includes(targetRole))throw new Error('Role pengguna tidak valid.');
+    if(callerRole!=='ADMIN'){
+      if(targetRole==='ADMIN')throw new Error('Hanya Admin yang dapat membuat atau menetapkan peran ADMIN.');
+      if(existing&&String(existing.Role||'').toUpperCase()==='ADMIN')throw new Error('Akun ADMIN dilindungi dan hanya dapat diubah oleh Admin.');
+    }
     const email=normalizeLicenseEmail_(d.Email||''),configuredOwner=licenseOwnerEmail_();
     if(configuredOwner&&email===configuredOwner&&!isLicenseOwner_(s))throw new Error('Email pemilik skrip hanya dapat digunakan oleh akun pemilik.');
     if(existing&&configuredOwner&&normalizeLicenseEmail_(existing.Email)===configuredOwner&&!isLicenseOwner_(s))throw new Error('Akun pemilik skrip dilindungi dan hanya dapat diubah oleh pemilik.');
     if(!email)throw new Error('Email pengguna wajib diisi untuk verifikasi lisensi.');
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error('Format email pengguna tidak valid.');
-    if(!['ADMIN','KASIR','PEMBELIAN','GUDANG'].includes(String(d.Role).toUpperCase()))throw new Error('Role pengguna tidak valid.');
     if(String(d.Username).trim().length>50)throw new Error('Username maksimal 50 karakter.');
     if(!existing&&!d.Password)throw new Error('Password wajib diisi untuk user baru.');
     if(d.Password&&String(d.Password).length<8)throw new Error('Password minimal 8 karakter.');
@@ -2561,9 +2571,13 @@ function saveUser(token,data) {
     if(all.some(x=>String(x.row.Username||'').trim().toLowerCase()===usernameKey&&String(x.row.ID)!==id))throw new Error('Username sudah digunakan.');
     if(all.some(x=>normalizeLicenseEmail_(x.row.Email)===email&&String(x.row.ID)!==id))throw new Error('Email sudah digunakan oleh pengguna lain pada toko ini.');
 
-    const isDelegatingAdmin=String(s.role||'').toUpperCase()==='ADMIN'&&!isLicenseOwner_(s);
+    const isDelegatingAdmin=callerRole==='ADMIN'&&!isLicenseOwner_(s);
     let parentLicense=null;
     const emailUnchanged=!!(existing&&normalizeLicenseEmail_(existing.Email)===email);
+    if(callerRole!=='ADMIN'&&(!existing||!emailUnchanged)){
+      const activeLic=centralLicenseRows_().find(r=>normalizeLicenseEmail_(r.Email)===email&&String(r.Status||'AKTIF').toUpperCase()==='AKTIF');
+      if(!activeLic)throw new Error('Pendaftaran lisensi email pengguna baru hanya dapat dilakukan oleh Admin toko.');
+    }
     if(isDelegatingAdmin){
       const parentResult=licenseForEmail_(s.email);
       if(!parentResult.allowed||!parentResult.record)throw new Error(parentResult.message||'Admin harus memiliki lisensi aktif untuk menambahkan pengguna.');
@@ -2575,7 +2589,7 @@ function saveUser(token,data) {
         if(!activeLicense&&emailLicenses.length)throw new Error('Email tersebut memiliki riwayat lisensi nonaktif. Minta pemilik lisensi mengaktifkannya kembali sebelum menghubungkan email ini.');
       }
     }
-    const obj={ID:id,Username:d.Username,Nama:d.Nama,PasswordHash:existing?(d.Password?hashPassword_(d.Password):existing.PasswordHash):hashPassword_(d.Password),Role:d.Role,Status:d.Status||'AKTIF',Dibuat:existing?existing.Dibuat:now_(),Diubah:now_(),Email:email};
+    const obj={ID:id,Username:d.Username,Nama:d.Nama,PasswordHash:existing?(d.Password?hashPassword_(d.Password):existing.PasswordHash):hashPassword_(d.Password),Role:targetRole,Status:d.Status||'AKTIF',Dibuat:existing?existing.Dibuat:now_(),Diubah:now_(),Email:email};
     const vals=HEADERS.USERS.map(h=>obj[h]!==undefined?obj[h]:'');
     const targetRow=found?found.rowNumber:Math.max(1,table.lastRow)+1;
     sh.getRange(targetRow,1,1,HEADERS.USERS.length).setValues([vals]);
@@ -2741,7 +2755,7 @@ function deleteLicenseRecord(token,licenseId){
 
 function deleteManagedUser(token,userId){
   const s=requireSession_(token);
-  checkPermission_(s,'USER_MANAGE');
+  requireFeatureAccess_(s,'users','Anda tidak memiliki hak akses Manajemen Pengguna.');
   userId=String(userId||'').trim();
   if(!userId)throw new Error('ID pengguna tidak valid.');
   if(userId===String(s.id))throw new Error('Akun sendiri tidak dapat dihapus.');
@@ -2756,6 +2770,7 @@ function deleteManagedUser(token,userId){
     const targetEmail=normalizeLicenseEmail_(target.Email);
     if(targetEmail===licenseOwnerEmail_())throw new Error('Akun pemilik skrip tidak dapat dihapus.');
     const owner=isLicenseOwner_(s);
+    if(!owner&&String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya Admin yang dapat menghapus akun beserta lisensinya secara permanen.');
     let targetLicenses=centralLicenseRows_().filter(r=>normalizeLicenseEmail_(r.Email)===targetEmail);
     if(!owner){
       if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya Admin yang dapat menghapus pengguna.');
@@ -2785,14 +2800,14 @@ function deleteManagedUser(token,userId){
 }
 
 function deleteUser(token,id) {
-  const s=requireSession_(token);checkPermission_(s,'USER_MANAGE');
+  const s=requireSession_(token);requireFeatureAccess_(s,'users','Anda tidak memiliki hak akses Manajemen Pengguna.');
   id=String(id||'');
   if(id===String(s.id))throw new Error('Akun sendiri tidak dapat dihapus.');
   const lock=LockService.getScriptLock();lock.waitLock(20000);
   try{
     const sh=db_().getSheetByName(APP.SHEETS.USERS);
     if(!sh)throw new Error('Sheet pengguna tidak ditemukan.');
-    const table=readSheetTable_(sh),idCol=table.headerIndex.ID,emailCol=table.headerIndex.Email,statusCol=table.headerIndex.Status;
+    const table=readSheetTable_(sh),idCol=table.headerIndex.ID,emailCol=table.headerIndex.Email,roleCol=table.headerIndex.Role,statusCol=table.headerIndex.Status;
     if(idCol===undefined)throw new Error('Kolom ID pengguna tidak ditemukan.');
     let target=null;
     for(let i=0;i<table.rows.length;i++){
@@ -2802,6 +2817,9 @@ function deleteUser(token,id) {
     if(!target)throw new Error('User tidak ditemukan.');
     const email=emailCol===undefined?'':normalizeLicenseEmail_(target.values[emailCol]);
     if(email&&email===licenseOwnerEmail_)throw new Error('Akun pemilik skrip tidak dapat dinonaktifkan.');
+    if(String(s.role||'').toUpperCase()!=='ADMIN'&&roleCol!==undefined&&String(target.values[roleCol]||'').trim().toUpperCase()==='ADMIN'){
+      throw new Error('Akun ADMIN hanya dapat dinonaktifkan oleh Admin.');
+    }
     if(statusCol===undefined)throw new Error('Kolom Status pengguna tidak ditemukan.');
     if(String(target.values[statusCol]||'').trim().toUpperCase()==='NONAKTIF')return {ok:true,alreadyInactive:true};
     sh.getRange(target.rowNumber,statusCol+1).setValue('NONAKTIF');
@@ -2813,7 +2831,7 @@ function deleteUser(token,id) {
 /* ========================= PEMBELIAN ========================= */
 
 function savePurchasePlan(token,data) {
-  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token); requireFeatureAccess_(s,'rencana','Anda tidak memiliki hak akses Rencana Pembelian.');
   const d=data||{}, qty=num_(d.Qty), harga=num_(d.HargaBeli), p=product_(d.ProdukID);
   if(!p||!d.SupplierID||qty<=0) throw new Error('Produk, supplier dan kuantitas wajib.');
   const sisaStok=stockProduct_(d.ProdukID);
@@ -2831,7 +2849,8 @@ function savePurchasePlan(token,data) {
 
 
 function getInventoryPage(token,page,pageSize,filters){
-  requireSession_(token);
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,['stok','opname','kasir','produk','reportPersediaan','reportStokNegatif','rencana'],'Anda tidak memiliki hak akses data stok.');
   const productIndex=productIndex_(),productById=productIndex.byId||{},batches=rows_(APP.SHEETS.BATCH);
   const stockIndex=buildStockIndex_(batches),cats=map_(masterRows_(APP.SHEETS.KATEGORI)),racks=map_(masterRows_(APP.SHEETS.RAK)),units=map_(masterRows_(APP.SHEETS.SATUAN));
   const all=[],today=new Date(today_()+'T00:00:00');today.setHours(0,0,0,0);
@@ -2863,7 +2882,8 @@ function getInventoryPage(token,page,pageSize,filters){
 }
 
 function getInventory(token) {
-  requireSession_(token);
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,['stok','opname','kasir','produk','reportPersediaan','reportStokNegatif','rencana'],'Anda tidak memiliki hak akses data stok.');
   // Ambil produk dan master referensi melalui indeks/cache revision-aware.
   // Snapshot batch dibaca satu kali; agregat stok dipakai untuk seluruh baris.
   const productIndex=productIndex_(),productById=productIndex.byId||{};
@@ -2898,7 +2918,7 @@ function ensureOpnameSheet_() {
 }
 
 function getStockHistory(token, limit) {
-  const s=requireSession_(token); if(!['ADMIN','GUDANG'].includes(String(s.role).toUpperCase())) throw new Error('Akses riwayat stok opname ditolak.');
+  const s=requireSession_(token); requireFeatureAccess_(s,['opname','stok'],'Akses riwayat stok opname ditolak.');
   ensureOpnameSheet_();
   const maxRows=limit!==undefined&&Number(limit)>0?Math.min(1000,Math.floor(Number(limit))):0;
   const cache=tenantCache_(),rev=cacheDomainRevision_('stock')+'_'+productCacheRevision_();
@@ -2980,10 +3000,7 @@ function parseInventoryControlConfig_(override){
 
 function saveInventoryControlConfig(token, data){
   const s=requireSession_(token);
-  const role=String(s.role||'').toUpperCase();
-  if(role!=='ADMIN'&&!permissions_(role).includes('PURCHASE')&&!permissions_(role).includes('MASTER_EDIT')){
-    throw new Error('Anda tidak memiliki izin mengubah parameter kontrol persediaan.');
-  }
+  requireFeatureAccess_(s,['stok','rencana','produk'],'Anda tidak memiliki izin mengubah parameter kontrol persediaan.');
   const current=parseInventoryControlConfig_();
   const next=sanitizeInventoryControlConfig_(data||{},current);
   next.updatedAt=now_();
@@ -3019,7 +3036,8 @@ function writeInventoryControlCache_(cache, key, payload){
 }
 
 function getInventoryControlAnalysis(token, options){
-  requireSession_(token);
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,['stok','rencana','produk'],'Anda tidak memiliki hak akses Kontrol Persediaan.');
   const opts=(options&&typeof options==='object')?options:{};
   const hasOverride=Boolean(opts.configOverride&&typeof opts.configOverride==='object');
   const config=parseInventoryControlConfig_(hasOverride?opts.configOverride:null);
@@ -3283,7 +3301,7 @@ function getInventoryControlAnalysis(token, options){
 
 function applyInventoryControlRecommendations(token, items){
   const s=requireSession_(token);
-  checkPermission_(s,'MASTER_EDIT');
+  requireFeatureAccess_(s,'produk','Anda tidak memiliki izin memperbarui parameter Master Produk.');
   const list=Array.isArray(items)?items:[];
   if(!list.length)throw new Error('Tidak ada produk yang dipilih untuk diterapkan.');
   const updatesById=Object.create(null);
@@ -3343,7 +3361,7 @@ function applyInventoryControlRecommendations(token, items){
 
 function createPurchasePlansFromRecommendations(token, items){
   const s=requireSession_(token);
-  checkPermission_(s,'PURCHASE');
+  requireFeatureAccess_(s,'rencana','Anda tidak memiliki hak akses Rencana Pembelian.');
   const list=Array.isArray(items)?items:[];
   if(!list.length)throw new Error('Pilih minimal satu produk untuk dimasukkan ke Rencana Pembelian.');
 
@@ -3522,10 +3540,14 @@ function getTransactions(token,type,page,pageSize) {
   const s=requireSession_(token);
   const names={purchase:'PEMBELIAN',purchaseReturn:'RETUR_PEMBELIAN',sales:'PENJUALAN',salesReturn:'RETUR_PENJUALAN',plan:'PEMBELIAN_RENCANA'};
   const sn=names[type];if(!sn)throw new Error('Transaksi tidak dikenal.');
-  const perm={purchase:'PURCHASE',purchaseReturn:'PURCHASE',sales:'SALES',salesReturn:'SALES',plan:'PURCHASE'}[type];
-  if(type==='sales'&&String(s.role||'').toUpperCase()==='GUDANG'){
-    if(!hasFeatureAccess_(s,'kasirRecent'))throw new Error('Akses Kartu Transaksi Terbaru tidak diberikan oleh Admin.');
-  }else checkPermission_(s,perm);
+  const txFeatures={
+    purchase:['pembelian','returBeli','reportPembelian'],
+    purchaseReturn:['returBeli','pembelian','reportRetur'],
+    sales:['penjualan','kasir','kasirRecent','returJual','reportPenjualan'],
+    salesReturn:['returJual','penjualan','reportRetur'],
+    plan:['rencana','pesanan','pembelian']
+  }[type];
+  requireFeatureAccess_(s,txFeatures,'Anda tidak memiliki hak akses riwayat transaksi ini.');
 
   const paginated=page!==undefined||pageSize!==undefined;
   const size=Math.max(1,Math.min(500,Number(pageSize)||500));
@@ -3567,9 +3589,7 @@ function getTransactions(token,type,page,pageSize) {
  */
 function getKasirRecentTransactions(token,limit){
   const session=requireSession_(token);
-  if(String(session.role||'').toUpperCase()==='GUDANG'){
-    if(!hasFeatureAccess_(session,'kasirRecent'))throw new Error('Akses Kartu Transaksi Terbaru tidak diberikan oleh Admin.');
-  }else checkPermission_(session,'SALES');
+  requireFeatureAccess_(session,['kasir','kasirRecent','kasirRecentActions'],'Akses Kartu Transaksi Terbaru tidak diberikan oleh Admin.');
   const maxReceipts=Math.max(1,Math.min(20,Math.trunc(Number(limit)||10)));
   const sourceNames=[APP.SHEETS.PENJUALAN],archiveName=archiveSheetForSource_(APP.SHEETS.PENJUALAN);
   if(archiveName)sourceNames.push(archiveName);
@@ -3608,11 +3628,7 @@ function getKasirRecentTransactions(token,limit){
  */
 function getSoldProductIds(token) {
   const s=requireSession_(token);
-  if(String(s.role||'').toUpperCase()==='GUDANG'){
-    if(!hasFeatureAccess_(s,'kasirRecent'))throw new Error('Akses ringkasan produk terjual tidak diberikan oleh Admin.');
-  }else{
-    checkPermission_(s,'SALES');
-  }
+  requireFeatureAccess_(s,['kasir','kasirRecent','penjualan','stok','produk'],'Akses ringkasan produk terjual tidak diberikan oleh Admin.');
 
   const sourceSheets=[APP.SHEETS.PENJUALAN];
   const archiveName=archiveSheetForSource_(APP.SHEETS.PENJUALAN);
@@ -3791,7 +3807,7 @@ function getTransactionGroupIndex_(sheetName,type){
 }
 
 function getSaleReturnEligibility(token,noStruk,productId){
-  const s=requireSession_(token);checkPermission_(s,'SALES');
+  const s=requireSession_(token);requireFeatureAccess_(s,['returJual','penjualan'],'Anda tidak memiliki hak akses Retur Penjualan.');
   const receipt=String(noStruk||''),pid=String(productId||'');
   if(!receipt||!pid)return {batches:[]};
   const sold=salesRowsByReceipt_(receipt,'POSTED').filter(r=>String(r.ProdukID||'')===pid);
@@ -3805,10 +3821,15 @@ function getSaleReturnEligibility(token,noStruk,productId){
 function getTransactionsPage(token,type,page,pageSize,filters){
   const names={purchase:'PEMBELIAN',purchaseReturn:'RETUR_PEMBELIAN',sales:'PENJUALAN',salesReturn:'RETUR_PENJUALAN',plan:'PEMBELIAN_RENCANA'};
   const sn=names[type];if(!sn)throw new Error('Transaksi tidak dikenal.');
-  const session=requireSession_(token),perm={purchase:'PURCHASE',purchaseReturn:'PURCHASE',sales:'SALES',salesReturn:'SALES',plan:'PURCHASE'}[type];
-  if(type==='sales'&&String(session.role||'').toUpperCase()==='GUDANG'){
-    if(!hasFeatureAccess_(session,'kasirRecent'))throw new Error('Akses Kartu Transaksi Terbaru tidak diberikan oleh Admin.');
-  }else checkPermission_(session,perm);
+  const session=requireSession_(token);
+  const txFeatures={
+    purchase:['pembelian','returBeli','reportPembelian'],
+    purchaseReturn:['returBeli','pembelian','reportRetur'],
+    sales:['penjualan','kasir','kasirRecent','returJual','reportPenjualan'],
+    salesReturn:['returJual','penjualan','reportRetur'],
+    plan:['rencana','pesanan','pembelian']
+  }[type];
+  requireFeatureAccess_(session,txFeatures,'Anda tidak memiliki hak akses riwayat transaksi ini.');
 
   const index=getTransactionGroupIndex_(sn,type),f=filters||{};
   const from=String(f.from||''),to=String(f.to||''),status=String(f.status||'').toLowerCase();
@@ -3874,9 +3895,7 @@ function getTransactionsPage(token,type,page,pageSize,filters){
  */
 function getSalesNotificationFeed(token,cursor){
   const s=requireSession_(token);
-  if(String(s.role||'').toUpperCase()!=='GUDANG' || !hasFeatureAccess_(s,'kasirSaleNotify')){
-    throw new Error('Akses notifikasi penjualan tidak diberikan oleh Admin.');
-  }
+  requireFeatureAccess_(s,'kasirSaleNotify','Akses notifikasi penjualan tidak diberikan oleh Admin.');
   const rows=rows_(APP.SHEETS.PENJUALAN);
   const posted=rows.filter(r=>String(r.Status||'').toUpperCase()==='POSTED');
   if(!posted.length)return {latestKey:String(cursor||''),sales:[]};
@@ -5546,12 +5565,16 @@ function requireSession_(token){
 }
 function safeUser_(s){return {id:s.id,username:s.username,nama:s.nama,role:s.role,email:s.email||'',isLicenseOwner:!!s.isLicenseOwner,tenantId:s.tenantId||'',tenantCode:s.tenantCode||'',tenantName:s.tenantName||''};}
 function permissions_(role){
+  const r=String(role||'').toUpperCase();
   const all=['MASTER_EDIT','PURCHASE','SALES','OPNAME','USER_MANAGE'];
-  if(role==='ADMIN') return all;
-  if(role==='KASIR') return ['SALES'];
-  if(role==='PEMBELIAN') return ['PURCHASE'];
-  if(role==='GUDANG') return ['OPNAME','MASTER_EDIT'];
-  return [];
+  if(r==='ADMIN') return all;
+  const f=getRoleFeatureSet_(r),out=[];
+  if(f.has('produk')||f.has('kategori')||f.has('satuan')||f.has('rak')||f.has('supplier')||f.has('stok')||f.has('stokKebabAction'))out.push('MASTER_EDIT');
+  if(f.has('rencana')||f.has('pesanan')||f.has('pembelian')||f.has('returBeli'))out.push('PURCHASE');
+  if(f.has('kasir')||f.has('penjualan')||f.has('returJual')||f.has('salesKebabAction')||f.has('kasirRecentActions'))out.push('SALES');
+  if(f.has('opname'))out.push('OPNAME');
+  if(f.has('users'))out.push('USER_MANAGE');
+  return out;
 }
 function checkPermission_(s,p){if(!permissions_(s.role).includes(p))throw new Error('Anda tidak memiliki izin untuk tindakan ini.');}
 
@@ -5577,6 +5600,13 @@ function defaultFeatureAccess_(){
   const reportKeys=['reportKartuStok','reportLabaRugi','reportPembelian','reportPenjualan','reportPersediaan','reportStokNegatif','reportStokKadaluarsa','reportRetur','reportPriceHistory'];
   const config={
     ADMIN:all,
+    APOTEKER:[
+      'dashboard','kasir','kasirRecentActions','penjualan','salesDetailAction','salesKebabAction','returJual',
+      'stok','stokKebabAction','opname','kartuStok','kartuStokKebabAction',
+      'rencana','pesanan','pembelian','returBeli',
+      'produk','kategori','satuan','rak','supplier',
+      'laporan',...reportKeys,'profilApotek','printerStruk'
+    ],
     KASIR:['dashboard','kasir','penjualan','returJual','stok','stokKebabAction','kartuStok','kartuStokKebabAction','profilApotek','kasirRecentActions','salesDetailAction','salesKebabAction'],
     PEMBELIAN:['dashboard','produk','kategori','satuan','rak','supplier','rencana','pesanan','pembelian','returBeli','stok','stokKebabAction','kartuStok','kartuStokKebabAction','profilApotek'],
     GUDANG:['dashboard','produk','kategori','satuan','rak','supplier','stok','stokKebabAction','opname','kartuStok','kartuStokKebabAction','profilApotek','kasirRecent','kasirSaleNotify']
@@ -5585,52 +5615,68 @@ function defaultFeatureAccess_(){
   return config;
 }
 function migrateFeatureAccessV2_(){
-  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='6')return;
+  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='7')return;
   let saved={};
   try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
   const defaults=defaultFeatureAccess_();
-  if(Array.isArray(saved.GUDANG)){
-    if(!saved.GUDANG.includes('kasirRecent'))saved.GUDANG.push('kasirRecent');
-    if(!saved.GUDANG.includes('kasirSaleNotify'))saved.GUDANG.push('kasirSaleNotify');
-  }else{
-    saved.GUDANG=defaults.GUDANG.slice();
-  }
-  // Default akses tombol transaksi hanya untuk Admin (implisit) dan Kasir.
-  if(!Array.isArray(saved.KASIR))saved.KASIR=defaults.KASIR.slice();
-  ['kasirRecentActions','salesDetailAction','salesKebabAction'].forEach(k=>{if(!saved.KASIR.includes(k))saved.KASIR.push(k);});
-  ['PEMBELIAN','GUDANG'].forEach(role=>{if(!Array.isArray(saved[role]))saved[role]=defaults[role].slice();saved[role]=saved[role].filter(k=>!['kasirRecentActions','salesDetailAction','salesKebabAction'].includes(k));});
-  // v5: tambahkan kontrol akses menu kebab persediaan tanpa mengubah izin halaman lain.
-  ['KASIR','PEMBELIAN','GUDANG'].forEach(role=>{
-    if(!Array.isArray(saved[role]))saved[role]=defaults[role].slice();
-    if(saved[role].includes('stok')&&!saved[role].includes('stokKebabAction'))saved[role].push('stokKebabAction');
-    if(saved[role].includes('kartuStok')&&!saved[role].includes('kartuStokKebabAction'))saved[role].push('kartuStokKebabAction');
-  });
-  // v6: tambahkan hak akses laporan individual bagi role yang telah memiliki akses menu Laporan.
-  const reportKeys=['reportKartuStok','reportLabaRugi','reportPembelian','reportPenjualan','reportPersediaan','reportStokNegatif','reportStokKadaluarsa','reportRetur','reportPriceHistory'];
-  ['KASIR','PEMBELIAN','GUDANG'].forEach(role=>{
-    if(!Array.isArray(saved[role]))saved[role]=defaults[role].slice();
-    if(saved[role].includes('laporan')){
-      reportKeys.forEach(key=>{if(!saved[role].includes(key))saved[role].push(key);});
+  const ver=Number(getSetting_('ACCESS_FEATURES_VERSION')||0);
+  if(ver<6){
+    if(Array.isArray(saved.GUDANG)){
+      if(!saved.GUDANG.includes('kasirRecent'))saved.GUDANG.push('kasirRecent');
+      if(!saved.GUDANG.includes('kasirSaleNotify'))saved.GUDANG.push('kasirSaleNotify');
+    }else{
+      saved.GUDANG=defaults.GUDANG.slice();
     }
-  });
+    if(!Array.isArray(saved.KASIR))saved.KASIR=defaults.KASIR.slice();
+    ['kasirRecentActions','salesDetailAction','salesKebabAction'].forEach(k=>{if(!saved.KASIR.includes(k))saved.KASIR.push(k);});
+    ['PEMBELIAN','GUDANG'].forEach(role=>{if(!Array.isArray(saved[role]))saved[role]=defaults[role].slice();saved[role]=saved[role].filter(k=>!['kasirRecentActions','salesDetailAction','salesKebabAction'].includes(k));});
+    ['KASIR','PEMBELIAN','GUDANG'].forEach(role=>{
+      if(!Array.isArray(saved[role]))saved[role]=defaults[role].slice();
+      if(saved[role].includes('stok')&&!saved[role].includes('stokKebabAction'))saved[role].push('stokKebabAction');
+      if(saved[role].includes('kartuStok')&&!saved[role].includes('kartuStokKebabAction'))saved[role].push('kartuStokKebabAction');
+    });
+    const reportKeys=['reportKartuStok','reportLabaRugi','reportPembelian','reportPenjualan','reportPersediaan','reportStokNegatif','reportStokKadaluarsa','reportRetur','reportPriceHistory'];
+    ['KASIR','PEMBELIAN','GUDANG'].forEach(role=>{
+      if(!Array.isArray(saved[role]))saved[role]=defaults[role].slice();
+      if(saved[role].includes('laporan')){
+        reportKeys.forEach(key=>{if(!saved[role].includes(key))saved[role].push(key);});
+      }
+    });
+  }
+  if(!Array.isArray(saved.APOTEKER))saved.APOTEKER=defaults.APOTEKER.slice();
+  if(!Array.isArray(saved.KASIR))saved.KASIR=defaults.KASIR.slice();
+  if(!Array.isArray(saved.PEMBELIAN))saved.PEMBELIAN=defaults.PEMBELIAN.slice();
+  if(!Array.isArray(saved.GUDANG))saved.GUDANG=defaults.GUDANG.slice();
   setSetting_('ACCESS_FEATURES',JSON.stringify(saved));
-  setSetting_('ACCESS_FEATURES_VERSION','6');
+  setSetting_('ACCESS_FEATURES_VERSION','7');
+}
+function getRoleFeatureSet_(role){
+  const r=String(role||'').toUpperCase();
+  if(r==='ADMIN')return new Set(Object.keys(ACCESS_FEATURES));
+  migrateFeatureAccessV2_();
+  let saved={};
+  try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
+  const defaults=defaultFeatureAccess_();
+  const list=Array.isArray(saved[r])?saved[r]:(defaults[r]||[]);
+  return new Set(list.map(String).filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k)));
 }
 function hasFeatureAccess_(session,feature){
   const role=String(session&&session.role||'').toUpperCase();
   if(role==='ADMIN')return true;
-  let saved={};
-  try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
-  const list=Array.isArray(saved[role])?saved[role]:(defaultFeatureAccess_()[role]||[]);
-  return list.includes(feature);
+  const featureSet=getRoleFeatureSet_(role);
+  if(Array.isArray(feature))return feature.some(k=>featureSet.has(String(k)));
+  return featureSet.has(String(feature));
+}
+function requireFeatureAccess_(session,featureOrList,message){
+  if(hasFeatureAccess_(session,featureOrList))return true;
+  throw new Error(message||'Anda tidak memiliki hak akses untuk fitur ini. Hubungi Admin untuk pengaturan RBAC.');
 }
 
 function getMyFeatureAccess(token){
   const s=requireSession_(token);migrateFeatureAccessV2_(); const role=String(s.role||'').toUpperCase();
-  const defaults=defaultFeatureAccess_(); let saved={};
-  try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
-  const keys=Array.isArray(saved[role])?saved[role]:defaults[role]||['dashboard'];
-  return {role,features:role==='ADMIN'?defaults.ADMIN:keys.filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k))};
+  const defaults=defaultFeatureAccess_();
+  const featureSet=getRoleFeatureSet_(role);
+  return {role,features:role==='ADMIN'?defaults.ADMIN:Array.from(featureSet)};
 }
 
 function getFeatureAccess(token){
@@ -5655,7 +5701,8 @@ function saveFeatureAccess(token, config){
     out[role]=Array.from(new Set(list.map(String).filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k))));
   });
   setSetting_('ACCESS_FEATURES',JSON.stringify(out));
-  setSetting_('ACCESS_FEATURES_VERSION','6');
+  setSetting_('ACCESS_FEATURES_VERSION','7');
+  nextDataRevision_();
   log_(s,'UBAH_AKSES_FITUR','KONFIGURASI',JSON.stringify({roles:Object.keys(out).filter(r=>r!=='ADMIN').map(r=>({role:r,jumlahFitur:out[r].length}))}));
   return {ok:true,roles:out};
 }
@@ -6028,7 +6075,7 @@ function log_(s,aksi,modul,detail){
  */
 function getAuditLogs(token, limit) {
   const s=requireSession_(token);
-  if(String(s.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat mengakses Audit Log.');
+  requireFeatureAccess_(s,'auditLog','Anda tidak memiliki hak akses Audit Log.');
   const sh=db_().getSheetByName(APP.SHEETS.LOG);
   if(!sh) throw new Error('Sheet LOG_AKTIVITAS tidak ditemukan.');
   const last=sh.getLastRow();
@@ -6327,7 +6374,7 @@ function getProductBatches(token,productId,includeAll){
   return fefoBatchRows_(productId).map(b=>({ID:b.ID,NoBatch:b.NoBatch,Qty:num_(b.Qty),Expired:b.Expired,HargaBeli:num_(b.HargaBeli),Lokasi:b.Lokasi,LokasiDetail:b.LokasiDetail||''}));
 }
 function updateBatchLocation(token,batchId,lokasiDetail){
-  const s=requireSession_(token);checkPermission_(s,'MASTER_EDIT');
+  const s=requireSession_(token);requireFeatureAccess_(s,['stokKebabAction','stok','opname'],'Anda tidak memiliki izin mengubah lokasi batch.');
   const value=String(lokasiDetail||'').trim();if(!value)throw new Error('Detail lokasi penyimpanan wajib diisi.');if(value.length>120)throw new Error('Detail lokasi maksimal 120 karakter.');
   const lock=LockService.getScriptLock();lock.waitLock(20000);
   try{
@@ -6465,7 +6512,7 @@ function getApotekBranding(token){
 
 function getApotekProfile(token){
   const s=requireSessionRaw_(token);
-  if(s.role!=='ADMIN')throw new Error('Hanya ADMIN yang dapat mengakses Profil Apotek.');
+  requireFeatureAccess_(s,'profilApotek','Anda tidak memiliki hak akses Profil Apotek.');
   const fileId=getSetting_('LOGO_APOTEK_FILE_ID')||'';
   let logoData='',logoName='';
   if(fileId){
@@ -6489,7 +6536,7 @@ function getApotekProfile(token){
 }
 function saveApotekProfile(token,data){
   const s=requireSessionRaw_(token);
-  if(s.role!=='ADMIN')throw new Error('Hanya ADMIN yang dapat mengubah Profil Apotek.');
+  requireFeatureAccess_(s,'profilApotek','Anda tidak memiliki izin mengubah Profil Apotek.');
   const clean=k=>String(data[k]??'').trim();
   const requiredFields=[
     ['Nama Apotek','namaApotek'],['Alamat','alamat'],['Provinsi','provinsi'],
@@ -6552,9 +6599,9 @@ function getConfig(token){
 }
 function saveConfig(token,data){
   const s=requireSession_(token);
-  if(s.role!=='ADMIN')throw new Error('Hanya ADMIN yang dapat mengubah konfigurasi.');
   const payload=data||{};
   if(payload.receiptPrefs!==undefined&&payload.taxPercent===undefined&&payload.defaultDiscount===undefined){
+    requireFeatureAccess_(s,'printerStruk','Anda tidak memiliki izin mengubah pengaturan Printer & Struk.');
     const sanitizedOnly=sanitizeReceiptPrefsInput_(payload.receiptPrefs);
     if(sanitizedOnly){
       setSetting_('RECEIPT_PREFS_JSON',JSON.stringify(sanitizedOnly));
@@ -6563,6 +6610,7 @@ function saveConfig(token,data){
     }
     return {ok:true,receiptPrefs:sanitizedOnly};
   }
+  requireFeatureAccess_(s,'pengaturan','Anda tidak memiliki izin mengubah konfigurasi Pajak & Diskon.');
   const tax=Math.max(0,Math.min(100,num_(payload.taxPercent))),disc=Math.max(0,Math.min(100,num_(payload.defaultDiscount)));
   setSetting_('TAX_PERCENT',String(tax));
   setSetting_('DEFAULT_DISCOUNT',String(disc));
@@ -6585,7 +6633,7 @@ function saveConfig(token,data){
 
 function getPurchaseOrderPrintData(token,noPesanan){
   const s=requireSession_(token);
-  checkPermission_(s,'PURCHASE');
+  requireFeatureAccess_(s,'pesanan','Anda tidak memiliki hak akses Pesanan Pembelian.');
   const no=String(noPesanan||'').trim();
   if(!no)throw new Error('Nomor Pesanan Pembelian tidak valid.');
   const orders=rows_(APP.SHEETS.PESANAN).filter(r=>String(r.NoPesanan||'')===no && String(r.Status||'DIPESAN').toUpperCase()!=='DIBATALKAN');
@@ -6725,7 +6773,7 @@ function stockCardRowsCached_(){
 function invalidateStockCardCache_(){const rev=bumpCacheDomains_(['stockCard']);try{tenantPropSet_('STOCK_CARD_CACHE_REV',rev);}catch(e){}}
 function getStockCardPage(token,pid,from,to,page,pageSize){
   const s=requireSession_(token);
-  if(!['ADMIN','GUDANG','PEMBELIAN'].includes(String(s.role).toUpperCase()))throw new Error('Akses kartu stok ditolak.');
+  requireFeatureAccess_(s,['kartuStok','reportKartuStok'],'Akses kartu stok ditolak.');
   page=Math.max(1,Math.floor(num_(page)||1));
   pageSize=Math.min(100,Math.max(10,Math.floor(num_(pageSize)||25)));
   const sh=db_().getSheetByName(APP.SHEETS.KARTU_STOK);
@@ -6779,7 +6827,7 @@ function getStockCardPage(token,pid,from,to,page,pageSize){
   return result;
 }
 function getStockCard(token,pid,from,to){
-  const s=requireSession_(token);if(!['ADMIN','GUDANG','PEMBELIAN'].includes(String(s.role).toUpperCase()))throw new Error('Akses kartu stok ditolak.');
+  const s=requireSession_(token);requireFeatureAccess_(s,['kartuStok','reportKartuStok'],'Akses kartu stok ditolak.');
   // Endpoint kompatibilitas: satu pembacaan/cache snapshot, bukan memanggil endpoint halaman berulang.
   const productById=productIndex_().byId||{},all=stockCardRowsCached_(),out=[];
   for(let i=all.length-1;i>=0;i--){
@@ -6795,7 +6843,7 @@ function getStockCard(token,pid,from,to){
 
 /* ===================== V4 PEMBELIAN LINK ===================== */
 function getPurchasePlanOptions(token){
-  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token); requireFeatureAccess_(s,['rencana','pesanan'],'Anda tidak memiliki hak akses Rencana Pembelian.');
   const plans=rows_(APP.SHEETS.RENCANA).filter(r=>String(r.Status||'RENCANA').toUpperCase()==='RENCANA');
   const products=rows_(APP.SHEETS.PRODUK), suppliers=rows_(APP.SHEETS.SUPPLIER);
   return plans.map(r=>{
@@ -6806,7 +6854,7 @@ function getPurchasePlanOptions(token){
   }).filter(Boolean);
 }
 function updatePurchasePlanQty(token, planID, qty) {
-  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token); requireFeatureAccess_(s,'rencana','Anda tidak memiliki hak akses Rencana Pembelian.');
   const q=num_(qty);
   if(!planID || q<=0) throw new Error('ID rencana dan jumlah produk wajib diisi.');
   const sh=db_().getSheetByName(APP.SHEETS.RENCANA);
@@ -6827,7 +6875,7 @@ function updatePurchasePlanQty(token, planID, qty) {
 }
 
 function deletePurchasePlan(token, planID) {
-  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token); requireFeatureAccess_(s,'rencana','Anda tidak memiliki hak akses Rencana Pembelian.');
   if(!planID) throw new Error('ID rencana wajib diisi.');
   const sh=db_().getSheetByName(APP.SHEETS.RENCANA);
   const all=rows_(APP.SHEETS.RENCANA);
@@ -6842,7 +6890,8 @@ function deletePurchasePlan(token, planID) {
 }
 
 function getPurchaseInvoicePlanOptions(token){
-  requireSession_(token);
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,['pembelian','pesanan','rencana'],'Anda tidak memiliki hak akses data rencana/pesanan pembelian.');
   const plans=rows_(APP.SHEETS.RENCANA).filter(r=>['RENCANA','DIPESAN'].includes(String(r.Status||'RENCANA').toUpperCase()));
   const productById=productIndex_().byId||Object.create(null);
   const supplierById=Object.create(null);
@@ -6861,7 +6910,7 @@ function getPurchaseInvoicePlanOptions(token){
  * agar menu Rencana Pembelian tidak perlu mengunduh ribuan baris transaksi penuh.
  */
 function getPurchasePriceSummary(token){
-  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token); requireFeatureAccess_(s,'rencana','Anda tidak memiliki hak akses Rencana Pembelian.');
   const cache=tenantCache_();
   const revKey=[cacheDomainRevision_('purchase'),cacheDomainRevision_('archive'),productCacheRevision_(),cacheDomainRevision_('masterSupplier')].join('_');
   const cKey=cacheKey_('purchase','PRICE_SUM_V1_'+revKey);
@@ -6955,7 +7004,7 @@ function getPurchasePriceSummary(token){
 }
 
 function getPurchaseOrderOptions(token){
-  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token); requireFeatureAccess_(s,['pesanan','pembelian','dashboard'],'Anda tidak memiliki hak akses Pesanan Pembelian.');
   const cache=tenantCache_();
   const revKey=[cacheDomainRevision_('plan'),cacheDomainRevision_('purchase'),productCacheRevision_(),cacheDomainRevision_('masterSupplier')].join('_');
   const cKey=cacheKey_('plan','PO_OPTS_V1_'+revKey);
@@ -7000,7 +7049,7 @@ function getPurchaseOrderOptions(token){
 
 // Mengubah status seluruh baris pada satu nomor pesanan agar konsisten.
 function setPurchaseOrderStatus(token,noPesanan,status){
-  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token); requireFeatureAccess_(s,'pesanan','Anda tidak memiliki hak akses Pesanan Pembelian.');
   const no=String(noPesanan||'').trim();
   const next=String(status||'').trim().toUpperCase();
   if(!no)throw new Error('Nomor pesanan tidak valid.');
@@ -7082,7 +7131,7 @@ function setPurchaseOrderStatus(token,noPesanan,status){
 }
 
 function createPurchaseOrders(token,planIDs,noPesananInput){
-  const s=requireSession_(token);checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token);requireFeatureAccess_(s,'pesanan','Anda tidak memiliki hak akses Pesanan Pembelian.');
   const customNo=String(noPesananInput||'').trim();
   const ids=Array.isArray(planIDs)?[...new Set(planIDs.map(String).filter(Boolean))]:[];
   if(!ids.length)throw new Error('Pilih minimal satu produk dari Rencana Pembelian.');
@@ -7159,7 +7208,7 @@ function createPurchaseOrders(token,planIDs,noPesananInput){
 }
 
 function getPurchaseInvoiceOptions(token){
-  const s=requireSession_(token); checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token); requireFeatureAccess_(s,['pembelian','returBeli'],'Anda tidak memiliki hak akses Faktur / Retur Pembelian.');
   const cache=tenantCache_();
   const revKey=[cacheDomainRevision_('purchase'),cacheDomainRevision_('purchaseReturn'),productCacheRevision_(),cacheDomainRevision_('masterSupplier')].join('_');
   const cKey=cacheKey_('purchase','INV_RET_OPTS_V1_'+revKey);
@@ -7198,7 +7247,7 @@ function getPurchaseInvoiceOptions(token){
   return out;
 }
 function getPurchaseReturnPrintData(token,noRetur){
-  const s=requireSession_(token);checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token);requireFeatureAccess_(s,'returBeli','Anda tidak memiliki hak akses Retur Pembelian.');
   const no=String(noRetur||'').trim();if(!no)throw new Error('Nomor retur tidak valid.');
   const all=rows_(APP.SHEETS.RETUR_BELI).filter(r=>String(r.NoRetur||'')===no&&String(r.Status||'POSTED').toUpperCase()==='POSTED');
   if(!all.length)throw new Error('Data retur '+no+' tidak ditemukan.');
@@ -7231,7 +7280,7 @@ function invoke(fn,args){
 }
 /* Multi-item pembelian */
 function savePurchase(token,data){
-  const s=requireSession_(token);checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token);requireFeatureAccess_(s,'pembelian','Anda tidak memiliki hak akses Faktur Pembelian.');
   data=data||{};
   const items=Array.isArray(data.items)?data.items:[data];
   if(!items.length)throw new Error('Minimal satu item pembelian.');
@@ -7356,7 +7405,7 @@ function savePurchase(token,data){
 }
 /* Multi-item retur pembelian — batch read/write terarah. */
 function savePurchaseReturn(token,data){
-  const s=requireSession_(token);checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token);requireFeatureAccess_(s,'returBeli','Anda tidak memiliki hak akses Retur Pembelian.');
   data=data||{};
   const items=Array.isArray(data.items)?data.items:[data];
   if(!items.length)throw new Error('Minimal satu item retur.');
@@ -7428,7 +7477,7 @@ function savePurchaseReturn(token,data){
 }
 /* Edit Qty retur pembelian — memperbarui baris retur, stok batch, dan kartu stok secara konsisten. */
 function updatePurchaseReturnQty(token,data){
-  const s=requireSession_(token);checkPermission_(s,'PURCHASE');
+  const s=requireSession_(token);requireFeatureAccess_(s,'returBeli','Anda tidak memiliki hak akses Retur Pembelian.');
   data=data||{};
   const noRetur=String(data.noRetur||data.NoRetur||'').trim();
   const items=Array.isArray(data.items)?data.items:[];
@@ -8326,7 +8375,7 @@ function configureAutomaticBackup(token){
   return {ok:true,schedule:'Harian sekitar pukul 02.00',retention:14};
 }
 function runAutomaticBackupNow(token){const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat menjalankan backup.');const lock=LockService.getScriptLock();lock.waitLock(30000);try{const r=createAutomaticBackup_();appendAuditFast_(s,'BACKUP_MANUAL_DRIVE','BACKUP',r.name);return r;}finally{lock.releaseLock();}}
-function getBackupStatus(token){const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat melihat status backup.');let folderName='';try{folderName=getApotekStorageFolder_().getName();}catch(e){}return {lastSuccess:tenantPropGet_('APOTEK_BACKUP_LAST_OK')||'',lastError:tenantPropGet_('APOTEK_BACKUP_LAST_ERROR')||'',lastDurationMs:Number(tenantPropGet_('APOTEK_BACKUP_LAST_DURATION_MS')||0),folderConfigured:!!tenantPropGet_(APP.DB_FOLDER_PROP),folderName:folderName,scheduled:ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='scheduledAutoBackup'),tenantCode:_ACTIVE_TENANT&&_ACTIVE_TENANT.code||''};}
+function getBackupStatus(token){const s=requireSession_(token);requireFeatureAccess_(s,'backupRestore','Anda tidak memiliki hak akses status backup.');let folderName='';try{folderName=getApotekStorageFolder_().getName();}catch(e){}return {lastSuccess:tenantPropGet_('APOTEK_BACKUP_LAST_OK')||'',lastError:tenantPropGet_('APOTEK_BACKUP_LAST_ERROR')||'',lastDurationMs:Number(tenantPropGet_('APOTEK_BACKUP_LAST_DURATION_MS')||0),folderConfigured:!!tenantPropGet_(APP.DB_FOLDER_PROP),folderName:folderName,scheduled:ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='scheduledAutoBackup'),tenantCode:_ACTIVE_TENANT&&_ACTIVE_TENANT.code||''};}
 function runTahap4DReadOnlyStressTest(token, iterations) {
   const session = requireSession_(token);
   if (String(session.role || '').toUpperCase() !== 'ADMIN') {
@@ -8487,7 +8536,7 @@ function appendAuditFast_(session, aksi, modul, detail) {
 }
 function _ucPerfOriginal_saveSale(token, data) {
   const s = requireSession_(token);
-  checkPermission_(s, 'SALES');
+  requireFeatureAccess_(s, 'kasir', 'Anda tidak memiliki hak akses Menu Kasir.');
   data = data || {};
   const items = Array.isArray(data.items) ? data.items : [];
   if (!items.length) throw new Error('Minimal satu produk.');
@@ -8736,7 +8785,7 @@ function _ucPerfOriginal_saveSale(token, data) {
 }
 /* Batalkan satu transaksi penjualan dan kembalikan stok ke batch asal. */
 function cancelSaleTransaction(token,noStruk){
-  const s=requireSession_(token);checkPermission_(s,'SALES');
+  const s=requireSession_(token);requireFeatureAccess_(s,'salesKebabAction','Anda tidak memiliki izin membatalkan transaksi penjualan.');
   noStruk=String(noStruk||'').trim();if(!noStruk)throw new Error('No. struk wajib diisi.');
   const lock=LockService.getScriptLock();lock.waitLock(20000);
   let txJournalId='';
@@ -8782,7 +8831,7 @@ function cancelSaleTransaction(token,noStruk){
 
 /* Multi-item retur penjualan — batch context untuk update dan penambahan batch. */
 function saveSaleReturn(token,data){
-  const s=requireSession_(token);checkPermission_(s,'SALES');
+  const s=requireSession_(token);requireFeatureAccess_(s,'returJual','Anda tidak memiliki hak akses Retur Penjualan.');
   data=data||{};
   const items=Array.isArray(data.items)?data.items:[data];
   if(!items.length)throw new Error('Minimal satu item retur.');
@@ -8845,7 +8894,7 @@ function saveSaleReturn(token,data){
  * lalu tulis STOK_BATCH, KARTU_STOK dan STOK_OPNAME secara berkelompok.
  */
 function saveStockOpnameBatch(token,data){
-  const s=requireSession_(token);checkPermission_(s,'OPNAME');
+  const s=requireSession_(token);requireFeatureAccess_(s,'opname','Anda tidak memiliki hak akses Stok Opname.');
   data=data||{};const items=Array.isArray(data.items)?data.items:[];
   if(!items.length)throw new Error('Minimal satu baris stok opname.');
   if(items.length>200)throw new Error('Maksimal 200 baris per proses batch. Bagi file menjadi beberapa kelompok.');
@@ -8895,7 +8944,7 @@ function saveStockOpnameBatch(token,data){
 
 /* Opname + kartu stok — satu pembacaan batch dan satu flush perubahan. */
 function saveStockOpname(token,data){
-  const s=requireSession_(token);checkPermission_(s,'OPNAME');data=data||{};
+  const s=requireSession_(token);requireFeatureAccess_(s,'opname','Anda tidak memiliki hak akses Stok Opname.');data=data||{};
   const lock=LockService.getScriptLock();lock.waitLock(20000);let journalId='';
   try{
     const key=data.idempotencyKey||('OPNAME:'+String(data.ProdukID||'')+':'+String(data.NoBatch||'')+':'+String(data.Tanggal||today_())+':'+String(data.QtyFisik));
@@ -9334,8 +9383,8 @@ function buildReportPreviewPage_(token,type,from,to,productId,page,pageSize){
 
 function getReportPreview(token,type,from,to,productId,page,pageSize){
   const s=requireSession_(token);
-  const perm={sales:'SALES',finance:'SALES',purchase:'PURCHASE',stock:'MASTER_EDIT',negative:'MASTER_EDIT',stockcard:'PURCHASE',returns:'PURCHASE',expired:'MASTER_EDIT',pricehistory:'PURCHASE'};
-  if(perm[type])checkPermission_(s,perm[type]);
+  const reportFeatureMap={sales:'reportPenjualan',finance:'reportLabaRugi',purchase:'reportPembelian',stock:'reportPersediaan',negative:'reportStokNegatif',stockcard:'reportKartuStok',returns:'reportRetur',expired:'reportStokKadaluarsa',pricehistory:'reportPriceHistory'};
+  if(reportFeatureMap[type])requireFeatureAccess_(s,reportFeatureMap[type],'Anda tidak memiliki hak akses laporan ini.');
   page=Math.max(1,Math.floor(num_(page)||1));
   pageSize=Math.min(200,Math.max(25,Math.floor(num_(pageSize)||100)));
 
@@ -9379,8 +9428,8 @@ function getReportPreview(token,type,from,to,productId,page,pageSize){
 /* Laporan PDF/Excel */
 function generateReport(token,type,from,to,productId,format){
   const s=requireSession_(token);
-  const reportPerm={sales:'SALES',finance:'SALES',purchase:'PURCHASE',stock:'MASTER_EDIT',negative:'MASTER_EDIT',stockcard:'PURCHASE',returns:'PURCHASE',expired:'MASTER_EDIT',pricehistory:'PURCHASE'};
-  if(reportPerm[type]) checkPermission_(s,reportPerm[type]);const productById=(['sales','purchase','returns','expired','pricehistory'].includes(type))?(productIndex_().byId||{}):{},supplierById={};if(type==='purchase'||type==='pricehistory'){masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{supplierById[String(x.ID)]=x;});}let data=[],headers=[],title='';
+  const reportFeatureMap={sales:'reportPenjualan',finance:'reportLabaRugi',purchase:'reportPembelian',stock:'reportPersediaan',negative:'reportStokNegatif',stockcard:'reportKartuStok',returns:'reportRetur',expired:'reportStokKadaluarsa',pricehistory:'reportPriceHistory'};
+  if(reportFeatureMap[type]) requireFeatureAccess_(s,reportFeatureMap[type],'Anda tidak memiliki hak akses laporan ini.');const productById=(['sales','purchase','returns','expired','pricehistory'].includes(type))?(productIndex_().byId||{}):{},supplierById={};if(type==='purchase'||type==='pricehistory'){masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{supplierById[String(x.ID)]=x;});}let data=[],headers=[],title='';
   if(type==='sales'){headers=['Tanggal','No Struk','Produk','Qty','Harga Jual','Subtotal','Diskon','Pajak','Grand Total','Metode Pembayaran','Customer','Laba'];title='Laporan Penjualan';data=transactionRowsFilteredCached_(APP.SHEETS.PENJUALAN,'sales',from,to,productId,true).map(r=>{const subtotal=num_(r.Subtotal),discount=num_(r.Discount),tax=num_(r.Tax),grandTotal=subtotal-discount+tax;return [r.Tanggal,r.NoStruk,(productById[String(r.ProdukID)]||{}).NamaProduk||r.ProdukID,num_(r.Qty),num_(r.HargaJual),subtotal,discount,tax,grandTotal,r.MetodePembayaran||'Cash',r.Customer,num_(r.Laba)+tax];});}
   else if(type==='purchase'){headers=['Tanggal','No Faktur','Produk','Supplier','Batch','Qty','Expired','Harga Beli','Total'];title='Laporan Pembelian';data=transactionRowsFilteredCached_(APP.SHEETS.PEMBELIAN,'purchase',from,to,productId,true).map(r=>[r.Tanggal,r.NoFaktur,(productById[String(r.ProdukID)]||{}).NamaProduk||r.ProdukID,(supplierById[String(r.SupplierID)]||{}).Nama||r.SupplierID,r.NoBatch,num_(r.Qty),dateStr_(r.Expired),num_(r.HargaBeli),num_(r.Total)]);}
   else if(type==='finance'){
@@ -9457,7 +9506,7 @@ function importCell_(record,keys){
 
 /** Pemeriksaan awal impor tanpa mengubah database. */
 function previewProductTemplateImport(token,records){
-  requireSession_(token);checkPermission_(session_(token),'MASTER_EDIT');
+  const s=requireSession_(token);requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
   if(!Array.isArray(records)||!records.length)throw new Error('Data Excel kosong.');
   const masters={
     kategori:rows_(APP.SHEETS.KATEGORI).filter(x=>String(x.Status||'AKTIF').toUpperCase()!=='NONAKTIF'),
@@ -9481,7 +9530,7 @@ function previewProductTemplateImport(token,records){
 
 /** Membuat template Excel dengan contoh yang diambil dari master aktif; tidak mengarang master baru. */
 function downloadProductTemplate(token){
-  const s=requireSession_(token); checkPermission_(s,'MASTER_EDIT');
+  const s=requireSession_(token); requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
   const headers=['KodeProduk','Barcode','NamaProduk','Kategori','Satuan','JenisObat','HargaBeli','HargaJual','SifatHarga','StokMinimal','Rak','Status'];
   const categories=listMaster_(APP.SHEETS.KATEGORI),units=listMaster_(APP.SHEETS.SATUAN),racks=listMaster_(APP.SHEETS.RAK);
   const sample=[['OBT001','899000000001','Contoh Paracetamol 500 mg',categories[0]?.Nama||'',units[0]?.Nama||'','Bebas',1500,2500,'FLEKSIBEL',10,racks[0]?.Nama||'','AKTIF']];
@@ -9508,7 +9557,7 @@ function downloadProductTemplate(token){
 
 /** Impor produk; master baru hanya dibuat bila pengguna menyetujui createMissingMasters. */
 function uploadProductTemplate(token,records,options){
-  const s=requireSession_(token);checkPermission_(s,'MASTER_EDIT');
+  const s=requireSession_(token);requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
   if(!Array.isArray(records)||!records.length)throw new Error('Data Excel kosong.');
   options=options||{};
   const createMissing=options.createMissingMasters===true;
@@ -9863,7 +9912,8 @@ function processDataArchive_(source){
 function getArchivedTransactionsPage(token, type, page, pageSize, filters){
   const s=requireSession_(token),map={sales:'ARSIP_PENJUALAN',purchase:'ARSIP_PEMBELIAN',salesReturn:'ARSIP_RETUR_PENJUALAN',purchaseReturn:'ARSIP_RETUR_PEMBELIAN',opname:'ARSIP_STOK_OPNAME'};
   const name=map[type];if(!name)throw new Error('Jenis arsip tidak dikenal.');
-  if(type==='sales')checkPermission_(s,'SALES');else checkPermission_(s,type==='purchase'||type==='purchaseReturn'?'PURCHASE':'MASTER_EDIT');
+  const archiveFeatures={sales:['penjualan','reportPenjualan'],purchase:['pembelian','reportPembelian'],salesReturn:['returJual','penjualan','reportRetur'],purchaseReturn:['returBeli','pembelian','reportRetur'],opname:['opname','stok']}[type];
+  requireFeatureAccess_(s,archiveFeatures,'Anda tidak memiliki hak akses arsip transaksi ini.');
   const sh=db_().getSheetByName(name);if(!sh||sh.getLastRow()<2)return {rows:[],total:0,page:1,pageSize:25,totalPages:1};
   const headers=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0].map(String),all=sh.getRange(2,1,sh.getLastRow()-1,headers.length).getValues(),f=filters||{};
   const ix={};headers.forEach((h,i)=>ix[h]=i);
@@ -13273,7 +13323,7 @@ function runPwaTransactionEvidenceRecoveryPureVerificationV1_0_0_() {
 function getBarcodeProductFast(token,barcode){
   // A2/B3: detailed server-side timings. No barcode/token is written to logs.
   var started=Date.now(),marks={},t=Date.now();
-  var session=requireSession_(token);checkPermission_(session,'SALES');
+  var session=requireSession_(token);requireFeatureAccess_(session,'kasir','Anda tidak memiliki hak akses Menu Kasir.');
   marks.authMs=Date.now()-t;
   var wanted=productLookupKey_(barcode);
   if(!wanted||wanted.length>128)throw new Error('Barcode tidak valid.');

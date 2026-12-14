@@ -30,7 +30,45 @@ import type {
   Supplier,
 } from '../types/apotek';
 
-const DEFAULT_ROLE_FEATURES: Record<'KASIR' | 'PEMBELIAN' | 'GUDANG', string[]> = {
+const RBAC_ROLES = ['APOTEKER', 'KASIR', 'PEMBELIAN', 'GUDANG'] as const;
+type RbacRoleKey = (typeof RBAC_ROLES)[number];
+
+const DEFAULT_ROLE_FEATURES: Record<RbacRoleKey, string[]> = {
+  APOTEKER: [
+    'dashboard',
+    'kasir',
+    'kasirRecentActions',
+    'penjualan',
+    'salesDetailAction',
+    'salesKebabAction',
+    'returJual',
+    'stok',
+    'stokKebabAction',
+    'opname',
+    'kartuStok',
+    'kartuStokKebabAction',
+    'rencana',
+    'pesanan',
+    'pembelian',
+    'returBeli',
+    'produk',
+    'kategori',
+    'satuan',
+    'rak',
+    'supplier',
+    'laporan',
+    'reportKartuStok',
+    'reportLabaRugi',
+    'reportPembelian',
+    'reportPenjualan',
+    'reportPersediaan',
+    'reportStokNegatif',
+    'reportStokKadaluarsa',
+    'reportRetur',
+    'reportPriceHistory',
+    'profilApotek',
+    'printerStruk',
+  ],
   KASIR: [
     'dashboard',
     'kasir',
@@ -109,8 +147,10 @@ function addDaysInputDate(daysOffset: number): string {
 export const MasterDataPage: React.FC<{
   mode: 'produk' | 'kategori' | 'satuan' | 'rak' | 'supplier' | 'users';
 }> = ({mode}) => {
-  const {user, data, showToast, askConfirm, refreshBootstrap, refreshFeatureAccess} = useApotek();
+  const {user, data, hasFeature, showToast, askConfirm, refreshBootstrap, refreshFeatureAccess} =
+    useApotek();
   const isAdmin = String(user?.role || '').toUpperCase() === 'ADMIN';
+  const canManageUsers = isAdmin || hasFeature('users');
   const isNonOwnerAdmin = isAdmin && !user?.isLicenseOwner;
 
   // Produk paginated state
@@ -187,6 +227,7 @@ export const MasterDataPage: React.FC<{
   const [rbacOpen, setRbacOpen] = useState(false);
   const [rbacConfig, setRbacConfig] = useState<FeatureAccessConfig | null>(null);
   const [rbacSaving, setRbacSaving] = useState(false);
+  const [rbacSearch, setRbacSearch] = useState('');
 
   const [myLicense, setMyLicense] = useState<MyLicenseInfo | null>(null);
   const [delegatedUsers, setDelegatedUsers] = useState<LicenseRecord[]>([]);
@@ -894,6 +935,7 @@ export const MasterDataPage: React.FC<{
   };
 
   const openRbacModal = async () => {
+    setRbacSearch('');
     setRbacOpen(true);
     try {
       const cfg = await apotekApi.call<FeatureAccessConfig>('getFeatureAccess');
@@ -904,7 +946,7 @@ export const MasterDataPage: React.FC<{
     }
   };
 
-  const toggleRbacFeature = (roleKey: 'KASIR' | 'PEMBELIAN' | 'GUDANG', featKey: string) => {
+  const toggleRbacFeature = (roleKey: RbacRoleKey, featKey: string) => {
     if (!rbacConfig) return;
     const current = rbacConfig.roles[roleKey] || [];
     const next = current.includes(featKey)
@@ -916,18 +958,32 @@ export const MasterDataPage: React.FC<{
     });
   };
 
+  const toggleAllRbacForRole = (roleKey: RbacRoleKey) => {
+    if (!rbacConfig) return;
+    const allKeys = Object.keys(rbacConfig.features || {});
+    const current = rbacConfig.roles[roleKey] || [];
+    const allSelected = allKeys.length > 0 && allKeys.every((k) => current.includes(k));
+    setRbacConfig({
+      ...rbacConfig,
+      roles: {...rbacConfig.roles, [roleKey]: allSelected ? [] : allKeys},
+    });
+  };
+
   const saveRbac = async () => {
     if (!rbacConfig) return;
     setRbacSaving(true);
     try {
-      await apotekApi.call('saveFeatureAccess', {
-        roles: {
-          KASIR: rbacConfig.roles.KASIR || [],
-          PEMBELIAN: rbacConfig.roles.PEMBELIAN || [],
-          GUDANG: rbacConfig.roles.GUDANG || [],
+      const rolesPayload = RBAC_ROLES.reduce(
+        (acc, roleKey) => {
+          acc[roleKey] = rbacConfig.roles[roleKey] || [];
+          return acc;
         },
+        {} as Record<RbacRoleKey, string[]>,
+      );
+      await apotekApi.call('saveFeatureAccess', {
+        roles: rolesPayload,
       });
-      showToast('Konfigurasi hak akses peran berhasil disimpan.');
+      showToast('Konfigurasi hak akses peran berhasil disimpan dan diterapkan di server.');
       setRbacOpen(false);
       await refreshFeatureAccess();
     } catch (err) {
@@ -1589,33 +1645,33 @@ export const MasterDataPage: React.FC<{
                 />
               </div>
               {isAdmin && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void openRbacModal()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
-                  >
-                    <Shield className="h-3.5 w-3.5 text-cyan-700" />
-                    <span>Manajemen Akses</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setUserModal({
-                        Username: '',
-                        Nama: '',
-                        Email: '',
-                        Role: 'KASIR',
-                        Status: 'AKTIF',
-                        Password: '',
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Tambah Pengguna</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() => void openRbacModal()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                >
+                  <Shield className="h-3.5 w-3.5 text-cyan-700" />
+                  <span>Manajemen Akses</span>
+                </button>
+              )}
+              {canManageUsers && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setUserModal({
+                      Username: '',
+                      Nama: '',
+                      Email: '',
+                      Role: 'KASIR',
+                      Status: 'AKTIF',
+                      Password: '',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tambah Pengguna</span>
+                </button>
               )}
             </div>
           </div>
@@ -1629,7 +1685,7 @@ export const MasterDataPage: React.FC<{
                   <th className="py-2.5 pr-3 font-semibold">Email</th>
                   <th className="py-2.5 pr-3 font-semibold">Peran</th>
                   <th className="py-2.5 pr-3 font-semibold">Status</th>
-                  {isAdmin && <th className="py-2.5 text-right font-semibold">Aksi</th>}
+                  {canManageUsers && <th className="py-2.5 text-right font-semibold">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1642,69 +1698,81 @@ export const MasterDataPage: React.FC<{
                 ) : users.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-500">
-                      Data pengguna tidak ditemukan atau hanya dapat diakses oleh Admin.
+                      Data pengguna tidak ditemukan atau Anda tidak memiliki hak akses.
                     </td>
                   </tr>
                 ) : (
-                  users.map((u) => (
-                    <tr key={String(u.ID)}>
-                      <td className="py-2.5 pr-3 font-mono">{u.Username || '-'}</td>
-                      <td className="py-2.5 pr-3 font-semibold">{u.Nama}</td>
-                      <td className="py-2.5 pr-3">{u.Email}</td>
-                      <td className="py-2.5 pr-3 font-mono font-semibold">{u.Role}</td>
-                      <td className="py-2.5 pr-3">
-                        <span
-                          className={`font-semibold ${
-                            String(u.Status || 'AKTIF').toUpperCase() === 'AKTIF'
-                              ? 'text-emerald-600'
-                              : 'text-rose-600'
-                          }`}
-                        >
-                          {u.Status || 'AKTIF'}
-                        </span>
-                      </td>
-                      {isAdmin && (
-                        <td className="py-2.5 text-right">
-                          <div className="inline-flex gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setUserModal({
-                                  ID: u.ID,
-                                  Username: u.Username || '',
-                                  Nama: u.Nama,
-                                  Email: u.Email,
-                                  Role: u.Role,
-                                  Status: u.Status || 'AKTIF',
-                                  Password: '',
-                                })
-                              }
-                              title="Edit Pengguna"
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void toggleUserStatus(u)}
-                              title="Ubah Status Aktif"
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
-                            >
-                              <Power className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteManagedUser(u)}
-                              title="Hapus Pengguna Permanen"
-                              className="rounded-lg border border-rose-200 p-1.5 text-rose-600 dark:border-rose-900"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                  users.map((u) => {
+                    const isTargetAdmin = String(u.Role || '').toUpperCase() === 'ADMIN';
+                    const canMutateRow = isAdmin || !isTargetAdmin;
+                    return (
+                      <tr key={String(u.ID)}>
+                        <td className="py-2.5 pr-3 font-mono">{u.Username || '-'}</td>
+                        <td className="py-2.5 pr-3 font-semibold">{u.Nama}</td>
+                        <td className="py-2.5 pr-3">{u.Email}</td>
+                        <td className="py-2.5 pr-3 font-mono font-semibold">{u.Role}</td>
+                        <td className="py-2.5 pr-3">
+                          <span
+                            className={`font-semibold ${
+                              String(u.Status || 'AKTIF').toUpperCase() === 'AKTIF'
+                                ? 'text-emerald-600'
+                                : 'text-rose-600'
+                            }`}
+                          >
+                            {u.Status || 'AKTIF'}
+                          </span>
                         </td>
-                      )}
-                    </tr>
-                  ))
+                        {canManageUsers && (
+                          <td className="py-2.5 text-right">
+                            {canMutateRow ? (
+                              <div className="inline-flex gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setUserModal({
+                                      ID: u.ID,
+                                      Username: u.Username || '',
+                                      Nama: u.Nama,
+                                      Email: u.Email,
+                                      Role: u.Role,
+                                      Status: u.Status || 'AKTIF',
+                                      Password: '',
+                                    })
+                                  }
+                                  title="Edit Pengguna"
+                                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleUserStatus(u)}
+                                  title="Ubah Status Aktif"
+                                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700"
+                                >
+                                  <Power className="h-3.5 w-3.5" />
+                                </button>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteManagedUser(u)}
+                                    title="Hapus Pengguna Permanen"
+                                    className="rounded-lg border border-rose-200 p-1.5 text-rose-600 dark:border-rose-900"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] font-medium text-slate-400">
+                                Dilindungi Admin
+                              </span>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1864,7 +1932,8 @@ export const MasterDataPage: React.FC<{
                       onChange={(e) => setUserModal({...userModal, Role: e.target.value})}
                       className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-800"
                     >
-                      <option value="ADMIN">ADMIN</option>
+                      {isAdmin && <option value="ADMIN">ADMIN</option>}
+                      <option value="APOTEKER">APOTEKER</option>
                       <option value="KASIR">KASIR</option>
                       <option value="PEMBELIAN">PEMBELIAN</option>
                       <option value="GUDANG">GUDANG</option>
@@ -1926,41 +1995,88 @@ export const MasterDataPage: React.FC<{
 
         {rbacOpen && rbacConfig && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-            <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-                <h3 className="text-base font-bold">Manajemen Hak Akses Fitur per Peran</h3>
+                <div>
+                  <h3 className="text-base font-bold">Manajemen Hak Akses Fitur per Peran</h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Perubahan centang langsung menyinkronkan izin tampilan aplikasi dan validasi API
+                    server. Peran ADMIN selalu memiliki akses penuh.
+                  </p>
+                </div>
                 <button type="button" onClick={() => setRbacOpen(false)} className="text-slate-400">
                   <X className="h-4 w-4" />
                 </button>
+              </div>
+              <div className="border-b border-slate-100 px-6 py-3 dark:border-slate-800">
+                <div className="relative max-w-sm">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={rbacSearch}
+                    onChange={(e) => setRbacSearch(e.target.value)}
+                    placeholder="Cari nama fitur atau kode izin..."
+                    className="w-full rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
               </div>
               <div className="overflow-y-auto p-6">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                     <tr>
                       <th className="py-2 pr-3 font-semibold">Fitur / Menu</th>
-                      <th className="py-2 text-center font-semibold">KASIR</th>
-                      <th className="py-2 text-center font-semibold">PEMBELIAN</th>
-                      <th className="py-2 text-center font-semibold">GUDANG</th>
+                      {RBAC_ROLES.map((r) => {
+                        const totalFeat = Object.keys(rbacConfig.features || {}).length;
+                        const activeCount = (rbacConfig.roles[r] || []).length;
+                        return (
+                          <th key={r} className="px-2 py-2 text-center font-semibold">
+                            <div>{r}</div>
+                            <div className="mt-0.5 flex items-center justify-center gap-1.5 text-[10px] font-normal text-slate-400">
+                              <span>
+                                {activeCount}/{totalFeat}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleAllRbacForRole(r)}
+                                className="font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
+                              >
+                                {totalFeat > 0 && activeCount >= totalFeat ? 'Kosongkan' : 'Semua'}
+                              </button>
+                            </div>
+                          </th>
+                        );
+                      })}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {Object.entries(rbacConfig.features || {}).map(([featKey, label]) => (
-                      <tr key={featKey}>
-                        <td className="py-2 pr-3 font-medium">
-                          {label}{' '}
-                          <span className="font-mono text-[10px] text-slate-400">({featKey})</span>
-                        </td>
-                        {(['KASIR', 'PEMBELIAN', 'GUDANG'] as const).map((r) => (
-                          <td key={r} className="py-2 text-center">
-                            <input
-                              type="checkbox"
-                              checked={(rbacConfig.roles[r] || []).includes(featKey)}
-                              onChange={() => toggleRbacFeature(r, featKey)}
-                            />
+                    {Object.entries(rbacConfig.features || {})
+                      .filter(([featKey, label]) => {
+                        const q = rbacSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          featKey.toLowerCase().includes(q) ||
+                          String(label || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .map(([featKey, label]) => (
+                        <tr key={featKey}>
+                          <td className="py-2 pr-3 font-medium">
+                            {label}{' '}
+                            <span className="font-mono text-[10px] text-slate-400">
+                              ({featKey})
+                            </span>
                           </td>
-                        ))}
-                      </tr>
-                    ))}
+                          {RBAC_ROLES.map((r) => (
+                            <td key={r} className="py-2 text-center">
+                              <input
+                                type="checkbox"
+                                checked={(rbacConfig.roles[r] || []).includes(featKey)}
+                                onChange={() => toggleRbacFeature(r, featKey)}
+                              />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
                   </tbody>
                 </table>
               </div>

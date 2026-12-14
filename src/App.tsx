@@ -32,13 +32,7 @@ const OWNER_PAGES = new Set<AppPageId>([
   'dataArchiving',
 ]);
 
-const ADMIN_ONLY_PAGES = new Set<AppPageId>([
-  'users',
-  'pengaturan',
-  'auditLog',
-  'backupRestore',
-  'hostingModular',
-]);
+const ADMIN_ONLY_PAGES = new Set<AppPageId>(['hostingModular']);
 
 const ApotekWorkspace: React.FC = () => {
   const {
@@ -117,8 +111,8 @@ const ApotekWorkspace: React.FC = () => {
       activePage !== 'panduan'
     ) {
       const allowed =
-        activePage === 'kasir' && role === 'GUDANG'
-          ? hasFeature('kasirRecent')
+        activePage === 'kasir'
+          ? hasFeature('kasir') || hasFeature('kasirRecent')
           : hasFeature(activePage);
       if (!allowed) {
         return (

@@ -133,7 +133,7 @@ export const KasirPage: React.FC = () => {
   } = useApotek();
 
   const role = String(user?.role || '').toUpperCase();
-  const isGudangViewOnly = role === 'GUDANG';
+  const isGudangViewOnly = role !== 'ADMIN' && !hasFeature('kasir');
   const canShowRecentActions = hasFeature('kasirRecentActions');
 
   const draftKey = useMemo(

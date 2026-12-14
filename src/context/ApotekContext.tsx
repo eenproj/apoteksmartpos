@@ -532,9 +532,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         void refreshNotifications();
         void refreshBranding();
         void refreshSidebarCounts();
-        if (!featureAccessReadyRef.current) {
-          void refreshFeatureAccess();
-        }
+        void refreshFeatureAccess();
         if (!profileStatusLoadedRef.current) {
           void refreshProfileStatus();
         }
@@ -836,10 +834,10 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     };
   }, [isAuthenticated, isOnline, isBootstrapping, refreshBootstrap]);
 
-  // Real-time sales notification feed polling for GUDANG role
+  // Real-time sales notification feed polling for authorized roles
   useEffect(() => {
     const role = String(user?.role || '').toUpperCase();
-    if (!isAuthenticated || !isOnline || role !== 'GUDANG' || !hasFeature('kasirSaleNotify')) {
+    if (!isAuthenticated || !isOnline || role === 'ADMIN' || !hasFeature('kasirSaleNotify')) {
       saleNotifyCursorRef.current = '';
       return;
     }
