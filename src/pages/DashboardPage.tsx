@@ -1,15 +1,22 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   ChevronLeft,
   ChevronRight,
   Download,
+  RefreshCw,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
+import {
+  buildChartRevisionToken,
+  buildDashboardScope,
+  getCachedDashboardChart,
+  setCachedDashboardChart,
+} from '../services/dashboardCache';
 import {
   exportRowsToCsv,
   formatNumberID,
@@ -253,16 +260,38 @@ const DualBarChart: React.FC<{
 };
 
 export const DashboardPage: React.FC = () => {
-  const {data, notifications, openStockWithPreset, setActivePage} = useApotek();
+  const {data, user, isDashboardSyncing, notifications, openStockWithPreset, setActivePage} =
+    useApotek();
+
+  const chartScope = useMemo(() => buildDashboardScope(user || data?.user), [user, data?.user]);
+  const chartRevToken = useMemo(
+    () => buildChartRevisionToken(data?.dataRevision),
+    [data?.dataRevision],
+  );
+  const embeddedDefaultChart = data?.dashboard?.defaultChart || null;
+
+  const resolveInstantChart = useCallback(
+    (mode: ChartMode, offset: number): ChartResponse | null => {
+      if (mode === 'monthly' && offset === 0 && embeddedDefaultChart) {
+        return embeddedDefaultChart;
+      }
+      return getCachedDashboardChart(chartScope, chartRevToken, mode, offset);
+    },
+    [chartScope, chartRevToken, embeddedDefaultChart],
+  );
 
   const [moneyMode, setMoneyMode] = useState<ChartMode>('monthly');
   const [moneyOffset, setMoneyOffset] = useState(0);
-  const [moneyData, setMoneyData] = useState<ChartResponse | null>(null);
+  const [moneyData, setMoneyData] = useState<ChartResponse | null>(() =>
+    resolveInstantChart('monthly', 0),
+  );
   const [moneyLoading, setMoneyLoading] = useState(false);
 
   const [activityMode, setActivityMode] = useState<ChartMode>('monthly');
   const [activityOffset, setActivityOffset] = useState(0);
-  const [activityData, setActivityData] = useState<ChartResponse | null>(null);
+  const [activityData, setActivityData] = useState<ChartResponse | null>(() =>
+    resolveInstantChart('monthly', 0),
+  );
   const [activityLoading, setActivityLoading] = useState(false);
 
   const [stockPage, setStockPage] = useState(1);
@@ -270,10 +299,25 @@ export const DashboardPage: React.FC = () => {
 
   const loadChart = useCallback(
     async (kind: 'money' | 'activity', mode: ChartMode, offset: number) => {
+      const instant = resolveInstantChart(mode, offset);
+      if (instant) {
+        if (kind === 'money') {
+          setMoneyData(instant);
+          setMoneyLoading(false);
+        } else {
+          setActivityData(instant);
+          setActivityLoading(false);
+        }
+        return;
+      }
+
       if (kind === 'money') setMoneyLoading(true);
       else setActivityLoading(true);
       try {
         const res = await apotekApi.call<ChartResponse>('getDashboardChart', mode, offset);
+        if (res) {
+          setCachedDashboardChart(chartScope, chartRevToken, mode, offset, res);
+        }
         if (kind === 'money') setMoneyData(res);
         else setActivityData(res);
       } catch {
@@ -283,7 +327,7 @@ export const DashboardPage: React.FC = () => {
         else setActivityLoading(false);
       }
     },
-    [],
+    [chartRevToken, chartScope, resolveInstantChart],
   );
 
   useEffect(() => {
@@ -311,14 +355,20 @@ export const DashboardPage: React.FC = () => {
           <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
             Ringkasan Operasional Apotek
           </h1>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Pantau penjualan, profit, dan status batch persediaan secara langsung.
-          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span>Pantau penjualan, profit, dan status batch persediaan secara langsung.</span>
+            {isDashboardSyncing && (
+              <span className="inline-flex items-center gap-1 text-cyan-700 dark:text-cyan-400">
+                <RefreshCw className="h-3 w-3 animate-spin" />
+                <span>Menyinkronkan data terbaru...</span>
+              </span>
+            )}
+          </div>
         </div>
         <button
           type="button"
           onClick={() => setActivePage('kasir')}
-          className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white whitespace-nowrap hover:bg-cyan-800"
+          className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800"
         >
           <span>Buka Menu Kasir</span>
           <ArrowRight className="h-3.5 w-3.5" />

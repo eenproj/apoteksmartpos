@@ -41,6 +41,7 @@ const ApotekWorkspace: React.FC = () => {
     activePage,
     profileComplete,
     user,
+    data,
     hasFeature,
     featureAccessReady,
   } = useApotek();
@@ -54,7 +55,7 @@ const ApotekWorkspace: React.FC = () => {
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
 
   const renderPage = () => {
-    if (isBootstrapping && activePage === 'dashboard') {
+    if (isBootstrapping && activePage === 'dashboard' && !data?.dashboard) {
       return (
         <div className="space-y-4">
           <div className="h-8 w-56 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />

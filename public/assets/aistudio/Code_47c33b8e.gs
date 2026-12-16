@@ -2129,6 +2129,80 @@ function bootstrapShell(token) {
     dataRevision: getDataRevision_()
   };
 }
+function pendingOrdersCountCached_() {
+  const cache = tenantCache_();
+  const rev = cacheDomainRevision_('plan') + '_' + transactionCacheRevision_('purchase');
+  const cKey = cacheKey_('plan', 'PENDING_PO_COUNT_V1_' + rev);
+  const hit = cache.get(cKey);
+  if (hit !== null && hit !== undefined && hit !== '') {
+    const n = Number(hit);
+    if (Number.isFinite(n)) return n;
+  }
+  let count = 0;
+  try {
+    const orders = rows_(APP.SHEETS.PESANAN);
+    const uniqueDipesan = new Set();
+    for (let i = 0; i < orders.length; i++) {
+      const o = orders[i];
+      if (String(o.Status || '').toUpperCase() === 'DIPESAN' && o.NoPesanan) {
+        uniqueDipesan.add(String(o.NoPesanan));
+      }
+    }
+    count = uniqueDipesan.size;
+    cache.put(cKey, String(count), 300);
+  } catch (e) {}
+  return count;
+}
+
+function getDashboardFastBundle(token) {
+  const s = requireSession_(token);
+  const role = String(s.role || '').toUpperCase();
+  const features = role === 'ADMIN' ? Object.keys(ACCESS_FEATURES) : Array.from(getRoleFeatureSet_(role));
+  const profileStatus = apotekProfileStatus_();
+  const pendingOrdersCount = hasFeatureAccess_(s, ['pesanan', 'pembelian', 'dashboard'])
+    ? pendingOrdersCountCached_()
+    : 0;
+  let notifications = { lowStock: [], lowStockCount: 0, expiring: [], expired: [] };
+  try { notifications = getNotificationsPayload_(); } catch (e) {}
+  let branding = null;
+  try { branding = getApotekBrandingPayload_(); } catch (e) {}
+  return {
+    user: safeUser_(s),
+    permissions: permissions_(s.role),
+    features: features,
+    profileComplete: profileStatus.complete,
+    profileMissing: profileStatus.missing,
+    pendingOrdersCount: pendingOrdersCount,
+    notifications: notifications,
+    branding: branding,
+    dashboard: dashboard_(s),
+    settings: { appName: getSetting_('APP_NAME') || 'APOTEK TRANSACTION SYSTEM' },
+    dataRevision: getDataRevision_()
+  };
+}
+
+function getMasterHydrationBundle(token) {
+  requireSession_(token);
+  const productIndex = productIndex_();
+  const sourceProducts = productIndex.list || [];
+  const stockSnapshot = bootstrapStockSnapshot_();
+  const products = new Array(sourceProducts.length);
+  for (let i = 0; i < sourceProducts.length; i++) {
+    const source = sourceProducts[i];
+    const product = Object.assign({}, source);
+    product.Stok = num_(stockSnapshot.stockByProduct[String(product.ID || '')] || 0);
+    products[i] = product;
+  }
+  const masterRows = masterRowsMany_([APP.SHEETS.KATEGORI, APP.SHEETS.SATUAN, APP.SHEETS.RAK, APP.SHEETS.SUPPLIER]);
+  const activeMaster = name => (masterRows[name] || []).filter(r => String(r.Status || 'AKTIF') === 'AKTIF');
+  const kategori = activeMaster(APP.SHEETS.KATEGORI), satuan = activeMaster(APP.SHEETS.SATUAN);
+  const rak = activeMaster(APP.SHEETS.RAK), supplier = activeMaster(APP.SHEETS.SUPPLIER);
+  return {
+    master: { kategori, satuan, rak, supplier, produk: products },
+    dataRevision: getDataRevision_()
+  };
+}
+
 function bootstrapStartupBundle(token) {
   const s = requireSession_(token);
   const productIndex = productIndex_();
@@ -2150,19 +2224,9 @@ function bootstrapStartupBundle(token) {
   const role = String(s.role || '').toUpperCase();
   const features = role === 'ADMIN' ? Object.keys(ACCESS_FEATURES) : Array.from(getRoleFeatureSet_(role));
   const profileStatus = apotekProfileStatus_();
-  let pendingOrdersCount = 0;
-  if (hasFeatureAccess_(s, ['pesanan', 'pembelian', 'dashboard'])) {
-    try {
-      const orders = rows_(APP.SHEETS.PESANAN);
-      const uniqueDipesan = new Set();
-      orders.forEach(o => {
-        if (String(o.Status || '').toUpperCase() === 'DIPESAN' && o.NoPesanan) {
-          uniqueDipesan.add(String(o.NoPesanan));
-        }
-      });
-      pendingOrdersCount = uniqueDipesan.size;
-    } catch (e) {}
-  }
+  const pendingOrdersCount = hasFeatureAccess_(s, ['pesanan', 'pembelian', 'dashboard'])
+    ? pendingOrdersCountCached_()
+    : 0;
   let notifications = { lowStock: [], lowStockCount: 0, expiring: [], expired: [] };
   try { notifications = getNotificationsPayload_(); } catch (e) {}
   let branding = null;
@@ -4173,18 +4237,33 @@ function getSalesNotificationFeed(token,cursor){
 
 /* ========================= DASHBOARD CHART ========================= */
 
-function getDashboardChart(token, mode, offset) {
-  requireSession_(token);
+function dashboardChartPayload_(mode, offset) {
   mode = String(mode || 'monthly').toLowerCase();
   if (!['weekly','monthly','yearly'].includes(mode)) mode = 'monthly';
   offset = Number(offset || 0);
   if (!Number.isFinite(offset)) offset = 0;
   offset = Math.trunc(offset);
 
-  const sales = transactionRowsCached_(APP.SHEETS.PENJUALAN,'sales').filter(r => String(r.Status||'').toUpperCase() === 'POSTED');
-  const purchases = transactionRowsCached_(APP.SHEETS.PEMBELIAN,'purchase').filter(r => String(r.Status||'').toUpperCase() === 'POSTED');
   const tz = Session.getScriptTimeZone() || 'Asia/Jakarta';
   const now = new Date();
+  const todayKey = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  const cache = tenantCache_();
+  const chartRevKey = [
+    mode,
+    offset,
+    todayKey,
+    transactionCacheRevision_('sales'),
+    transactionCacheRevision_('purchase'),
+    cacheDomainRevision_('archive')
+  ].join('_');
+  const chartCacheKey = cacheKey_('dashboard', 'CHART_V1_' + chartRevKey);
+  const chartHit = cache.get(chartCacheKey);
+  if (chartHit) {
+    try { return JSON.parse(chartHit); } catch (e) {}
+  }
+
+  const sales = transactionRowsCached_(APP.SHEETS.PENJUALAN,'sales').filter(r => String(r.Status||'').toUpperCase() === 'POSTED');
+  const purchases = transactionRowsCached_(APP.SHEETS.PEMBELIAN,'purchase').filter(r => String(r.Status||'').toUpperCase() === 'POSTED');
   const periods = [];
 
   const bulanPendek = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
@@ -4229,9 +4308,21 @@ function getDashboardChart(token, mode, offset) {
     }
   }
 
+  const stampCache = Object.create(null);
   function stamp(v) {
-    const d = parseDate_(v);
-    return d ? new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() : NaN;
+    const raw = String(v || '');
+    if (!raw) return NaN;
+    if (stampCache[raw] !== undefined) return stampCache[raw];
+    let t = NaN;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+    if (m) {
+      t = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+    } else {
+      const d = parseDate_(v);
+      t = d ? new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() : NaN;
+    }
+    stampCache[raw] = t;
+    return t;
   }
   // Satu lintasan transaksi untuk seluruh periode; hindari filter array 24 kali.
   const periodByKey={};
@@ -4244,7 +4335,7 @@ function getDashboardChart(token, mode, offset) {
   const data=periods.map((p,i)=>({label:p.label,title:p.title,penjualan:salesAgg[i].value,pembelian:purchaseAgg[i].value,transaksiPenjualan:salesAgg[i].count,transaksiPembelian:purchaseAgg[i].count}));
 
   const first = periods[0], last = periods[periods.length-1];
-  return {
+  const payload = {
     ok:true, mode, offset,
     title: mode === 'weekly'
       ? 'Mingguan: '+first.title+' – '+last.title
@@ -4253,6 +4344,16 @@ function getDashboardChart(token, mode, offset) {
         : 'Bulanan: '+bulanLengkap[new Date(now.getFullYear(), now.getMonth() + offset * 12, 1).getMonth()]+' '+new Date(now.getFullYear(), now.getMonth() + offset * 12, 1).getFullYear(),
     data
   };
+  try {
+    const packed = JSON.stringify(payload);
+    if (packed.length < 95000) cache.put(chartCacheKey, packed, 300);
+  } catch (e) {}
+  return payload;
+}
+
+function getDashboardChart(token, mode, offset) {
+  requireSession_(token);
+  return dashboardChartPayload_(mode, offset);
 }
 
 /* ========================= DASHBOARD ========================= */
@@ -4340,54 +4441,89 @@ function invalidateDashboardAggregate_(){
 function dashboard_(s, snapshot) {
   snapshot = snapshot || {};
   const agg = dashboardTransactionAggregate_();
-  const products = snapshot.productsAreActive
-    ? (snapshot.products || [])
-    : (snapshot.products || rows_(APP.SHEETS.PRODUK)).filter(r => String(r.Status || 'AKTIF').toUpperCase() === 'AKTIF');
-
-  // Bootstrap sudah menyiapkan indeks stok dan metrik expiry dalam satu lintasan.
-  // Pemanggilan getDashboard() mandiri tetap membangun snapshot aktual di sini.
-  let stockMap = snapshot.stockByProduct;
-  let near = Number(snapshot.near || 0), expired = Number(snapshot.expired || 0);
-  if (!stockMap) {
-    const batches = snapshot.batches || rows_(APP.SHEETS.BATCH);
-    stockMap = Object.create(null);
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    near = 0; expired = 0;
-    for (let i = 0; i < batches.length; i++) {
-      const b = batches[i], pid = String(b.ProdukID || ''), qty = num_(b.Qty);
-      if (pid) stockMap[pid] = (stockMap[pid] || 0) + qty;
-      if (qty <= 0) continue;
-      const exp = parseDate_(b.Expired);
-      if (exp) {
-        const days = Math.ceil((exp - today) / 86400000);
-        if (days < 0) expired += qty;
-        else if (days < 90) near += qty;
-      }
-    }
-  }
-
+  let productNames = null;
+  let totalJenis = 0;
+  let totalStock = 0;
   let negative = 0;
-  const productNames = Object.create(null);
-  for (let i = 0; i < products.length; i++) {
-    const p = products[i], pid = String(p.ID || '');
-    if (pid) productNames[pid] = p.NamaProduk || pid;
-    const qty = num_(stockMap[pid] || 0), min = num_(p.StokMinimal || 0);
-    if (qty !== 0 && qty < min) negative++;
+  let near = Number(snapshot.near || 0);
+  let expired = Number(snapshot.expired || 0);
+
+  if (snapshot.productsAreActive && snapshot.stockByProduct) {
+    const products = snapshot.products || [];
+    const stockMap = snapshot.stockByProduct;
+    productNames = Object.create(null);
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i], pid = String(p.ID || '');
+      if (pid) productNames[pid] = p.NamaProduk || pid;
+      const qty = num_(stockMap[pid] || 0), min = num_(p.StokMinimal || 0);
+      if (qty !== 0 && qty < min) negative++;
+    }
+    totalJenis = products.length;
+    totalStock = snapshot.totalStock !== undefined
+      ? num_(snapshot.totalStock)
+      : Object.keys(stockMap).reduce((sum, k) => sum + num_(stockMap[k]), 0);
+  } else {
+    const cache = tenantCache_();
+    const pRev = productCacheRevision_();
+    const sRev = cacheDomainRevision_('stock');
+    const cKey = cacheKey_('dashboard', 'PROD_SNAP_V2_' + pRev + '_' + sRev + '_' + today_());
+    let prodSnap = null;
+    const hit = cache.get(cKey);
+    if (hit) {
+      try { prodSnap = JSON.parse(hit); } catch (e) {}
+    }
+    if (!prodSnap) {
+      const allProducts = productIndex_().list || [];
+      const activeProducts = [];
+      for (let i = 0; i < allProducts.length; i++) {
+        const p = allProducts[i];
+        if (String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF') activeProducts.push(p);
+      }
+      const stockSnap = bootstrapStockSnapshot_();
+      const stockMap = stockSnap.stockByProduct;
+      const names = Object.create(null);
+      let negCount = 0;
+      for (let i = 0; i < activeProducts.length; i++) {
+        const p = activeProducts[i], pid = String(p.ID || '');
+        if (pid) names[pid] = p.NamaProduk || pid;
+        const qty = num_(stockMap[pid] || 0), min = num_(p.StokMinimal || 0);
+        if (qty !== 0 && qty < min) negCount++;
+      }
+      prodSnap = {
+        productNames: names,
+        totalJenis: activeProducts.length,
+        totalStock: stockSnap.totalStock,
+        negative: negCount,
+        near: stockSnap.near,
+        expired: stockSnap.expired
+      };
+      try {
+        const packed = JSON.stringify(prodSnap);
+        if (packed.length < 95000) cache.put(cKey, packed, 180);
+      } catch (e) {}
+    }
+    productNames = prodSnap.productNames || Object.create(null);
+    totalJenis = num_(prodSnap.totalJenis);
+    totalStock = num_(prodSnap.totalStock);
+    negative = num_(prodSnap.negative);
+    near = num_(prodSnap.near);
+    expired = num_(prodSnap.expired);
   }
-  const totalStock = snapshot.totalStock !== undefined
-    ? num_(snapshot.totalStock)
-    : Object.keys(stockMap).reduce((sum, k) => sum + num_(stockMap[k]), 0);
+
   const topProducts = (agg.topQty || []).map(x => ({ nama: productNames[String(x[0])] || x[0], qty: x[1] }));
   const topCustomers = (agg.topCustomers || []).map(x => ({ nama: x[0], total: x[1] }));
+  let defaultChart = null;
+  try { defaultChart = dashboardChartPayload_('monthly', 0); } catch (e) {}
+
   return {
     cards: {
       totalSales: agg.totalSales, totalSalesCurrentWeek:agg.totalSalesCurrentWeek,
       totalSalesPreviousWeek:agg.totalSalesPreviousWeek, totalPurch: agg.totalPurch,
       totalReturSales: agg.totalReturSales, totalReturPurch: agg.totalReturPurch,
-      totalJenis: products.length, totalProduk: totalStock, profit: agg.profit,
+      totalJenis, totalProduk: totalStock, profit: agg.profit,
       negative, near, expired
     },
-    trend: agg.trend, topProducts, topCustomers
+    trend: agg.trend, topProducts, topCustomers, defaultChart
   };
 }
 
@@ -7888,7 +8024,7 @@ function terbilangRupiah_(n){
 }
 
 function invoke(fn,args){
-  const allowed=['login','logout','getSession','getInitialData','getInventory','getInventoryControlAnalysis','saveInventoryControlConfig','applyInventoryControlRecommendations','createPurchasePlansFromRecommendations','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','getPurchasePriceSummary','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getStockCardPage','getStockMutationSummary','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
+  const allowed=['login','logout','getSession','getInitialData','getDashboardFastBundle','getMasterHydrationBundle','getInventory','getInventoryControlAnalysis','saveInventoryControlConfig','applyInventoryControlRecommendations','createPurchasePlansFromRecommendations','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','getPurchasePriceSummary','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getStockCardPage','getStockMutationSummary','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
   if(allowed.indexOf(String(fn))<0)throw new Error('Fungsi tidak diizinkan: '+fn);
   const f=globalThis[fn];
   if(typeof f!=='function')throw new Error('Backend function tidak ditemukan: '+fn);
@@ -12492,6 +12628,8 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "getConfig",
   "getDashboard",
   "getDashboardChart",
+  "getDashboardFastBundle",
+  "getMasterHydrationBundle",
   "getDataArchiveStatus",
   "getDataArchiveStatusForTenants",
   "getDataRevision",

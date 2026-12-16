@@ -38,7 +38,9 @@ export interface UserSession {
   nama: string;
   email: string;
   role: string;
+  tenantId?: string;
   tenantCode?: string;
+  tenantName?: string;
   isLicenseOwner?: boolean;
 }
 
@@ -154,6 +156,7 @@ export interface DashboardPayload {
   cards: DashboardCards;
   topProducts: Array<{nama: string; qty: number}>;
   topCustomers: Array<{nama: string; total: number}>;
+  defaultChart?: ChartResponse | null;
 }
 
 export interface ChartSeriesPoint {

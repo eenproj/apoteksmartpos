@@ -86,6 +86,8 @@ const READ_METHODS = new Set([
   'getBootstrapProductsPage',
   'getDashboard',
   'getDashboardChart',
+  'getDashboardFastBundle',
+  'getMasterHydrationBundle',
   'getNotifications',
   'getPurchaseOrderOptions',
   'getPurchasePlanOptions',
@@ -152,6 +154,14 @@ const STATIC_CACHE_POLICIES: Record<string, ReadCachePolicy> = {
   bootstrapStartupBundle: {
     domains: ['master', 'product', 'masterProduct', 'stock', 'dashboard', 'plan', 'global'],
     ttlMs: 45_000,
+  },
+  getDashboardFastBundle: {
+    domains: ['stock', 'dashboard', 'sales', 'purchase', 'salesReturn', 'purchaseReturn', 'plan', 'global'],
+    ttlMs: 45_000,
+  },
+  getMasterHydrationBundle: {
+    domains: ['master', 'product', 'masterProduct', 'kategori', 'satuan', 'rak', 'supplier', 'stock', 'global'],
+    ttlMs: 90_000,
   },
   getDashboard: {domains: ['dashboard', 'sales', 'purchase', 'stock', 'global'], ttlMs: 45_000},
   getDashboardChart: {domains: ['dashboard', 'sales', 'purchase', 'global'], ttlMs: 90_000},
