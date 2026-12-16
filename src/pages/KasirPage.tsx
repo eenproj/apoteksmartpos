@@ -28,8 +28,21 @@ import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {createBarcodeDetector, openCameraMediaStream} from '../services/barcodeScanner';
+import {
+  buildFefoBatchMap,
+  buildKasirLocalIndex,
+  buildKasirRevisionToken,
+  buildKasirScope,
+  deductFefoBatchesLocally,
+  loadKasirSnapshot,
+  mergeProductBatchesIntoMap,
+  prefetchInventoryBatches,
+  prefetchTargetedProductBatches,
+  saveKasirSnapshot,
+  type KasirBatchMeta,
+} from '../services/kasirSearchIndex';
 import {formatDateID, formatRupiah, todayInputDate} from '../services/security';
-import type {CartItem, Product, SaleReceipt} from '../types/apotek';
+import type {CartItem, Product, SaleReceipt, StockBatch} from '../types/apotek';
 
 interface RecentSaleGroup {
   NoStruk: string;
@@ -295,30 +308,107 @@ export const KasirPage: React.FC = () => {
     taxPercent,
   ]);
 
+  const kasirScope = useMemo(() => buildKasirScope(user || data?.user), [user, data?.user]);
+  const kasirRevToken = useMemo(
+    () => buildKasirRevisionToken(data?.dataRevision),
+    [data?.dataRevision],
+  );
+  const initialSnapshot = useMemo(() => loadKasirSnapshot(kasirScope), [kasirScope]);
+
+  const rawProducts = useMemo(() => {
+    const live = data?.master?.produk;
+    if (Array.isArray(live) && live.length > 0) return live;
+    return initialSnapshot?.products || [];
+  }, [data?.master?.produk, initialSnapshot?.products]);
+
   const activeProducts = useMemo(
-    () =>
-      (data?.master?.produk || []).filter(
-        (p) => String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF',
-      ),
-    [data],
+    () => rawProducts.filter((p) => String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF'),
+    [rawProducts],
   );
 
-  const productById = useMemo(
-    () => new Map(activeProducts.map((p) => [String(p.ID), p])),
-    [activeProducts],
+  const [fefoBatches, setFefoBatches] = useState<StockBatch[]>(() => initialSnapshot?.batches || []);
+  const [fefoBatchMap, setFefoBatchMap] = useState<Map<string, KasirBatchMeta>>(() =>
+    initialSnapshot?.batches?.length ? buildFefoBatchMap(initialSnapshot.batches) : new Map(),
+  );
+  const [inventoryPrefetched, setInventoryPrefetched] = useState(false);
+
+  const fefoBatchMapRef = useRef(fefoBatchMap);
+  fefoBatchMapRef.current = fefoBatchMap;
+
+  // Background batch pre-fetching (full active FEFO inventory) so search & checkout stay < 3s
+  useEffect(() => {
+    if (isGudangViewOnly || !isOnline || !kasirScope) return;
+    let cancelled = false;
+
+    const timer = window.setTimeout(() => {
+      void prefetchInventoryBatches(kasirScope, kasirRevToken)
+        .then((batches) => {
+          if (cancelled) return;
+          setFefoBatches(batches);
+          setFefoBatchMap(buildFefoBatchMap(batches));
+          setInventoryPrefetched(true);
+        })
+        .catch(() => {
+          // Keep existing snapshot/targeted batch cache on transient failure
+        });
+    }, 80);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isGudangViewOnly, isOnline, kasirScope, kasirRevToken]);
+
+  // Persist lightweight local product + batch snapshot for 0ms index hydration on next visit
+  useEffect(() => {
+    if (isGudangViewOnly || !kasirScope || !activeProducts.length) return;
+    const timer = window.setTimeout(() => {
+      saveKasirSnapshot(kasirScope, {
+        products: activeProducts,
+        batches: fefoBatches,
+        dataRevision: data?.dataRevision,
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [isGudangViewOnly, kasirScope, activeProducts, fefoBatches, data?.dataRevision]);
+
+  const localIndex = useMemo(
+    () => buildKasirLocalIndex(activeProducts, fefoBatchMap),
+    [activeProducts, fefoBatchMap],
   );
 
-  const filteredCatalog = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    const list = q
-      ? activeProducts.filter((p) =>
-          [p.NamaProduk, p.KodeProduk, p.Barcode].some((v) =>
-            String(v || '').toLowerCase().includes(q),
-          ),
-        )
-      : activeProducts;
-    return list.slice(0, 40);
-  }, [activeProducts, searchTerm]);
+  const filteredCatalog = useMemo(
+    () => localIndex.search(searchTerm, 40),
+    [localIndex, searchTerm],
+  );
+
+  // Targeted micro batch pre-fetch for visible search items before full inventory arrives
+  useEffect(() => {
+    if (isGudangViewOnly || !isOnline || inventoryPrefetched || !filteredCatalog.length) return;
+    const missingIds = filteredCatalog
+      .slice(0, 6)
+      .map((p) => String(p.ID))
+      .filter((pid) => !fefoBatchMapRef.current.has(pid));
+    if (!missingIds.length) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void prefetchTargetedProductBatches(missingIds, kasirRevToken).then((updates) => {
+        if (cancelled || !updates.length) return;
+        setFefoBatchMap((prev) => mergeProductBatchesIntoMap(prev, updates));
+      });
+    }, 140);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isGudangViewOnly, isOnline, inventoryPrefetched, filteredCatalog, kasirRevToken]);
+
+  const cartQtyById = useMemo(
+    () => new Map(cart.map((item) => [item.ProdukID, item.Qty])),
+    [cart],
+  );
 
   const totals = useMemo(() => {
     const subtotal = cart.reduce((sum, x) => sum + Number(x.Qty || 0) * Number(x.HargaJual || 0), 0);
@@ -331,10 +421,8 @@ export const KasirPage: React.FC = () => {
 
   const allProductsMapRef = useRef<Map<string, Product>>(new Map());
   useEffect(() => {
-    allProductsMapRef.current = new Map(
-      (data?.master?.produk || []).map((p) => [String(p.ID), p]),
-    );
-  }, [data?.master?.produk]);
+    allProductsMapRef.current = new Map(rawProducts.map((p) => [String(p.ID), p]));
+  }, [rawProducts]);
 
   const loadRecent = useCallback(
     async (forceFresh = false) => {
@@ -391,9 +479,12 @@ export const KasirPage: React.FC = () => {
   const addProductToCart = useCallback(
     async (rawProduct: Product): Promise<{added: boolean; message: string}> => {
       let prod = rawProduct;
-      if ((prod.Stok === undefined || prod.Stok === null) && isOnline) {
+      const initialPid = String(prod.ID);
+      let batchMeta = fefoBatchMapRef.current.get(initialPid);
+
+      if ((prod.Stok === undefined || prod.Stok === null) && !batchMeta && isOnline) {
         try {
-          const detail = await apotekApi.call<Product>('getProductDetail', String(prod.ID));
+          const detail = await apotekApi.call<Product>('getProductDetail', initialPid);
           if (detail) prod = {...prod, ...detail};
         } catch {
           // Keep cached product info
@@ -401,14 +492,31 @@ export const KasirPage: React.FC = () => {
       }
 
       const pid = String(prod.ID);
-      const stok = Number(prod.Stok ?? 0);
+      batchMeta = fefoBatchMapRef.current.get(pid);
+
+      // Fire non-blocking targeted batch pre-fetch for this product if not yet in FEFO map
+      if (!batchMeta && isOnline) {
+        void prefetchTargetedProductBatches([pid], kasirRevToken).then((updates) => {
+          if (updates.length) {
+            setFefoBatchMap((prev) => mergeProductBatchesIntoMap(prev, updates));
+          }
+        });
+      }
+
+      if (batchMeta && batchMeta.usableQty <= 0 && batchMeta.expiredQty > 0) {
+        const msg = `${prod.NamaProduk} hanya memiliki ${batchMeta.expiredQty} unit pada batch kedaluwarsa dan tidak dapat dijual.`;
+        showToast(msg, 'warning');
+        return {added: false, message: msg};
+      }
+
+      const stok = batchMeta ? batchMeta.usableQty : Number(prod.Stok ?? 0);
       const jenisObat = String(prod.JenisObat || 'Bebas');
       const currentItem = cartRef.current.find((item) => item.ProdukID === pid);
       const alreadyQty = currentItem ? currentItem.Qty : 0;
       const requestedQty = alreadyQty + 1;
 
       if (isOnline && stok > 0 && requestedQty > stok) {
-        const msg = `Stok ${prod.NamaProduk} hanya tersedia ${stok} unit.`;
+        const msg = `Stok layak jual ${prod.NamaProduk} hanya tersedia ${stok} unit.`;
         showToast(msg, 'warning');
         return {added: false, message: msg};
       }
@@ -456,13 +564,13 @@ export const KasirPage: React.FC = () => {
       });
 
       if (blockedByStock) {
-        const msg = `Stok ${prod.NamaProduk} hanya tersedia ${stok} unit.`;
+        const msg = `Stok layak jual ${prod.NamaProduk} hanya tersedia ${stok} unit.`;
         showToast(msg, 'warning');
         return {added: false, message: msg};
       }
       return {added: true, message: `${prod.NamaProduk} ditambahkan ke keranjang.`};
     },
-    [isOnline, jenisTransaksi, setCart, showToast],
+    [isOnline, jenisTransaksi, kasirRevToken, setCart, showToast],
   );
 
   const handleBarcodeLookup = useCallback(
@@ -476,18 +584,10 @@ export const KasirPage: React.FC = () => {
       }
       setBarcodeInput('');
 
-      const rawParts = code.includes('|') ? code.split('|').map((s) => s.trim()) : null;
-      const lookupCode = rawParts && rawParts[0] ? rawParts[0] : code;
-
-      const localMatch = activeProducts.find(
-        (p) =>
-          String(p.Barcode || '').trim().toLowerCase() === code.toLowerCase() ||
-          String(p.KodeProduk || '').trim().toLowerCase() === code.toLowerCase() ||
-          String(p.Barcode || '').trim().toLowerCase() === lookupCode.toLowerCase() ||
-          String(p.KodeProduk || '').trim().toLowerCase() === lookupCode.toLowerCase(),
-      );
-      if (localMatch) {
-        const addRes = await addProductToCart(localMatch);
+      // O(1) lookup against prebuilt local barcode & code index
+      const localHit = localIndex.findByBarcodeOrCode(code);
+      if (localHit) {
+        const addRes = await addProductToCart(localHit.product);
         if (addRes.added) {
           showToast(addRes.message);
         }
@@ -497,16 +597,19 @@ export const KasirPage: React.FC = () => {
         return {
           ok: addRes.added,
           code,
-          productName: localMatch.NamaProduk,
+          productName: localHit.product.NamaProduk,
           message: addRes.message,
         };
       }
 
       if (!isOnline) {
-        const msg = `Barcode "${code}" tidak ditemukan di cache lokal.`;
+        const msg = `Barcode "${code}" tidak ditemukan di indeks lokal.`;
         showToast(msg, 'warning');
         return {ok: false, code, message: msg};
       }
+
+      const rawParts = code.includes('|') ? code.split('|').map((s) => s.trim()) : null;
+      const lookupCode = rawParts && rawParts[0] ? rawParts[0] : code;
 
       setLookupBusy(true);
       try {
@@ -540,7 +643,7 @@ export const KasirPage: React.FC = () => {
         }
       }
     },
-    [activeProducts, addProductToCart, isOnline, showToast],
+    [addProductToCart, isOnline, localIndex, showToast],
   );
 
   const handleBarcodeLookupRef = useRef(handleBarcodeLookup);
@@ -931,7 +1034,7 @@ export const KasirPage: React.FC = () => {
       noResep: noResep.trim(),
       idempotencyKey: `SALE_${tanggal}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       items: cart.map((x) => {
-        const srvProd = productById.get(x.ProdukID);
+        const srvProd = localIndex.findById(x.ProdukID);
         return {
           ProdukID: x.ProdukID,
           Qty: Number(x.Qty),
@@ -941,7 +1044,9 @@ export const KasirPage: React.FC = () => {
       }),
       serverPriceSnapshot: cart.map((x) => ({
         ProdukID: x.ProdukID,
-        HargaJual: Number(productById.get(x.ProdukID)?.HargaJual ?? x._serverPriceAtAdd ?? x.HargaJual),
+        HargaJual: Number(
+          localIndex.findById(x.ProdukID)?.HargaJual ?? x._serverPriceAtAdd ?? x.HargaJual,
+        ),
       })),
     };
 
@@ -970,18 +1075,39 @@ export const KasirPage: React.FC = () => {
       return;
     }
 
-    // Validate local stock thresholds before posting
+    // Validate local stock & pre-fetched FEFO batches before posting (0ms guard)
+    const precheckExpiredIssues: ExpiredCartIssue[] = [];
     for (const item of cart) {
-      const srvProd = productById.get(item.ProdukID);
+      const srvProd = localIndex.findById(item.ProdukID);
       if (srvProd && String(srvProd.Status || 'AKTIF').toUpperCase() !== 'AKTIF') {
         showToast(`${item.nama} sudah tidak aktif di master produk.`, 'error');
         return;
       }
-      const available = Number(srvProd?.Stok ?? item.StokTersedia ?? 0);
+      const batchMeta = fefoBatchMapRef.current.get(item.ProdukID);
+      if (batchMeta && item.Qty > batchMeta.usableQty && batchMeta.expiredQty > 0) {
+        precheckExpiredIssues.push({
+          ProdukID: item.ProdukID,
+          NamaProduk: item.nama,
+          Batches: batchMeta.expiredBatches.map((b) => ({
+            NoBatch: b.NoBatch,
+            Expired: b.Expired,
+            Qty: b.Qty,
+          })),
+        });
+        continue;
+      }
+      const available = batchMeta
+        ? batchMeta.usableQty
+        : Number(srvProd?.Stok ?? item.StokTersedia ?? 0);
       if (item.Qty > available) {
-        showToast(`${item.nama}: diminta ${item.Qty}, stok tersedia ${available}.`, 'error');
+        showToast(`${item.nama}: diminta ${item.Qty}, stok layak tersedia ${available}.`, 'error');
         return;
       }
+    }
+    if (precheckExpiredIssues.length > 0) {
+      setCashModalOpen(false);
+      setExpiredIssues(precheckExpiredIssues);
+      return;
     }
 
     setPostingSale(true);
@@ -1017,6 +1143,7 @@ export const KasirPage: React.FC = () => {
         total: finalReceipt.total,
         dataRevision: result?.dataRevision,
       });
+      setFefoBatchMap((prev) => deductFefoBatchesLocally(prev, result?.stockChanges));
       const optimisticGroup: RecentSaleGroup = {
         NoStruk: finalReceipt.noStruk,
         Tanggal: finalReceipt.tanggal,
@@ -1047,7 +1174,7 @@ export const KasirPage: React.FC = () => {
       );
       window.setTimeout(() => {
         void refreshBootstrap({silent: true, skipStatic: true});
-      }, 250);
+      }, 1800);
     } catch (err) {
       const issues = parseExpiredCartIssue(err);
       if (issues && issues.length) {
@@ -1352,16 +1479,43 @@ export const KasirPage: React.FC = () => {
                 />
               </form>
 
-              <div className="relative">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const q = searchTerm.trim();
+                  if (!q) return;
+                  const exactHit = localIndex.findByBarcodeOrCode(q);
+                  const target = exactHit?.product || (filteredCatalog.length === 1 ? filteredCatalog[0] : null);
+                  if (target) {
+                    void addProductToCart(target).then((res) => {
+                      if (res.added) {
+                        showToast(res.message);
+                        setSearchTerm('');
+                      }
+                    });
+                  }
+                }}
+                className="relative"
+              >
                 <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="search"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Cari nama obat, kode, atau barcode..."
-                  className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-3 pl-10 text-sm text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  placeholder="Cari obat, kode, barcode, rak, atau no. batch..."
+                  className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-8 pl-10 text-sm text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
-              </div>
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    aria-label="Hapus pencarian"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </form>
             </div>
 
             {/* Mobile & Tablet Card View (< lg) */}
@@ -1374,8 +1528,10 @@ export const KasirPage: React.FC = () => {
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {filteredCatalog.map((prod) => {
                     const pid = String(prod.ID);
-                    const stokVal = Number(prod.Stok ?? 0);
-                    const inCartQty = cart.find((x) => x.ProdukID === pid)?.Qty || 0;
+                    const batchMeta = fefoBatchMap.get(pid);
+                    const stokVal = batchMeta ? batchMeta.usableQty : Number(prod.Stok ?? 0);
+                    const inCartQty = cartQtyById.get(pid) || 0;
+                    const nextBatch = batchMeta?.nextBatch;
                     return (
                       <button
                         key={pid}
@@ -1392,6 +1548,13 @@ export const KasirPage: React.FC = () => {
                             {prod.Barcode ? ` · ${prod.Barcode}` : ''}
                             {prod.JenisObat ? ` · ${prod.JenisObat}` : ''}
                           </div>
+                          {nextBatch && (
+                            <div className="mt-1 font-mono text-[11px] text-cyan-700 dark:text-cyan-400">
+                              FEFO: {nextBatch.NoBatch || '-'}
+                              {batchMeta.nearestExpired ? ` · Exp ${formatDateID(batchMeta.nearestExpired)}` : ''}
+                              {batchMeta.locationHint ? ` · ${batchMeta.locationHint}` : ''}
+                            </div>
+                          )}
                         </div>
 
                         <div className="mt-3 flex items-end justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800">
@@ -1411,6 +1574,11 @@ export const KasirPage: React.FC = () => {
                               >
                                 Stok: {stokVal} {prod.Satuan || 'unit'}
                               </span>
+                              {batchMeta && batchMeta.expiredQty > 0 && (
+                                <span className="font-semibold text-rose-600 dark:text-rose-400">
+                                  · {batchMeta.expiredQty} exp
+                                </span>
+                              )}
                               {inCartQty > 0 && (
                                 <span className="font-semibold text-cyan-700 dark:text-cyan-400">
                                   · Keranjang: {inCartQty}
@@ -1449,36 +1617,57 @@ export const KasirPage: React.FC = () => {
                       </td>
                     </tr>
                   ) : (
-                    filteredCatalog.map((prod) => (
-                      <tr key={String(prod.ID)} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="px-3.5 py-2.5">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {prod.NamaProduk}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500">
-                            {prod.KodeProduk}
-                            {prod.Barcode ? ` · ${prod.Barcode}` : ''}
-                            {prod.JenisObat ? ` · ${prod.JenisObat}` : ''}
-                          </div>
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
-                          {prod.Stok ?? 0}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums">
-                          {formatRupiah(prod.HargaJual)}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => void addProductToCart(prod)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-cyan-800"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>Tambah</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))
+                    filteredCatalog.map((prod) => {
+                      const pid = String(prod.ID);
+                      const batchMeta = fefoBatchMap.get(pid);
+                      const stokVal = batchMeta ? batchMeta.usableQty : Number(prod.Stok ?? 0);
+                      const nextBatch = batchMeta?.nextBatch;
+                      return (
+                        <tr key={pid} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="px-3.5 py-2.5">
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
+                              {prod.NamaProduk}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500">
+                              {prod.KodeProduk}
+                              {prod.Barcode ? ` · ${prod.Barcode}` : ''}
+                              {prod.JenisObat ? ` · ${prod.JenisObat}` : ''}
+                              {nextBatch
+                                ? ` · FEFO ${nextBatch.NoBatch || '-'}${
+                                    batchMeta.nearestExpired
+                                      ? ` (${formatDateID(batchMeta.nearestExpired)})`
+                                      : ''
+                                  }`
+                                : ''}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-mono tabular-nums">
+                            <span
+                              className={
+                                stokVal <= 0
+                                  ? 'font-semibold text-rose-600 dark:text-rose-400'
+                                  : undefined
+                              }
+                            >
+                              {stokVal}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums">
+                            {formatRupiah(prod.HargaJual)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => void addProductToCart(prod)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-white hover:bg-cyan-800"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>Tambah</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1583,32 +1772,42 @@ export const KasirPage: React.FC = () => {
                   Belum ada produk di keranjang. Scan barcode atau pilih dari daftar produk.
                 </div>
               ) : (
-                cart.map((item) => (
-                  <div key={item.ProdukID} className="flex items-center justify-between gap-2 p-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                        {item.nama}
+                cart.map((item) => {
+                  const batchMeta = fefoBatchMap.get(item.ProdukID);
+                  const liveStock = batchMeta ? batchMeta.usableQty : item.StokTersedia;
+                  const nextBatch = batchMeta?.nextBatch;
+                  return (
+                    <div key={item.ProdukID} className="flex items-center justify-between gap-2 p-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                          {item.nama}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                          {item.SifatHarga === 'FLEKSIBEL' || item.SifatHarga === 'KHUSUS' ? (
+                            <input
+                              type="number"
+                              min={0}
+                              value={item.HargaJual}
+                              onChange={(e) => updatePrice(item.ProdukID, Number(e.target.value))}
+                              className="w-24 rounded border border-slate-300 px-1.5 py-0.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                            />
+                          ) : (
+                            <span className="font-mono">{formatRupiah(item.HargaJual)}</span>
+                          )}
+                          <span>· Stok {liveStock}</span>
+                          {nextBatch && (
+                            <span className="font-mono text-cyan-700 dark:text-cyan-400">
+                              · FEFO {nextBatch.NoBatch || '-'}
+                              {batchMeta.nearestExpired ? ` (${formatDateID(batchMeta.nearestExpired)})` : ''}
+                            </span>
+                          )}
+                          {String(item.JenisObat || '').toLowerCase() === 'keras' && (
+                            <span className="font-semibold text-amber-600 dark:text-amber-400">
+                              · Obat Keras
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                        {item.SifatHarga === 'FLEKSIBEL' || item.SifatHarga === 'KHUSUS' ? (
-                          <input
-                            type="number"
-                            min={0}
-                            value={item.HargaJual}
-                            onChange={(e) => updatePrice(item.ProdukID, Number(e.target.value))}
-                            className="w-24 rounded border border-slate-300 px-1.5 py-0.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                          />
-                        ) : (
-                          <span className="font-mono">{formatRupiah(item.HargaJual)}</span>
-                        )}
-                        <span>· Stok {item.StokTersedia}</span>
-                        {String(item.JenisObat || '').toLowerCase() === 'keras' && (
-                          <span className="font-semibold text-amber-600 dark:text-amber-400">
-                            · Obat Keras
-                          </span>
-                        )}
-                      </div>
-                    </div>
 
                     <div className="flex items-center gap-1.5">
                       <button
@@ -1641,7 +1840,8 @@ export const KasirPage: React.FC = () => {
                       </button>
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
