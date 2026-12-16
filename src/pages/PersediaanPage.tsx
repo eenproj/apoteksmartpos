@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {BatchLabelPrintModal, type LabelPrintSeed} from '../components/BatchLabelPrintModal';
 import {InventoryControlPanel} from '../components/InventoryControlPanel';
+import {StockMutationSummaryPanel} from '../components/StockMutationSummaryPanel';
 import {StockOpnameModule} from '../components/StockOpnameModule';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
@@ -49,7 +50,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   const canKartuActions = hasFeature('kartuStokKebabAction');
 
   // Stok & Batch state
-  const [stokTab, setStokTab] = useState<'batches' | 'control'>('batches');
+  const [stokTab, setStokTab] = useState<'batches' | 'control' | 'mutations'>('batches');
   const [search, setSearch] = useState('');
   const [expiryFilter, setExpiryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -333,7 +334,16 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
 
   if (mode === 'kartuStok') {
     return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="space-y-4">
+        <StockMutationSummaryPanel
+          selectedProductId={ksProdId}
+          onSelectProductForCard={(pid, from, to) => {
+            setKsProdId(pid);
+            setKsFrom(from);
+            setKsTo(to);
+          }}
+        />
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -480,6 +490,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </div>
         </div>
       </section>
+      </div>
     );
   }
 
@@ -508,6 +519,17 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             }`}
           >
             Kontrol Persediaan
+          </button>
+          <button
+            type="button"
+            onClick={() => setStokTab('mutations')}
+            className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+              stokTab === 'mutations'
+                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            }`}
+          >
+            Ringkasan Mutasi
           </button>
         </div>
 
@@ -575,6 +597,12 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             setStatusFilter('all');
             setLowStockOnly(false);
             setStokTab('batches');
+          }}
+        />
+      ) : stokTab === 'mutations' ? (
+        <StockMutationSummaryPanel
+          onSelectProductForCard={() => {
+            setActivePage('kartuStok');
           }}
         />
       ) : (

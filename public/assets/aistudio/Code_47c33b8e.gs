@@ -7238,6 +7238,224 @@ function getStockCard(token,pid,from,to){
   return out;
 }
 
+function getStockMutationSummary(token, periodMode, refDate, pid) {
+  const s = requireSession_(token);
+  requireFeatureAccess_(s, ['kartuStok', 'stok', 'reportKartuStok'], 'Akses ringkasan mutasi stok ditolak.');
+  const mode = String(periodMode || 'daily').toLowerCase() === 'monthly' ? 'monthly' : 'daily';
+  const tz = Session.getScriptTimeZone() || 'Asia/Jakarta';
+  const todayIso = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const rawRef = String(refDate || '').trim();
+  const normRef = mode === 'monthly'
+    ? (/^\d{4}-\d{2}/.test(rawRef) ? rawRef.slice(0, 7) : todayIso.slice(0, 7))
+    : (/^\d{4}-\d{2}-\d{2}/.test(rawRef) ? rawRef.slice(0, 10) : todayIso);
+
+  let periodFrom = normRef;
+  let periodTo = normRef;
+  let seriesFrom = normRef;
+  let seriesTo = normRef;
+
+  if (mode === 'monthly') {
+    const parts = normRef.split('-');
+    const yr = Number(parts[0]) || Number(todayIso.slice(0, 4));
+    const mo = Number(parts[1]) || Number(todayIso.slice(5, 7));
+    const lastDay = new Date(yr, mo, 0).getDate();
+    periodFrom = yr + '-' + String(mo).padStart(2, '0') + '-01';
+    periodTo = yr + '-' + String(mo).padStart(2, '0') + '-' + String(lastDay).padStart(2, '0');
+    seriesFrom = periodFrom;
+    seriesTo = periodTo;
+  } else {
+    const dParts = normRef.split('-');
+    const dt = new Date(Number(dParts[0]), (Number(dParts[1]) || 1) - 1, Number(dParts[2]) || 1);
+    const startDt = new Date(dt.getTime() - 13 * 86400000);
+    seriesFrom = Utilities.formatDate(startDt, tz, 'yyyy-MM-dd');
+    seriesTo = normRef;
+  }
+
+  const rev = cacheDomainRevision_('stockCard');
+  const rawKey = [mode, normRef, String(pid || ''), rev].join('|');
+  const digest = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, rawKey)).replace(/=+$/, '').slice(0, 32);
+  const cache = tenantCache_();
+  const cKey = cacheKey_('stockCard', 'MUT_SUM_' + digest);
+  const hit = cache.get(cKey);
+  if (hit) {
+    try { return JSON.parse(hit); } catch (e) {}
+  }
+
+  const productIndex = productIndex_();
+  const productById = productIndex.byId || {};
+  const units = map_(listMaster_(APP.SHEETS.SATUAN));
+  const racks = map_(listMaster_(APP.SHEETS.RAK));
+  const allCards = stockCardRowsCached_();
+
+  const typeLabelMap = {
+    PEMBELIAN: 'Pembelian Masuk',
+    PENJUALAN: 'Penjualan Kasir',
+    OPNAME: 'Stok Opname',
+    'RETUR PENJUALAN': 'Retur Penjualan',
+    'RETUR PEMBELIAN': 'Retur Pembelian',
+  };
+
+  const totals = {
+    txCount: 0,
+    inTxCount: 0,
+    outTxCount: 0,
+    activeProductCount: 0,
+    qtyMasuk: 0,
+    qtyKeluar: 0,
+    netQty: 0,
+    nilaiMasuk: 0,
+    nilaiKeluar: 0,
+    netNilai: 0,
+  };
+  const byTypeMap = {};
+  const dailyMap = {};
+  const productMap = {};
+  const recentEntries = [];
+
+  for (let i = 0; i < allCards.length; i++) {
+    const r = allCards[i];
+    const rowPid = String(r.ProdukID || '').trim();
+    if (pid && rowPid !== String(pid).trim()) continue;
+    const dStr = dateStr_(r.Tanggal || '');
+    if (!dStr) continue;
+    const inPeriod = dStr >= periodFrom && dStr <= periodTo;
+    const inSeries = dStr >= seriesFrom && dStr <= seriesTo;
+    if (!inPeriod && !inSeries) continue;
+
+    const qIn = Math.max(0, num_(r.QtyMasuk != null ? r.QtyMasuk : r.Masuk));
+    const qOut = Math.max(0, num_(r.QtyKeluar != null ? r.QtyKeluar : r.Keluar));
+    const prod = productById[rowPid] || {};
+    const cost = num_(prod.HargaBeli || 0);
+    const valIn = qIn * cost;
+    const valOut = qOut * cost;
+
+    if (inSeries) {
+      if (!dailyMap[dStr]) {
+        dailyMap[dStr] = { date: dStr, txCount: 0, inCount: 0, outCount: 0, qtyMasuk: 0, qtyKeluar: 0, netQty: 0, nilaiMasuk: 0, nilaiKeluar: 0 };
+      }
+      const db = dailyMap[dStr];
+      db.txCount += 1;
+      if (qIn > 0) db.inCount += 1;
+      if (qOut > 0) db.outCount += 1;
+      db.qtyMasuk += qIn;
+      db.qtyKeluar += qOut;
+      db.netQty += (qIn - qOut);
+      db.nilaiMasuk += valIn;
+      db.nilaiKeluar += valOut;
+    }
+
+    if (!inPeriod) continue;
+
+    const rawJenis = String(r.Jenis || 'LAINNYA').trim().toUpperCase() || 'LAINNYA';
+    totals.txCount += 1;
+    if (qIn > 0) totals.inTxCount += 1;
+    if (qOut > 0) totals.outTxCount += 1;
+    totals.qtyMasuk += qIn;
+    totals.qtyKeluar += qOut;
+    totals.netQty += (qIn - qOut);
+    totals.nilaiMasuk += valIn;
+    totals.nilaiKeluar += valOut;
+    totals.netNilai += (valIn - valOut);
+
+    if (!byTypeMap[rawJenis]) {
+      byTypeMap[rawJenis] = {
+        jenis: rawJenis,
+        label: typeLabelMap[rawJenis] || rawJenis,
+        txCount: 0,
+        qtyMasuk: 0,
+        qtyKeluar: 0,
+        netQty: 0,
+      };
+    }
+    byTypeMap[rawJenis].txCount += 1;
+    byTypeMap[rawJenis].qtyMasuk += qIn;
+    byTypeMap[rawJenis].qtyKeluar += qOut;
+    byTypeMap[rawJenis].netQty += (qIn - qOut);
+
+    if (!productMap[rowPid]) {
+      productMap[rowPid] = {
+        ProdukID: rowPid,
+        KodeProduk: String(prod.KodeProduk || ''),
+        NamaProduk: String(prod.NamaProduk || rowPid),
+        Satuan: String(units[String(prod.SatuanID || '')] || ''),
+        LokasiRak: String(racks[String(prod.RakID || '')] || ''),
+        HargaBeli: cost,
+        qtyMasuk: 0,
+        qtyKeluar: 0,
+        netQty: 0,
+        nilaiMasuk: 0,
+        nilaiKeluar: 0,
+        saldoAkhir: num_(r.Saldo || 0),
+        txCount: 0,
+        pembelianQty: 0,
+        penjualanQty: 0,
+        opnameNetQty: 0,
+        returMasukQty: 0,
+        returKeluarQty: 0,
+        lastTime: '',
+      };
+    }
+    const pb = productMap[rowPid];
+    pb.qtyMasuk += qIn;
+    pb.qtyKeluar += qOut;
+    pb.netQty += (qIn - qOut);
+    pb.nilaiMasuk += valIn;
+    pb.nilaiKeluar += valOut;
+    pb.saldoAkhir = num_(r.Saldo != null ? r.Saldo : pb.saldoAkhir);
+    pb.txCount += 1;
+    pb.lastTime = String(dStr + (r.Waktu ? ' ' + String(r.Waktu) : ''));
+
+    if (rawJenis === 'PEMBELIAN') pb.pembelianQty += qIn;
+    else if (rawJenis === 'PENJUALAN') pb.penjualanQty += qOut;
+    else if (rawJenis === 'OPNAME') pb.opnameNetQty += (qIn - qOut);
+    else if (rawJenis === 'RETUR PENJUALAN') pb.returMasukQty += qIn;
+    else if (rawJenis === 'RETUR PEMBELIAN') pb.returKeluarQty += qOut;
+
+    recentEntries.push({
+      ID: r.ID || '',
+      Tanggal: dStr,
+      Waktu: r.Waktu || '',
+      ProdukID: rowPid,
+      NamaProduk: pb.NamaProduk,
+      NoBatch: r.NoBatch || '',
+      Jenis: rawJenis,
+      Ref: r.Ref || '',
+      QtyMasuk: qIn,
+      QtyKeluar: qOut,
+      Saldo: num_(r.Saldo || 0),
+      Keterangan: r.Keterangan || '',
+      User: r.User || '',
+    });
+  }
+
+  const products = Object.keys(productMap).map(k => productMap[k]).sort((a, b) => (b.qtyMasuk + b.qtyKeluar) - (a.qtyMasuk + a.qtyKeluar));
+  totals.activeProductCount = products.length;
+
+  const byType = Object.keys(byTypeMap).map(k => byTypeMap[k]).sort((a, b) => b.txCount - a.txCount);
+  const dailySeries = Object.keys(dailyMap).sort().map(k => dailyMap[k]);
+  recentEntries.reverse();
+
+  const result = {
+    mode: mode,
+    refDate: normRef,
+    periodFrom: periodFrom,
+    periodTo: periodTo,
+    generatedAt: now_(),
+    totals: totals,
+    byType: byType,
+    dailySeries: dailySeries,
+    products: products,
+    recentEntries: recentEntries.slice(0, 25),
+  };
+
+  try {
+    const json = JSON.stringify(result);
+    if (json.length < 95000) cache.put(cKey, json, 90);
+  } catch (e) {}
+
+  return result;
+}
+
 
 /* ===================== V4 PEMBELIAN LINK ===================== */
 function getPurchasePlanOptions(token){
@@ -7670,7 +7888,7 @@ function terbilangRupiah_(n){
 }
 
 function invoke(fn,args){
-  const allowed=['login','logout','getSession','getInitialData','getInventory','getInventoryControlAnalysis','saveInventoryControlConfig','applyInventoryControlRecommendations','createPurchasePlansFromRecommendations','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','getPurchasePriceSummary','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getStockCardPage','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
+  const allowed=['login','logout','getSession','getInitialData','getInventory','getInventoryControlAnalysis','saveInventoryControlConfig','applyInventoryControlRecommendations','createPurchasePlansFromRecommendations','getMaster','saveMaster','deleteMaster','saveSupplier','deleteSupplier','getUsers','saveUser','deleteUser','savePurchasePlan','getPurchasePlanOptions','updatePurchasePlanQty','deletePurchasePlan','getPurchaseInvoicePlanOptions','getPurchasePriceSummary','createPurchaseOrders','getPurchaseOrderOptions','setPurchaseOrderStatus','savePurchase','getPurchaseInvoiceOptions','savePurchaseReturn','updatePurchaseReturnQty','getPurchaseReturnPrintData','getProductSearch','getProductBatches','updateBatchLocation','getFefoAllocation','getNotifications','saveSale','getSales','saveSaleReturn','getSaleReturnOptions','saveStockOpname','saveStockOpnameBatch','getStockHistory','getConfig','saveConfig','getApotekProfile','saveApotekProfile','generateReport','getReportPreview','getStockCard','getStockCardPage','getStockMutationSummary','getAuditLogs','getAuditLogRetentionSettings','saveAuditLogRetentionSettings','createAuditLogBackup','listAuditLogBackups','getAuditLogBackupFile','getAuditLogBackupDeletePreview','confirmDeleteAuditLogBackup','deleteAuditLogBackup','restoreAuditLogBackup','processAuditLogRetentionNow','getTransactionIntegrityReport','getPostTransactionIntegrityReport','reconcileTransactionIntegrity','runDataIntegrityCenter'];
   if(allowed.indexOf(String(fn))<0)throw new Error('Fungsi tidak diizinkan: '+fn);
   const f=globalThis[fn];
   if(typeof f!=='function')throw new Error('Backend function tidak ditemukan: '+fn);
@@ -12309,6 +12527,7 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "getSpreadsheetHealth",
   "getStockCard",
   "getStockCardPage",
+  "getStockMutationSummary",
   "getStockHistory",
   "getSystemHealthDashboardSnapshot",
   "getSystemHealthHistory",

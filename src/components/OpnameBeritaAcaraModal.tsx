@@ -1,6 +1,7 @@
 import React, {useMemo, useState} from 'react';
-import {FileText, Printer, X} from 'lucide-react';
+import {Download, FileText, Printer, Share2, X} from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
+import {downloadOpnamePdf, shareOpnamePdf} from '../services/opnamePdf';
 import {formatDateID, formatNumberID, formatRupiah, sanitizeImageSrc} from '../services/security';
 import type {StockOpnameRecord} from '../types/apotek';
 import {PrintPortal} from './PrintPortal';
@@ -17,8 +18,9 @@ export const OpnameBeritaAcaraModal: React.FC<{
   payload: OpnameBeritaAcaraPayload | null;
   onClose: () => void;
 }> = ({payload, onClose}) => {
-  const {data} = useApotek();
+  const {data, showToast} = useApotek();
   const [onlyDiscrepancies, setOnlyDiscrepancies] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   const visibleRows = useMemo(() => {
     if (!payload) return [];
@@ -283,7 +285,7 @@ export const OpnameBeritaAcaraModal: React.FC<{
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 <input
                   type="checkbox"
                   checked={onlyDiscrepancies}
@@ -294,11 +296,68 @@ export const OpnameBeritaAcaraModal: React.FC<{
               </label>
               <button
                 type="button"
+                disabled={visibleRows.length === 0 || pdfBusy}
+                onClick={() => {
+                  try {
+                    const filename = downloadOpnamePdf({
+                      title: payload.title,
+                      noOpname: payload.noOpname,
+                      tanggal: payload.tanggal,
+                      petugas: payload.petugas,
+                      apotek,
+                      rows: payload.rows,
+                      onlyDiscrepancies,
+                    });
+                    showToast(`PDF "${filename}" berhasil diunduh.`);
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : 'Gagal membuat file PDF opname.',
+                      'error',
+                    );
+                  }
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-700 bg-white px-3 py-1.5 text-xs font-bold whitespace-nowrap text-cyan-800 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Unduh PDF</span>
+              </button>
+              <button
+                type="button"
+                disabled={visibleRows.length === 0 || pdfBusy}
+                onClick={async () => {
+                  setPdfBusy(true);
+                  try {
+                    const res = await shareOpnamePdf({
+                      title: payload.title,
+                      noOpname: payload.noOpname,
+                      tanggal: payload.tanggal,
+                      petugas: payload.petugas,
+                      apotek,
+                      rows: payload.rows,
+                      onlyDiscrepancies,
+                    });
+                    showToast(res.message, res.mode === 'shared' ? 'success' : 'info');
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : 'Gagal membagikan PDF opname.',
+                      'error',
+                    );
+                  } finally {
+                    setPdfBusy(false);
+                  }
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>Bagikan PDF</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-cyan-800"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-1.5 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800"
               >
                 <Printer className="h-3.5 w-3.5" />
-                <span>Cetak / Simpan PDF</span>
+                <span>Cetak</span>
               </button>
               <button
                 type="button"

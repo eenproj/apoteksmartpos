@@ -102,6 +102,7 @@ const READ_METHODS = new Set([
   'getSalesNotificationFeed',
   'getStockCard',
   'getStockCardPage',
+  'getStockMutationSummary',
   'getStockHistory',
   'getReportPreview',
   'getInventory',
@@ -180,6 +181,10 @@ const STATIC_CACHE_POLICIES: Record<string, ReadCachePolicy> = {
   getKasirRecentTransactions: {domains: ['sales', 'global'], ttlMs: 30_000},
   getStockCard: {domains: ['stockCard', 'stock', 'global'], ttlMs: 60_000},
   getStockCardPage: {domains: ['stockCard', 'stock', 'global'], ttlMs: 60_000},
+  getStockMutationSummary: {
+    domains: ['stockCard', 'stock', 'sales', 'purchase', 'salesReturn', 'purchaseReturn', 'global'],
+    ttlMs: 20_000,
+  },
   getStockHistory: {domains: ['stock', 'stockCard', 'global'], ttlMs: 60_000},
   getReportPreview: {
     domains: ['sales', 'purchase', 'salesReturn', 'purchaseReturn', 'stock', 'stockCard', 'global'],

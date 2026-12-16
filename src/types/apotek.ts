@@ -677,4 +677,73 @@ export interface StockOpnameRecord {
   Dibuat?: string;
 }
 
+export type StockMutationPeriodMode = 'daily' | 'monthly';
+
+export interface StockMutationTypeBreakdown {
+  jenis: string;
+  label: string;
+  txCount: number;
+  qtyMasuk: number;
+  qtyKeluar: number;
+  netQty: number;
+}
+
+export interface StockMutationDayBucket {
+  date: string;
+  txCount: number;
+  inCount: number;
+  outCount: number;
+  qtyMasuk: number;
+  qtyKeluar: number;
+  netQty: number;
+  nilaiMasuk: number;
+  nilaiKeluar: number;
+}
+
+export interface StockMutationProductBucket {
+  ProdukID: string;
+  KodeProduk: string;
+  NamaProduk: string;
+  Satuan: string;
+  LokasiRak: string;
+  HargaBeli: number;
+  qtyMasuk: number;
+  qtyKeluar: number;
+  netQty: number;
+  nilaiMasuk: number;
+  nilaiKeluar: number;
+  saldoAkhir: number;
+  txCount: number;
+  pembelianQty: number;
+  penjualanQty: number;
+  opnameNetQty: number;
+  returMasukQty: number;
+  returKeluarQty: number;
+  lastTime: string;
+}
+
+export interface StockMutationSummaryResponse {
+  mode: StockMutationPeriodMode;
+  refDate: string;
+  periodFrom: string;
+  periodTo: string;
+  generatedAt: string;
+  totals: {
+    txCount: number;
+    inTxCount: number;
+    outTxCount: number;
+    activeProductCount: number;
+    qtyMasuk: number;
+    qtyKeluar: number;
+    netQty: number;
+    nilaiMasuk: number;
+    nilaiKeluar: number;
+    netNilai: number;
+  };
+  byType: StockMutationTypeBreakdown[];
+  dailySeries: StockMutationDayBucket[];
+  products: StockMutationProductBucket[];
+  recentEntries: Array<Record<string, unknown>>;
+}
+
 

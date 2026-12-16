@@ -20,6 +20,7 @@ import {
   Repeat,
   RotateCcw,
   Search,
+  Share2,
   Upload,
   X,
   Zap,
@@ -28,6 +29,7 @@ import * as XLSX from 'xlsx';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {createBarcodeDetector, openCameraMediaStream} from '../services/barcodeScanner';
+import {downloadOpnamePdf, shareOpnamePdf} from '../services/opnamePdf';
 import {
   exportRowsToCsv,
   formatDateID,
@@ -108,6 +110,15 @@ interface OpnameCameraFeedback {
   qtyFisik: number;
   selisih: number;
   message: string;
+  time: string;
+}
+
+interface ScannedProductFocus {
+  ProdukID: string;
+  KodeProduk: string;
+  NamaProduk: string;
+  NoBatch: string;
+  scannedCode: string;
   time: string;
 }
 
@@ -268,6 +279,8 @@ export const StockOpnameModule: React.FC = () => {
   const [showZeroBatches, setShowZeroBatches] = useState(false);
   const [wsPage, setWsPage] = useState(1);
   const [lastScannedKey, setLastScannedKey] = useState('');
+  const [scannedProductFocus, setScannedProductFocus] = useState<ScannedProductFocus | null>(null);
+  const [extraScannedProducts, setExtraScannedProducts] = useState<Record<string, Product>>({});
 
   // Commit review modal & posting progress
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -368,10 +381,16 @@ export const StockOpnameModule: React.FC = () => {
   const [histViewMode, setHistViewMode] = useState<HistoryViewMode>('sessions');
   const [beritaAcaraPayload, setBeritaAcaraPayload] = useState<OpnameBeritaAcaraPayload | null>(null);
 
-  const productsById = useMemo(
-    () => new Map((data?.master?.produk || []).map((p) => [String(p.ID), p])),
-    [data],
-  );
+  const productsById = useMemo(() => {
+    const map = new Map<string, Product>();
+    Object.values(extraScannedProducts).forEach((p) => {
+      map.set(String(p.ID), p);
+    });
+    (data?.master?.produk || []).forEach((p) => {
+      map.set(String(p.ID), p);
+    });
+    return map;
+  }, [data, extraScannedProducts]);
 
   const kategoriNameById = useMemo(
     () => new Map((data?.master?.kategori || []).map((k) => [String(k.ID), k.Nama])),
@@ -633,12 +652,21 @@ export const StockOpnameModule: React.FC = () => {
 
   const worksheetRowsBase = useMemo(() => {
     return allWorksheetRows.filter((r) => {
+      if (scannedProductFocus && r.ProdukID === scannedProductFocus.ProdukID) return true;
       if (!showZeroBatches && r.QtySistem === 0 && !r.hasCount && !r.isCustomBatch) return false;
       return true;
     });
-  }, [allWorksheetRows, showZeroBatches]);
+  }, [allWorksheetRows, showZeroBatches, scannedProductFocus]);
 
   const filteredWorksheetRows = useMemo(() => {
+    if (scannedProductFocus) {
+      const matched = worksheetRowsBase.filter((r) => r.ProdukID === scannedProductFocus.ProdukID);
+      return matched.sort((a, b) => {
+        if (a.key === lastScannedKey && b.key !== lastScannedKey) return -1;
+        if (b.key === lastScannedKey && a.key !== lastScannedKey) return 1;
+        return String(a.Expired || '9999-12-31').localeCompare(String(b.Expired || '9999-12-31'));
+      });
+    }
     const q = wsSearch.trim().toLowerCase();
     return worksheetRowsBase.filter((r) => {
       if (wsRackFilter !== 'all' && r.LokasiRak !== wsRackFilter) return false;
@@ -657,11 +685,19 @@ export const StockOpnameModule: React.FC = () => {
       }
       return true;
     });
-  }, [worksheetRowsBase, wsSearch, wsRackFilter, wsCategoryFilter, wsStatusFilter]);
+  }, [
+    worksheetRowsBase,
+    scannedProductFocus,
+    lastScannedKey,
+    wsSearch,
+    wsRackFilter,
+    wsCategoryFilter,
+    wsStatusFilter,
+  ]);
 
   useEffect(() => {
     setWsPage(1);
-  }, [wsSearch, wsRackFilter, wsCategoryFilter, wsStatusFilter, showZeroBatches]);
+  }, [wsSearch, wsRackFilter, wsCategoryFilter, wsStatusFilter, showZeroBatches, scannedProductFocus]);
 
   const wsTotalPages = Math.max(1, Math.ceil(filteredWorksheetRows.length / WORKSHEET_PAGE_SIZE));
   const safeWsPage = Math.min(wsPage, wsTotalPages);
@@ -789,6 +825,7 @@ export const StockOpnameModule: React.FC = () => {
     setDrafts({});
     setCustomBatches([]);
     setLastScannedKey('');
+    setScannedProductFocus(null);
     showToast('Hitungan kertas kerja dibersihkan.');
   };
 
@@ -876,6 +913,11 @@ export const StockOpnameModule: React.FC = () => {
       }
 
       const pid = String(prod.ID);
+      if (!allProds.some((p) => String(p.ID) === pid)) {
+        const resolvedProd = prod;
+        setExtraScannedProducts((prev) => ({...prev, [pid]: resolvedProd}));
+      }
+
       let prodBatches = batchesByProduct.get(pid) || [];
       if (prodBatches.length === 0 && !loadedOpProductsRef.current.has(pid)) {
         prodBatches = await ensureProductBatchesLoaded(pid);
@@ -899,20 +941,22 @@ export const StockOpnameModule: React.FC = () => {
       const rowKey = makeBatchKey(pid, batchNo);
 
       // Ensure batch appears in worksheet even if it's brand new
-      if (!chosenBatch && !customBatches.some((cb) => makeBatchKey(cb.ProdukID, cb.NoBatch) === rowKey)) {
-        setCustomBatches((prev) => [
-          ...prev,
-          {
-            ProdukID: pid,
-            NoBatch: batchNo,
-            Expired: expStr,
-            HargaBeli: Number(prod?.HargaBeli || 0),
-          },
-        ]);
-      }
-
-      if (sysQty === 0) {
-        setShowZeroBatches(true);
+      if (!chosenBatch) {
+        const prodCost = Number(prod?.HargaBeli || 0);
+        setCustomBatches((prev) => {
+          if (prev.some((cb) => makeBatchKey(cb.ProdukID, cb.NoBatch) === rowKey)) {
+            return prev;
+          }
+          return [
+            ...prev,
+            {
+              ProdukID: pid,
+              NoBatch: batchNo,
+              Expired: expStr,
+              HargaBeli: prodCost,
+            },
+          ];
+        });
       }
 
       const curDraft = draftsRef.current[rowKey];
@@ -949,6 +993,20 @@ export const StockOpnameModule: React.FC = () => {
         return nextMap;
       });
 
+      // Immediately isolate & display scanned product on worksheet across all scan sources & modes
+      setScannedProductFocus({
+        ProdukID: pid,
+        KodeProduk: prod.KodeProduk || '',
+        NamaProduk: prod.NamaProduk,
+        NoBatch: batchNo,
+        scannedCode: code,
+        time: timeStr,
+      });
+      setWsSearch('');
+      setWsRackFilter('all');
+      setWsCategoryFilter('all');
+      setWsStatusFilter('all');
+      setWsPage(1);
       setLastScannedKey(rowKey);
       if (activeTab !== 'worksheet') {
         setActiveTab('worksheet');
@@ -960,16 +1018,16 @@ export const StockOpnameModule: React.FC = () => {
         : `Sistem ${sysQty} · Fisik ${nextFisik} · Selisih ${diff > 0 ? `+${diff}` : diff}`;
       showToast(`${prod.NamaProduk} [${batchNo}] — ${summaryMsg}`);
 
-      // Jump worksheet filter/page cleanly if search isn't blocking, or focus input
-      if (options?.source !== 'camera' && !cameraOpenRef.current) {
+      // Focus row qty input or keep scanner input ready for next scan
+      if (!cameraOpenRef.current) {
         if (scanModeRef.current === 'focus') {
-          setWsSearch(prod.KodeProduk || prod.NamaProduk);
           window.setTimeout(() => {
             const el = qtyInputRefs.current[rowKey];
+            el?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
             el?.focus();
             el?.select();
-          }, 80);
-        } else {
+          }, 90);
+        } else if (options?.source !== 'camera') {
           barcodeInputRef.current?.focus();
         }
       }
@@ -991,7 +1049,6 @@ export const StockOpnameModule: React.FC = () => {
       activeTab,
       batchesByProduct,
       blindCount,
-      customBatches,
       data,
       ensureProductBatchesLoaded,
       showToast,
@@ -1011,6 +1068,8 @@ export const StockOpnameModule: React.FC = () => {
       streamRef.current = null;
     }
     scanBusyRef.current = false;
+    scanPausedRef.current = false;
+    cameraOpenRef.current = false;
     setScanPaused(false);
     setTorchSupported(false);
     setTorchOn(false);
@@ -1326,6 +1385,7 @@ export const StockOpnameModule: React.FC = () => {
       setDrafts({});
       setCustomBatches([]);
       setLastScannedKey('');
+      setScannedProductFocus(null);
       showToast(
         `${countedRows.length} baris stok opname berhasil diposting (${sessionNo}).`,
       );
@@ -2021,7 +2081,10 @@ export const StockOpnameModule: React.FC = () => {
                 <input
                   type="search"
                   value={wsSearch}
-                  onChange={(e) => setWsSearch(e.target.value)}
+                  onChange={(e) => {
+                    setScannedProductFocus(null);
+                    setWsSearch(e.target.value);
+                  }}
                   placeholder="Cari nama obat, kode, barcode, no. batch, rak..."
                   className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-8 text-xs text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
@@ -2030,7 +2093,10 @@ export const StockOpnameModule: React.FC = () => {
               <select
                 aria-label="Filter Rak"
                 value={wsRackFilter}
-                onChange={(e) => setWsRackFilter(e.target.value)}
+                onChange={(e) => {
+                  setScannedProductFocus(null);
+                  setWsRackFilter(e.target.value);
+                }}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               >
                 <option value="all">Semua Rak</option>
@@ -2044,7 +2110,10 @@ export const StockOpnameModule: React.FC = () => {
               <select
                 aria-label="Filter Kategori"
                 value={wsCategoryFilter}
-                onChange={(e) => setWsCategoryFilter(e.target.value)}
+                onChange={(e) => {
+                  setScannedProductFocus(null);
+                  setWsCategoryFilter(e.target.value);
+                }}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               >
                 <option value="all">Semua Kategori</option>
@@ -2058,7 +2127,10 @@ export const StockOpnameModule: React.FC = () => {
               <select
                 aria-label="Filter Status Hitung"
                 value={wsStatusFilter}
-                onChange={(e) => setWsStatusFilter(e.target.value as WorksheetStatusFilter)}
+                onChange={(e) => {
+                  setScannedProductFocus(null);
+                  setWsStatusFilter(e.target.value as WorksheetStatusFilter);
+                }}
                 className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               >
                 <option value="all">Semua Status ({worksheetRowsBase.length})</option>
@@ -2134,10 +2206,60 @@ export const StockOpnameModule: React.FC = () => {
                       ]),
                     );
                   }}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Ekspor CSV</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={filteredWorksheetRows.length === 0}
+                  onClick={() => {
+                    const sourceRows = countedRows.length > 0 ? countedRows : filteredWorksheetRows;
+                    const pdfRows: StockOpnameRecord[] = sourceRows.map((r) => {
+                      const qPhys = r.hasCount ? r.qtyFisikNum : r.QtySistem;
+                      const adj = qPhys - r.QtySistem;
+                      return {
+                        ID: r.key,
+                        Tanggal: opDate,
+                        NoOpname: `DRAFT-${opDate}`,
+                        ProdukID: r.ProdukID,
+                        KodeProduk: r.KodeProduk,
+                        NamaProduk: r.NamaProduk,
+                        LokasiRak: r.LokasiRak,
+                        NoBatch: r.NoBatch,
+                        Expired: r.Expired,
+                        QtySistem: r.QtySistem,
+                        QtyFisik: qPhys,
+                        Penyesuaian: adj,
+                        StatusSelisih: adj > 0 ? 'LEBIH' : adj < 0 ? 'KURANG' : 'SESUAI',
+                        HargaBeli: r.HargaBeli,
+                        NilaiSistem: r.nilaiSistem,
+                        NilaiFisik: r.HargaBeli * qPhys,
+                        HargaPenyesuaian: r.HargaBeli * adj,
+                        AlasanSelisih: r.alasanSelisih || (r.hasCount ? 'Sesuai Fisik' : 'Belum dihitung'),
+                        Catatan: r.catatan,
+                        DibuatOleh: apotekApi.getUser()?.nama || apotekApi.getUser()?.username || '',
+                      };
+                    });
+                    const filename = downloadOpnamePdf({
+                      title:
+                        countedRows.length > 0
+                          ? 'Laporan Hasil Hitung Fisik Opname (Draf)'
+                          : 'Kertas Kerja Stok Opname',
+                      noOpname: `DRAFT-${opDate}`,
+                      tanggal: opDate,
+                      petugas: apotekApi.getUser()?.nama || apotekApi.getUser()?.username || '',
+                      apotek: data?.apotek,
+                      rows: pdfRows,
+                      blindMode: blindCount,
+                    });
+                    showToast(`PDF "${filename}" berhasil diunduh.`);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-cyan-700 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-cyan-800 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Ekspor PDF</span>
                 </button>
                 {(wsStats.countedCount > 0 || customBatches.length > 0) && (
                   <button
@@ -2151,6 +2273,52 @@ export const StockOpnameModule: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {scannedProductFocus && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-300 bg-cyan-50/80 px-4 py-2.5 text-xs dark:border-cyan-800 dark:bg-cyan-950/40">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Barcode className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-300" />
+                  <div className="min-w-0">
+                    <div className="truncate font-bold text-cyan-950 dark:text-cyan-100">
+                      Menampilkan Produk Hasil Pemindaian: {scannedProductFocus.NamaProduk}
+                      {scannedProductFocus.KodeProduk ? ` (${scannedProductFocus.KodeProduk})` : ''}
+                    </div>
+                    <div className="font-mono text-[11px] text-cyan-800 dark:text-cyan-300">
+                      Kode dipindai: {scannedProductFocus.scannedCode} · Batch fokus:{' '}
+                      {scannedProductFocus.NoBatch} · {filteredWorksheetRows.length} batch ditampilkan (
+                      {scannedProductFocus.time})
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {lastScannedKey && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = qtyInputRefs.current[lastScannedKey];
+                        el?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+                        el?.focus();
+                        el?.select();
+                      }}
+                      className="rounded-lg border border-cyan-600 bg-white px-2.5 py-1 text-[11px] font-bold text-cyan-800 hover:bg-cyan-50 dark:border-cyan-700 dark:bg-slate-900 dark:text-cyan-200"
+                    >
+                      Ubah Qty Fisik
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScannedProductFocus(null);
+                      barcodeInputRef.current?.focus();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Tampilkan Semua Produk</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Mobile Card List (< lg) */}
             <div className="mt-4 space-y-3 lg:hidden">
@@ -2178,8 +2346,15 @@ export const StockOpnameModule: React.FC = () => {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-sm font-bold text-slate-900 dark:text-white">
-                            {row.NamaProduk}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-bold text-slate-900 dark:text-white">
+                              {row.NamaProduk}
+                            </span>
+                            {isLatest && (
+                              <span className="rounded bg-cyan-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                Hasil Pindai
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 font-mono text-[11px] text-slate-500">
                             {row.KodeProduk}
@@ -2370,8 +2545,15 @@ export const StockOpnameModule: React.FC = () => {
                           }
                         >
                           <td className="px-3 py-2">
-                            <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              {row.NamaProduk}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                {row.NamaProduk}
+                              </span>
+                              {isLatest && (
+                                <span className="rounded bg-cyan-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  Hasil Pindai
+                                </span>
+                              )}
                             </div>
                             <div className="font-mono text-[11px] text-slate-500">
                               {row.KodeProduk}
@@ -2943,10 +3125,56 @@ export const StockOpnameModule: React.FC = () => {
                     ]),
                   );
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Ekspor CSV</span>
+              </button>
+              <button
+                type="button"
+                disabled={filteredHistoryRows.length === 0}
+                onClick={() => {
+                  const periodCode =
+                    histFrom || histTo
+                      ? `PERIODE_${histFrom || 'AWAL'}_sd_${histTo || 'AKHIR'}`
+                      : 'REKAP_OPNAME';
+                  const filename = downloadOpnamePdf({
+                    title: 'Laporan Hasil Opname Fisik Stok',
+                    noOpname: periodCode,
+                    tanggal: histTo || todayInputDate(),
+                    petugas: apotekApi.getUser()?.nama || apotekApi.getUser()?.username || '',
+                    apotek: data?.apotek,
+                    rows: filteredHistoryRows,
+                  });
+                  showToast(`PDF "${filename}" berhasil diunduh.`);
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-700 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-cyan-800 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>Unduh PDF</span>
+              </button>
+              <button
+                type="button"
+                disabled={filteredHistoryRows.length === 0}
+                onClick={async () => {
+                  const periodCode =
+                    histFrom || histTo
+                      ? `PERIODE_${histFrom || 'AWAL'}_sd_${histTo || 'AKHIR'}`
+                      : 'REKAP_OPNAME';
+                  const res = await shareOpnamePdf({
+                    title: 'Laporan Hasil Opname Fisik Stok',
+                    noOpname: periodCode,
+                    tanggal: histTo || todayInputDate(),
+                    petugas: apotekApi.getUser()?.nama || apotekApi.getUser()?.username || '',
+                    apotek: data?.apotek,
+                    rows: filteredHistoryRows,
+                  });
+                  showToast(res.message, res.mode === 'shared' ? 'success' : 'info');
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>Bagikan PDF</span>
               </button>
               <button
                 type="button"
@@ -2963,10 +3191,10 @@ export const StockOpnameModule: React.FC = () => {
                     rows: filteredHistoryRows,
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-40"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-1.5 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-40"
               >
                 <Printer className="h-3.5 w-3.5" />
-                <span>Cetak Berita Acara</span>
+                <span>Pratinjau / Cetak</span>
               </button>
             </div>
           </div>
@@ -3128,22 +3356,43 @@ export const StockOpnameModule: React.FC = () => {
                           {formatRupiah(grp.diffRp)}
                         </td>
                         <td className="px-3 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBeritaAcaraPayload({
-                                title: `Berita Acara Stok Opname · ${grp.noOpname}`,
-                                noOpname: grp.noOpname,
-                                tanggal: grp.tanggal,
-                                petugas: grp.petugas,
-                                rows: grp.rows,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
-                          >
-                            <FileText className="h-3 w-3" />
-                            <span>Berita Acara</span>
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const filename = downloadOpnamePdf({
+                                  title: `Berita Acara Stok Opname · ${grp.noOpname}`,
+                                  noOpname: grp.noOpname,
+                                  tanggal: grp.tanggal,
+                                  petugas: grp.petugas,
+                                  apotek: data?.apotek,
+                                  rows: grp.rows,
+                                });
+                                showToast(`PDF "${filename}" berhasil diunduh.`);
+                              }}
+                              title="Unduh langsung laporan opname sebagai file PDF"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            >
+                              <Download className="h-3 w-3" />
+                              <span>PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBeritaAcaraPayload({
+                                  title: `Berita Acara Stok Opname · ${grp.noOpname}`,
+                                  noOpname: grp.noOpname,
+                                  tanggal: grp.tanggal,
+                                  petugas: grp.petugas,
+                                  rows: grp.rows,
+                                })
+                              }
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-cyan-700 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+                            >
+                              <FileText className="h-3 w-3" />
+                              <span>Berita Acara</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -3674,7 +3923,18 @@ export const StockOpnameModule: React.FC = () => {
                       {cameraFeedback.message}
                     </div>
                   </div>
-                  <span className="font-mono text-[10px] opacity-75">{cameraFeedback.time}</span>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="font-mono text-[10px] opacity-75">{cameraFeedback.time}</span>
+                    {cameraFeedback.ok && (
+                      <button
+                        type="button"
+                        onClick={stopCamera}
+                        className="rounded-lg bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-800"
+                      >
+                        Lihat Produk di Tabel
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 

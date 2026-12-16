@@ -103,14 +103,19 @@ const GLOSSARY_TERMS: GlossaryItem[] = [
       'Batas kendali stok agar tidak kehabisan maupun menumpuk: Safety Stock adalah stok pengaman, ROP (Reorder Point / Min) adalah titik pemicu order ulang sesuai Lead Time PBF, dan Max Stok adalah batas pengisian maksimal.',
   },
   {
-    term: 'Stok Opname',
+    term: 'Stok Opname & Hitung Buta (Blind Count)',
     meaning:
-      'Kegiatan menghitung jumlah fisik obat yang benar-benar ada di rak apotek lalu mencocokkannya dengan catatan jumlah di aplikasi.',
+      'Kegiatan menghitung jumlah fisik obat di rak per nomor batch lalu mencocokkannya dengan stok sistem dan nilai HPP, lengkap dengan mode Hitung Buta (menyembunyikan stok sistem saat menghitung), pencatatan selisih, serta Berita Acara PDF.',
   },
   {
-    term: 'Barcode',
+    term: 'Mutasi Stok Harian & Bulanan',
     meaning:
-      'Kode garis atau kotak pada kemasan obat yang bisa dipindai memakai kamera ponsel/laptop atau alat pemindai kasir agar nama obat langsung muncul tanpa mengetik.',
+      'Ringkasan arus masuk (pembelian, retur jual, penyesuaian lebih) dan keluar (penjualan kasir, retur beli, penyesuaian kurang) secara real-time per hari maupun per bulan untuk mengaudit pergerakan stok.',
+  },
+  {
+    term: 'Barcode & Label Batch FEFO',
+    meaning:
+      'Kode garis atau QR Code pada kemasan atau label rak yang memuat identitas obat dan nomor batch/ED sehingga pemindaian di Menu Kasir dan Stok Opname berjalan instan dan akurat.',
   },
   {
     term: 'PWA (Mode Aplikasi Terpasang)',
@@ -177,7 +182,19 @@ const FAQ_ITEMS: FaqItem[] = [
     question:
       'Apakah penginputan stok awal saat pertama kali memakai aplikasi bisa menggunakan fitur Unduh & Impor Excel di menu Stok Opname?',
     answer:
-      'Bisa. Caranya: (1) Daftarkan produk lebih dulu di Master Data → Master Produk (bisa memakai fitur Unduh Template & Impor Produk massal). (2) Buka Persediaan → Stok Opname lalu klik Unduh Template Excel. (3) Isi KodeProduk/ProdukID, NoBatch (wajib diisi, misalnya AWAL atau DEFAULT jika belum ada nomor batch), QtyFisik, serta tanggal Expired dengan format teks YYYY-MM-DD (contoh: 2027-12-31). (4) Karena unduhan template hanya berisi contoh 30 produk pertama dan sekali unggah dibatasi maksimal 200 baris, tambahkan baris produk lain atau bagi file jika lebih dari 200 baris, lalu klik Impor Batch Opname dan Posting Semua ke Server.',
+      'Bisa. Caranya: (1) Daftarkan produk lebih dulu di Master Data → Master Produk (bisa memakai fitur Unduh Template & Impor Produk massal). (2) Buka Persediaan → Stok Opname lalu klik tab Input Satuan & Excel → Template Contoh / Unduh Kertas Kerja Aktif. (3) Isi KodeProduk/ProdukID, NoBatch (wajib diisi, misalnya AWAL atau DEFAULT jika belum ada nomor batch), QtyFisik, serta tanggal Expired dengan format teks YYYY-MM-DD (contoh: 2027-12-31). (4) Klik Impor File Excel lalu Posting Semua ke Server.',
+  },
+  {
+    question:
+      'Bagaimana cara mencetak label QR Code atau barcode batch FEFO untuk ditempel di rak atau kemasan eceran?',
+    answer:
+      'Buka Persediaan → Stok & Batch (klik ikon/tombol Label Batch pada produk atau batch FEFO) atau buka Master Data → Master Produk untuk mencetak label kode produk secara langsung maupun massal dengan pilihan ukuran stiker.',
+  },
+  {
+    question:
+      'Bagaimana cara memantau arus keluar-masuk obat harian dan bulanan secara real-time, serta mengunduh atau membagikan laporan Stok Opname ke PDF?',
+    answer:
+      'Untuk arus keluar-masuk obat real-time, buka Persediaan → Stok & Batch → tab Ringkasan Mutasi atau Persediaan → Kartu Stok Mutasi, lalu pilih tampilan Harian atau Bulanan dengan pemantauan otomatis setiap 30 detik. Untuk laporan Stok Opname, gunakan tombol Ekspor PDF pada Lembar Kerja Opname maupun tombol Unduh PDF dan Bagikan PDF pada tab Riwayat & Berita Acara (atau dari dalam pratinjau Berita Acara).',
   },
 ];
 
@@ -300,11 +317,12 @@ export const UserGuidePage: React.FC = () => {
             </li>
             <li>
               <strong className="text-slate-900 dark:text-white">
-                Pengawasan Stok FEFO, Pareto ABC &amp; Min-Max (ROP/Safety Stock):
+                Pengawasan Stok FEFO, Label Batch, Mutasi Real-Time, Pareto ABC &amp; Min-Max:
               </strong>{' '}
-              Mencatat setiap kiriman obat beserta nomor batch dan tanggal kedaluwarsanya, memberi
-              peringatan dini sebelum obat melewati batas pakai, serta menghitung klasifikasi Pareto
-              A/B/C, Safety Stock, Reorder Point (ROP), dan batas Max secara otomatis.
+              Mencatat setiap kiriman obat beserta nomor batch dan tanggal kedaluwarsanya, mencetak
+              label QR Code &amp; barcode batch FEFO, memantau ringkasan mutasi stok harian dan
+              bulanan secara real-time, memberi peringatan dini kedaluwarsa, serta menghitung
+              klasifikasi Pareto A/B/C, Safety Stock, Reorder Point (ROP), dan batas Max otomatis.
             </li>
             <li>
               <strong className="text-slate-900 dark:text-white">
@@ -316,9 +334,13 @@ export const UserGuidePage: React.FC = () => {
               memantau riwayat belanja per supplier berdasarkan periode tanggal.
             </li>
             <li>
-              <strong className="text-slate-900 dark:text-white">Retur &amp; Stok Opname:</strong>{' '}
-              Mencatat pengembalian barang dari pembeli maupun ke pemasok, serta mencocokkan stok
-              fisik di rak dengan catatan aplikasi.
+              <strong className="text-slate-900 dark:text-white">
+                Retur &amp; Stok Opname Fisik + Berita Acara PDF:
+              </strong>{' '}
+              Mencatat pengembalian barang dari pembeli maupun ke pemasok, melakukan opname fisik
+              per batch (termasuk mode Hitung Buta dan pemindai barcode fokus produk), menyusun
+              Berita Acara selisih stok &amp; nilai HPP, serta mengunduh atau membagikan laporan
+              hasil opname dalam format PDF.
             </li>
             <li>
               <strong className="text-slate-900 dark:text-white">
@@ -492,6 +514,13 @@ export const UserGuidePage: React.FC = () => {
               atau Petugas Gudang, lalu sesuaikan izin tiap menu dan tombol melalui{' '}
               <strong>Manajemen Akses</strong>.
             </li>
+            <li>
+              <strong>Cetak Label QR Code &amp; Barcode Batch FEFO:</strong> Dari{' '}
+              <em>Master Data → Master Produk</em> atau <em>Persediaan → Stok &amp; Batch</em>,
+              gunakan tombol cetak label untuk menghasilkan stiker QR Code / barcode lengkap dengan
+              kode produk, nomor batch, dan tanggal kedaluwarsa guna mempercepat pemindaian kasir dan
+              stok opname.
+            </li>
           </ol>
         </div>
 
@@ -560,12 +589,15 @@ export const UserGuidePage: React.FC = () => {
               menghitung uang kembalian otomatis, lalu klik <strong>Proses &amp; Bayar</strong>.
             </li>
             <li>
-              <strong>Cetak Struk Pembelian (Thermal Langsung atau Browser):</strong> Jika printer
+              <strong>Cetak Struk Pembelian (Cepat — Thermal Langsung atau Browser):</strong>{' '}
+              Begitu Anda menekan tombol <strong>Proses &amp; Bayar</strong> atau{' '}
+              <strong>Posting Transfer &amp; Cetak Struk</strong>, transaksi langsung tersimpan
+              secara responsif dan jendela struk segera terbuka tanpa jeda panjang. Jika printer
               thermal sudah terhubung di bar kasir (Bluetooth/USB) dan opsi{' '}
-              <strong>Auto-Cetak</strong> aktif, struk akan tercetak otomatis begitu transaksi
-              selesai. Anda juga dapat menekan tombol <strong>Cetak Thermal</strong> pada jendela
-              pratinjau struk untuk mengirim langsung ke printer thermal ESC/POS (58 mm / 80 mm),
-              atau memilih <strong>Cetak Browser</strong> sebagai cadangan.
+              <strong>Auto-Cetak</strong> aktif, struk akan tercetak otomatis seketika. Anda juga
+              dapat menekan tombol <strong>Cetak Thermal</strong> pada jendela pratinjau struk untuk
+              mengirim langsung ke printer thermal ESC/POS (58 mm / 80 mm), atau memilih{' '}
+              <strong>Cetak Browser</strong> sebagai cadangan.
             </li>
             <li>
               <strong>Pantau Transaksi Terakhir:</strong> Di bagian paling bawah Menu Kasir terdapat
@@ -584,10 +616,26 @@ export const UserGuidePage: React.FC = () => {
           </h3>
           <ol className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             <li>
-              <strong>Memantau Stok &amp; Batch (FEFO):</strong> Buka <em>Persediaan → Stok &amp; Batch</em>{' '}
-              pada tab <strong>Stok &amp; Batch (FEFO)</strong> untuk melihat sisa stok tiap obat
-              beserta rincian nomor batch dan tanggal kedaluwarsa. Anda bisa menyaring daftar hanya
-              untuk stok menipis, dekat kedaluwarsa, atau sudah kedaluwarsa.
+              <strong>Memantau Stok, Label &amp; Mutasi Real-Time (Harian / Bulanan):</strong> Buka{' '}
+              <em>Persediaan → Stok &amp; Batch</em> pada tab <strong>Stok &amp; Batch (FEFO)</strong>{' '}
+              untuk melihat sisa stok tiap batch, tanggal kedaluwarsa, serta mencetak label QR/barcode
+              batch FEFO. Untuk memantau arus masuk dan keluar obat secara langsung, pindah ke tab{' '}
+              <strong>Ringkasan Mutasi</strong> (atau buka <em>Persediaan → Kartu Stok Mutasi</em>):
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs">
+                <li>
+                  Pilih mode <strong>Harian</strong> atau <strong>Bulanan</strong> serta tanggal/bulan
+                  acuan, lalu aktifkan <strong>Pantau Real-Time</strong> agar angka otomatis disegarkan
+                  setiap 30 detik (atau tekan tombol <strong>Perbarui</strong> kapan saja).
+                </li>
+                <li>
+                  Telusuri 4 ringkasan metrik (Total Masuk, Total Keluar, Perubahan Netto, Nilai HPP),
+                  tab <strong>Ringkasan &amp; Jenis Transaksi</strong>, <strong>Tren Harian</strong>{' '}
+                  (klik baris tanggal untuk langsung membuka detail harian tanggal tersebut),{' '}
+                  <strong>Per Produk</strong> (klik produk untuk menyaring Kartu Stok), dan{' '}
+                  <strong>Mutasi Terbaru</strong>, atau unduh laporannya lewat tombol{' '}
+                  <strong>Ekspor CSV</strong>.
+                </li>
+              </ul>
             </li>
             <li>
               <strong>Analisis Kontrol Persediaan (Pareto ABC · ROP · Min-Max):</strong> Masih di{' '}
@@ -601,24 +649,42 @@ export const UserGuidePage: React.FC = () => {
               pembelian.
             </li>
             <li>
-              <strong>Melakukan Stok Opname (Pemindai Barcode / Satuan):</strong> Buka{' '}
-              <em>Persediaan → Stok Opname</em>. Anda dapat memindai barcode kemasan satu per satu
-              memakai kamera atau alat scanner agar kolom obat terisi cepat, lalu masukkan jumlah
-              fisik sebenarnya di rak. Sistem otomatis menghitung selisih (lebih atau kurang) terhadap
-              stok catatan aplikasi sebelum disimpan. Jika diakses melalui <strong>HP atau tablet</strong>,
-              daftar hasil pemindai barcode otomatis tampil dalam bentuk <strong>kartu</strong>{' '}
-              vertikal agar nyaman diisi tanpa harus menggeser layar ke samping.
+              <strong>Melakukan Opname Fisik Stok Obat (Lembar Kerja &amp; Pemindai Barcode):</strong>{' '}
+              Buka <em>Persediaan → Stok Opname</em>. Di tab <strong>Lembar Kerja Opname</strong>,
+              Anda dapat membandingkan stok fisik di rak terhadap stok sistem per batch (atau aktifkan
+              tombol <strong>Hitung Buta</strong> agar stok sistem disembunyikan selama penghitungan):
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs">
+                <li>
+                  <strong>Pemindai Barcode Fokus Produk:</strong> Saat Anda memindai barcode atau QR
+                  batch menggunakan scanner USB/Bluetooth maupun kamera, daftar lembar kerja{' '}
+                  <strong>otomatis menampilkan produk hasil pemindaian tersebut saja</strong> agar
+                  fokus pengisian jumlah fisik lebih cepat dan minim salah baris. Klik tombol{' '}
+                  <strong>Tampilkan Semua Produk</strong> jika ingin kembali melihat seluruh daftar
+                  batch.
+                </li>
+                <li>
+                  <strong>Selisih &amp; Posting Opname:</strong> Isi <em>Qty Fisik</em>, pilih{' '}
+                  <em>Alasan Selisih</em> dan <em>Catatan</em> jika ada selisih lebih/kurang, lalu
+                  klik <strong>Posting Hasil Opname</strong> untuk memperbarui stok batch &amp; Kartu
+                  Stok secara resmi.
+                </li>
+              </ul>
             </li>
             <li>
-              <strong>Menelusuri Riwayat Stok Opname:</strong> Pada bagian{' '}
-              <em>Riwayat Stok Opname</em> di bawahnya, Anda dapat menyaring catatan penyesuaian
-              memakai kotak pencarian nama produk/nomor batch maupun <strong>filter periode tanggal
-              (Dari – Sampai)</strong> sebelum membuka rinciannya lewat tombol panah.
+              <strong>Riwayat Opname, Berita Acara &amp; Ekspor / Bagikan PDF:</strong> Pada tab{' '}
+              <strong>Riwayat &amp; Berita Acara</strong>, Anda dapat menyaring hasil opname menurut
+              pencarian produk/nomor opname, rentang tanggal, status selisih, atau alasan selisih.
+              Gunakan tombol <strong>Unduh PDF</strong>, <strong>Bagikan PDF</strong> (langsung kirim
+              file PDF lewat menu berbagi perangkat / WhatsApp / Email), atau{' '}
+              <strong>Pratinjau / Cetak</strong> untuk mencetak Berita Acara resmi (lengkap dengan
+              opsi filter <em>Hanya Item Selisih</em> serta blok tanda tangan Petugas dan Apoteker
+              Penanggung Jawab). Tersedia juga tombol <strong>Ekspor PDF</strong> pada Lembar Kerja
+              untuk mencetak draf hitungan fisik.
             </li>
             <li>
-              <strong>Input Stok Awal Massal via Unduh &amp; Impor Excel Stok Opname:</strong> Bagi
-              apotek yang baru pertama kali menggunakan aplikasi dan ingin langsung mengisi stok
-              awal lengkap dengan nomor batch serta tanggal kedaluwarsa, ikuti urutan berikut:
+              <strong>Input Stok Awal &amp; Opname Massal via Excel:</strong> Pindah ke tab{' '}
+              <strong>Input Satuan &amp; Excel</strong> pada halaman <em>Stok Opname</em> jika ingin
+              menginput satu batch manual atau mengunggah file spreadsheet secara massal:
               <ul className="mt-2 list-disc space-y-1.5 pl-5">
                 <li>
                   <strong>Syarat utama:</strong> Pastikan nama dan kode obat sudah terdaftar terlebih
@@ -626,9 +692,8 @@ export const UserGuidePage: React.FC = () => {
                   <em>ProdukID</em> atau <em>KodeProduk</em>).
                 </li>
                 <li>
-                  Klik <strong>Unduh Template Excel</strong> di halaman <em>Stok Opname</em>. File
-                  bawaan mencontohkan maksimal 30 produk pertama—jika produk Anda lebih banyak,
-                  tambahkan baris produk lainnya di file Excel tersebut sesuai kode produknya.
+                  Klik <strong>Unduh Kertas Kerja Aktif</strong> atau <strong>Template Contoh</strong>{' '}
+                  di tab <em>Input Satuan &amp; Excel</em>.
                 </li>
                 <li>
                   Isi kolom wajib di setiap baris: <strong>KodeProduk</strong> (atau{' '}
@@ -642,17 +707,17 @@ export const UserGuidePage: React.FC = () => {
                   kedaluwarsa terbaca oleh sistem FEFO.
                 </li>
                 <li>
-                  Klik <strong>Impor Batch Opname</strong> (maksimal 200 baris per sekali unggah;
-                  jika lebih dari 200 baris, pecah menjadi beberapa file), periksa pratinjau selisih,
-                  lalu klik <strong>Posting Semua ke Server</strong>.
+                  Klik <strong>Impor File Excel</strong>, periksa pratinjau selisih, lalu klik{' '}
+                  <strong>Posting Semua ke Server</strong>.
                 </li>
               </ul>
             </li>
             <li>
-              <strong>Melihat Riwayat Pergerakan (Kartu Stok):</strong> Buka{' '}
-              <em>Persediaan → Kartu Stok Mutasi</em> untuk menelusuri kapan dan oleh siapa suatu
-              obat bertambah (pembelian/retur jual) atau berkurang (penjualan/opname/retur beli).
-              Data mutasi juga bisa diunduh dalam format CSV untuk arsip.
+              <strong>Melihat Riwayat Pergerakan Detail (Kartu Stok):</strong> Buka{' '}
+              <em>Persediaan → Kartu Stok Mutasi</em> untuk memantau ringkasan mutasi harian/bulanan
+              di bagian atas sekaligus menelusuri baris transaksi detail kapan dan oleh siapa suatu
+              obat bertambah atau berkurang. Data mutasi juga bisa diunduh dalam format CSV untuk
+              arsip.
             </li>
           </ol>
         </div>
@@ -781,6 +846,24 @@ export const UserGuidePage: React.FC = () => {
             <strong>Hitung Ulang</strong> lalu terapkan batas ROP &amp; Kelas ABC ke Master Produk
             agar obat fast-moving (Kelas A) tidak pernah kekosongan stok dan obat slow-moving
             (Kelas C) tidak menumpuk hingga kedaluwarsa.
+          </li>
+          <li>
+            <strong className="text-slate-900 dark:text-white">
+              Tempel Label QR / Barcode Batch FEFO di Rak &amp; Bagikan PDF Opname Langsung:
+            </strong>{' '}
+            Cetak label QR/barcode batch FEFO dari menu <em>Stok &amp; Batch</em> untuk ditempel di
+            kotak rak. Saat opname fisik, pindai label agar sistem otomatis menampilkan produk terkait
+            saja, aktifkan <em>Hitung Buta</em> bila ingin audit independen, lalu klik{' '}
+            <strong>Unduh PDF</strong> atau <strong>Bagikan PDF</strong> untuk segera mengirim
+            Berita Acara ke Apoteker Penanggung Jawab maupun pemilik apotek.
+          </li>
+          <li>
+            <strong className="text-slate-900 dark:text-white">
+              Cek Ringkasan Mutasi Harian Saat Tutup Shift:
+            </strong>{' '}
+            Biasakan membuka tab <em>Ringkasan Mutasi</em> di menu <em>Stok &amp; Batch</em> atau
+            halaman <em>Kartu Stok Mutasi</em> sebelum pergantian shift untuk memastikan total barang
+            keluar-masuk hari itu selaras dengan rekap penjualan kasir dan faktur pembelian.
           </li>
         </ul>
       </section>
