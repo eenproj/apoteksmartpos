@@ -17,11 +17,20 @@ export interface DashboardSnapshotRecord {
 }
 
 const SNAPSHOT_PREFIX = 'apotek_dash_snap_v1_';
+const CHART_SESSION_PREFIX = 'apotek_chart_lazy_v1_';
 const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const CHART_CACHE_MAX_AGE_MS = 30 * 60 * 1000;
 const MAX_LOCAL_LOGO_CHARS = 48_000;
 const MAX_MEMORY_CHARTS = 24;
+const MAX_SESSION_CHARTS = 12;
 
-const memoryChartCache = new Map<string, {response: ChartResponse; cachedAt: number}>();
+interface CachedChartEntry {
+  response: ChartResponse;
+  cachedAt: number;
+}
+
+const memoryChartCache = new Map<string, CachedChartEntry>();
+const inflightChartRequests = new Map<string, Promise<ChartResponse | null>>();
 
 export function buildDashboardScope(user: UserSession | null | undefined): string {
   if (!user) return '';
@@ -104,6 +113,62 @@ export function buildChartRevisionToken(
   ].join('|');
 }
 
+export function buildChartCacheKey(
+  scope: string,
+  revToken: string,
+  mode: string,
+  offset: number,
+): string {
+  return `${scope}|${revToken}|${mode}|${offset}`;
+}
+
+function readChartFromSession(key: string): ChartResponse | null {
+  if (typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(`${CHART_SESSION_PREFIX}${key}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedChartEntry;
+    if (!parsed || typeof parsed !== 'object' || !parsed.response) return null;
+    const age = Date.now() - Number(parsed.cachedAt || 0);
+    if (!Number.isFinite(age) || age < 0 || age > CHART_CACHE_MAX_AGE_MS) {
+      sessionStorage.removeItem(`${CHART_SESSION_PREFIX}${key}`);
+      return null;
+    }
+    return parsed.response;
+  } catch {
+    return null;
+  }
+}
+
+function writeChartToSession(key: string, entry: CachedChartEntry): void {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    const chartKeys: Array<{k: string; ts: number}> = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const storageKey = sessionStorage.key(i);
+      if (!storageKey || !storageKey.startsWith(CHART_SESSION_PREFIX)) continue;
+      let ts = 0;
+      try {
+        const parsed = JSON.parse(sessionStorage.getItem(storageKey) || '{}') as {cachedAt?: number};
+        ts = Number(parsed.cachedAt || 0);
+      } catch {
+        ts = 0;
+      }
+      chartKeys.push({k: storageKey, ts});
+    }
+    if (chartKeys.length >= MAX_SESSION_CHARTS) {
+      chartKeys.sort((a, b) => a.ts - b.ts);
+      const evictCount = chartKeys.length - MAX_SESSION_CHARTS + 1;
+      for (let i = 0; i < evictCount; i += 1) {
+        sessionStorage.removeItem(chartKeys[i].k);
+      }
+    }
+    sessionStorage.setItem(`${CHART_SESSION_PREFIX}${key}`, JSON.stringify(entry));
+  } catch {
+    // Ignore sessionStorage quota or restricted mode errors
+  }
+}
+
 export function getCachedDashboardChart(
   scope: string,
   revToken: string,
@@ -111,13 +176,30 @@ export function getCachedDashboardChart(
   offset: number,
 ): ChartResponse | null {
   if (!scope) return null;
-  const key = `${scope}|${revToken}|${mode}|${offset}`;
+  const key = buildChartCacheKey(scope, revToken, mode, offset);
   const hit = memoryChartCache.get(key);
-  if (!hit) return null;
-  // Refresh LRU position
-  memoryChartCache.delete(key);
-  memoryChartCache.set(key, hit);
-  return hit.response;
+  if (hit) {
+    memoryChartCache.delete(key);
+    memoryChartCache.set(key, hit);
+    return hit.response;
+  }
+
+  const sessionHit = readChartFromSession(key);
+  if (sessionHit) {
+    setMemoryChartCache(key, {response: sessionHit, cachedAt: Date.now()});
+    return sessionHit;
+  }
+  return null;
+}
+
+function setMemoryChartCache(key: string, entry: CachedChartEntry): void {
+  if (memoryChartCache.has(key)) memoryChartCache.delete(key);
+  while (memoryChartCache.size >= MAX_MEMORY_CHARTS) {
+    const oldest = memoryChartCache.keys().next().value;
+    if (!oldest) break;
+    memoryChartCache.delete(oldest);
+  }
+  memoryChartCache.set(key, entry);
 }
 
 export function setCachedDashboardChart(
@@ -128,16 +210,55 @@ export function setCachedDashboardChart(
   response: ChartResponse,
 ): void {
   if (!scope || !response) return;
-  const key = `${scope}|${revToken}|${mode}|${offset}`;
-  if (memoryChartCache.has(key)) memoryChartCache.delete(key);
-  while (memoryChartCache.size >= MAX_MEMORY_CHARTS) {
-    const oldest = memoryChartCache.keys().next().value;
-    if (!oldest) break;
-    memoryChartCache.delete(oldest);
-  }
-  memoryChartCache.set(key, {response, cachedAt: Date.now()});
+  const key = buildChartCacheKey(scope, revToken, mode, offset);
+  const entry: CachedChartEntry = {response, cachedAt: Date.now()};
+  setMemoryChartCache(key, entry);
+  writeChartToSession(key, entry);
+}
+
+export function getOrLoadDashboardChart(
+  scope: string,
+  revToken: string,
+  mode: string,
+  offset: number,
+  fetcher: () => Promise<ChartResponse | null>,
+): Promise<ChartResponse | null> {
+  const cached = getCachedDashboardChart(scope, revToken, mode, offset);
+  if (cached) return Promise.resolve(cached);
+
+  const key = buildChartCacheKey(scope, revToken, mode, offset);
+  const existing = inflightChartRequests.get(key);
+  if (existing) return existing;
+
+  const task = fetcher()
+    .then((res) => {
+      if (res && scope) {
+        setCachedDashboardChart(scope, revToken, mode, offset, res);
+      }
+      return res;
+    })
+    .finally(() => {
+      inflightChartRequests.delete(key);
+    });
+
+  inflightChartRequests.set(key, task);
+  return task;
 }
 
 export function clearDashboardChartMemoryCache(): void {
   memoryChartCache.clear();
+  inflightChartRequests.clear();
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith(CHART_SESSION_PREFIX)) {
+        toRemove.push(k);
+      }
+    }
+    toRemove.forEach((k) => sessionStorage.removeItem(k));
+  } catch {
+    // Ignore sessionStorage access errors
+  }
 }

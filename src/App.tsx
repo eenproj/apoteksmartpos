@@ -37,11 +37,9 @@ const ADMIN_ONLY_PAGES = new Set<AppPageId>(['hostingModular']);
 const ApotekWorkspace: React.FC = () => {
   const {
     isAuthenticated,
-    isBootstrapping,
     activePage,
     profileComplete,
     user,
-    data,
     hasFeature,
     featureAccessReady,
   } = useApotek();
@@ -55,22 +53,6 @@ const ApotekWorkspace: React.FC = () => {
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
 
   const renderPage = () => {
-    if (isBootstrapping && activePage === 'dashboard' && !data?.dashboard) {
-      return (
-        <div className="space-y-4">
-          <div className="h-8 w-56 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
-            {Array.from({length: 5}).map((_, i) => (
-              <div
-                key={i}
-                className="h-24 animate-pulse rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
-              />
-            ))}
-          </div>
-        </div>
-      );
-    }
-
     if (
       !profileComplete &&
       activePage !== 'profilApotek' &&
