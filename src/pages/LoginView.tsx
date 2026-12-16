@@ -355,7 +355,7 @@ export const LoginView: React.FC = () => {
                     typeof window !== 'undefined' && (
                       <div className="rounded-lg border border-rose-200/80 bg-white/80 p-2.5 text-[11px] text-slate-700 dark:border-rose-900/70 dark:bg-slate-900/70 dark:text-slate-300">
                         <p className="font-semibold">
-                          Pastikan origin hosting Anda sudah terdaftar di Google Apps Script (jalankan fungsi <code className="font-mono">setupPwaGatewayOrigin</code> di editor GAS):
+                          Pastikan Google Apps Script sudah di-deploy ke versi terbaru (Deploy &rarr; Manage deployments &rarr; New version) dan origin hosting terdaftar via <code className="font-mono">setupPwaGatewayOrigin</code>:
                         </p>
                         <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md bg-slate-100 px-2 py-1 font-mono text-[11px] dark:bg-slate-800">
                           <code className="overflow-x-auto whitespace-nowrap">

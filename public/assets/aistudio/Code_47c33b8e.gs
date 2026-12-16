@@ -55,7 +55,7 @@ const HEADERS = {
   RETUR_BELI: ['ID','Tanggal','NoRetur','NoFaktur','ProdukID','SupplierID','NoBatch','Qty','SatuanID','Expired','HargaBeli','Total','Alasan','Status','DibuatOleh','Dibuat','NoPesanan'],
   PENJUALAN: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','HargaJual','Subtotal','HargaBeli','Laba','Customer','Status','DibuatOleh','Dibuat','Discount','Tax','GrandTotal','NoBatch','MetodePembayaran','JenisTransaksi','NoResep','LokasiDetail','Expired'],
   RETUR_JUAL: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','Total','Customer','Alasan','Status','DibuatOleh','Dibuat','NoBatch'],
-  OPNAME: ['ID','Tanggal','ProdukID','QtySistem','QtyFisik','Penyesuaian','HargaPenyesuaian','Expired','Catatan','DibuatOleh','Dibuat','NoBatch'],
+  OPNAME: ['ID','Tanggal','ProdukID','QtySistem','QtyFisik','Penyesuaian','HargaPenyesuaian','Expired','Catatan','DibuatOleh','Dibuat','NoBatch','NoOpname','AlasanSelisih','StatusSelisih','HargaBeli','NilaiSistem','NilaiFisik'],
   LOG: ['ID','Waktu','Username','Nama','Aksi','Modul','Detail'],
   SETTINGS: ['Key','Value'],
     KARTU_STOK: ['ID','Tanggal','Waktu','ProdukID','NoBatch','Jenis','Ref','QtyMasuk','QtyKeluar','Saldo','Keterangan','User'],
@@ -807,7 +807,7 @@ function doPost(e) {
     _GATEWAY_OPS_BUF_={counts:Object.create(null),samples:0,totalMs:0,maxMs:0};
     try{
       var pwaStartedAt=Date.now();
-      var pwaOrigin=String(p.origin||'').trim();
+      var pwaOrigin=normalizePwaOriginValue_(p.origin);
       var pwaRequestId=String(p.requestId||'').trim();
       pwaGatewayTrace_('DOPOST_ENTER',pwaRequestId,pwaStartedAt,{method:String(p.method||'').slice(0,60)});pwaGatewayOpsRecord_('request');
       apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','REQUEST_RECEIVED',{method:String(p.method||'').slice(0,60)});
@@ -849,6 +849,14 @@ function doPost(e) {
       pwaGatewayTrace_('RESPONSE_DELIVERY_READY',pwaRequestId,pwaStartedAt,{transport:'HtmlService postMessage ACK v1.1 C3.2'});
       apotekLifecycleDiag_(pwaRequestId,'pwa_api_v1','RESPONSE_DELIVERY_READY',{transportVersion:'C3.2',responseReadyElapsedMs:Date.now()-pwaStartedAt});
       return pwaResponse;
+    }catch(outerGatewayError){
+      try{pwaGatewayTrace_('GATEWAY_UNHANDLED_ERROR',String(p.requestId||''),Date.now(),{error:String(outerGatewayError&&outerGatewayError.message||outerGatewayError||'Gateway error').slice(0,200)});}catch(_){}
+      var safeOrigin=normalizePwaOriginValue_(p.origin);
+      var safeReqId=String(p.requestId||'').trim();
+      if(safeOrigin && getPwaGatewayOrigins_().indexOf(safeOrigin)>=0 && /^[A-Za-z0-9_-]{16,100}$/.test(safeReqId)){
+        return pwaGatewayResponse_(safeOrigin,safeReqId,{ok:false,requestId:safeReqId,message:String(outerGatewayError&&outerGatewayError.message||outerGatewayError||'Terjadi kesalahan internal gateway backend.')});
+      }
+      return HtmlService.createHtmlOutput('<!doctype html><meta charset="utf-8"><title>Forbidden</title>');
     }finally{
       pwaGatewayOpsFlush_();
     }
@@ -3146,22 +3154,38 @@ function ensureOpnameSheet_() {
 function getStockHistory(token, limit) {
   const s=requireSession_(token); requireFeatureAccess_(s,['opname','stok'],'Akses riwayat stok opname ditolak.');
   ensureOpnameSheet_();
-  const maxRows=limit!==undefined&&Number(limit)>0?Math.min(1000,Math.floor(Number(limit))):0;
+  const maxRows=limit!==undefined&&Number(limit)>0?Math.min(2000,Math.floor(Number(limit))):0;
   const cache=tenantCache_(),rev=cacheDomainRevision_('stock')+'_'+productCacheRevision_();
-  const cKey=cacheKey_('stock','OPNAME_HIST_V1_'+rev+'_'+String(maxRows));
+  const cKey=cacheKey_('stock','OPNAME_HIST_V2_'+rev+'_'+String(maxRows));
   const hit=cache.get(cKey);
   if(hit){try{return JSON.parse(hit);}catch(e){}}
   const productById=productIndex_().byId||Object.create(null);
+  const units=map_(masterRows_(APP.SHEETS.SATUAN));
+  const racks=map_(masterRows_(APP.SHEETS.RAK));
   const rawRows=rows_(APP.SHEETS.OPNAME);
   const out=[];
   for(let i=rawRows.length-1;i>=0;i--){
     const r=rawRows[i],p=productById[String(r.ProdukID||'')]||{};
+    const qSys=num_(r.QtySistem),qPhys=num_(r.QtyFisik),adj=num_(r.Penyesuaian);
+    const unitCost=num_(r.HargaBeli)||(adj!==0?Math.abs(num_(r.HargaPenyesuaian)/adj):num_(p.HargaBeli));
+    const valSys=r.NilaiSistem!==undefined&&r.NilaiSistem!==''?num_(r.NilaiSistem):unitCost*qSys;
+    const valPhys=r.NilaiFisik!==undefined&&r.NilaiFisik!==''?num_(r.NilaiFisik):unitCost*qPhys;
+    const statusSelisih=String(r.StatusSelisih||'').trim()||(adj>0?'LEBIH':adj<0?'KURANG':'SESUAI');
     out.push({
       ...r,
       NamaProduk:p.NamaProduk||'',
       KodeProduk:p.KodeProduk||'',
       KategoriID:p.KategoriID||'',
-      SatuanID:p.SatuanID||''
+      SatuanID:p.SatuanID||'',
+      Satuan:units[p.SatuanID]||'',
+      LokasiRak:racks[p.RakID]||'',
+      JenisObat:p.JenisObat||'',
+      NoOpname:String(r.NoOpname||'').trim(),
+      AlasanSelisih:String(r.AlasanSelisih||'').trim(),
+      StatusSelisih:statusSelisih,
+      HargaBeli:unitCost,
+      NilaiSistem:valSys,
+      NilaiFisik:valPhys
     });
     if(maxRows>0&&out.length>=maxRows)break;
   }
@@ -9448,6 +9472,16 @@ function saveSaleReturn(token,data){
     const result={ok:true,total:grand,stockChanges};txCommit_(txJournalId,result);txJournalId='';return result;
   }catch(e){if(txJournalId)txFail_(txJournalId,e);throw e;}finally{lock.releaseLock();}
 }
+function normalizeOpnameNo_(rawNo){
+  const clean=String(rawNo||'').trim().replace(/[^A-Za-z0-9_-]/g,'').slice(0,48);
+  return clean||generateNo_('SO');
+}
+function normalizeOpnameStatusAndReason_(adj,reasonInput){
+  const status=adj>0?'LEBIH':adj<0?'KURANG':'SESUAI';
+  const rawReason=String(reasonInput||'').trim().slice(0,120);
+  const reason=rawReason||(adj===0?'Sesuai Fisik':'Penyesuaian Opname');
+  return {status,reason};
+}
 /* Array-Based Processing: satu request untuk banyak baris stok opname.
  * Validasi seluruh payload dahulu, baca batch sekali, susun perubahan di memori,
  * lalu tulis STOK_BATCH, KARTU_STOK dan STOK_OPNAME secara berkelompok.
@@ -9459,19 +9493,20 @@ function saveStockOpnameBatch(token,data){
   if(items.length>200)throw new Error('Maksimal 200 baris per proses batch. Bagi file menjadi beberapa kelompok.');
   const tanggal=String(data.tanggal||data.Tanggal||today_()).trim();
   if(!/^\d{4}-\d{2}-\d{2}$/.test(tanggal))throw new Error('Tanggal opname tidak valid.');
+  const noOpname=normalizeOpnameNo_(data.noOpname||data.NoOpname);
   const seen=new Set(),normalized=items.map((x,i)=>{
     x=x||{};const pid=String(x.ProdukID||'').trim(),batch=String(x.NoBatch||'').trim(),qty=Number(x.QtyFisik);
     const expired=String(x.Expired||'').trim();
     if(!pid||!batch||!Number.isFinite(qty)||qty<0)throw new Error('Baris '+(i+1)+' tidak valid: ProdukID, No. Batch dan Qty Fisik wajib benar.');
     if(expired&&!/^\d{4}-\d{2}-\d{2}$/.test(expired))throw new Error('Format Expired tidak valid pada baris '+(i+1)+'.');
     const k=pid+'|'+batch.toLowerCase();if(seen.has(k))throw new Error('Produk dan No. Batch duplikat pada baris '+(i+1)+'.');seen.add(k);
-    return {ProdukID:pid,NoBatch:batch,QtyFisik:qty,Expired:expired,Catatan:String(x.Catatan||''),idempotencyKey:String(x.idempotencyKey||'')};
+    return {ProdukID:pid,NoBatch:batch,QtyFisik:qty,Expired:expired,AlasanSelisih:String(x.AlasanSelisih||x.alasanSelisih||'').trim().slice(0,120),Catatan:String(x.Catatan||'').slice(0,250),idempotencyKey:String(x.idempotencyKey||'')};
   });
   const lock=LockService.getScriptLock();lock.waitLock(20000);let journalId='';
   try{
-    const payload={tanggal,items:normalized};
+    const payload={tanggal,noOpname,items:normalized};
     const batchKey=String(data.idempotencyKey||('OPNAME_BATCH:'+hash_(JSON.stringify(payload))));
-    const tx=txBegin_(s,'STOK_OPNAME_BATCH',batchKey,'OPNAME '+tanggal+' ('+normalized.length+' baris)',payload);
+    const tx=txBegin_(s,'STOK_OPNAME_BATCH',batchKey,'OPNAME '+noOpname+' ('+normalized.length+' baris)',payload);
     if(tx.duplicate)return tx.result;journalId=tx.id;
     ensureOpnameSheet_();
     const products=productIndex_(),batchCtx=createBatchWriteContext_(),stockTotals={};
@@ -9480,23 +9515,26 @@ function saveStockOpnameBatch(token,data){
     normalized.forEach((item,i)=>{
       const p=products.byId[item.ProdukID];if(!p)throw new Error('Produk pada baris '+(i+1)+' tidak ditemukan.');
       const batch=findBatch_(p.ID,item.NoBatch,batchCtx);const sistem=batch?num_(batch.Qty):0,adj=item.QtyFisik-sistem;
+      const unitCost=batch?(num_(batch.HargaBeli)||num_(p.HargaBeli)):num_(p.HargaBeli);
+      const valSistem=unitCost*sistem,valFisik=unitCost*item.QtyFisik,valAdj=unitCost*adj;
+      const meta=normalizeOpnameStatusAndReason_(adj,item.AlasanSelisih);
       if(batch){
         if(adj!==0){changeBatchQty_(batch.ID,adj,batchCtx);stockTotals[String(p.ID)]=(stockTotals[String(p.ID)]||0)+adj;}
         if(item.Expired){batch.Expired=item.Expired;if(batch.__row)batchCtx.dirtyExpiredRows.add(batchCtx.rows.indexOf(batch));}
       }else if(item.QtyFisik>0){
-        addBatch_({ID:uid_(),ProdukID:p.ID,NoBatch:item.NoBatch,Qty:item.QtyFisik,HargaBeli:num_(p.HargaBeli),Expired:item.Expired||'2099-12-31',TanggalMasuk:tanggal,Sumber:'OPNAME',Ref:'OPNAME'},batchCtx);
+        addBatch_({ID:uid_(),ProdukID:p.ID,NoBatch:item.NoBatch,Qty:item.QtyFisik,HargaBeli:unitCost,Expired:item.Expired||'2099-12-31',TanggalMasuk:tanggal,Sumber:'OPNAME',Ref:noOpname},batchCtx);
         stockTotals[String(p.ID)]=(stockTotals[String(p.ID)]||0)+item.QtyFisik;
       }
-      if(adj!==0)stockRows.push({ID:uid_(),Tanggal:tanggal,Waktu:now_(),ProdukID:p.ID,NoBatch:item.NoBatch,Jenis:'OPNAME',Ref:'OPNAME',QtyMasuk:adj>0?adj:0,QtyKeluar:adj<0?Math.abs(adj):0,Saldo:num_(stockTotals[String(p.ID)]||0),Keterangan:'Penyesuaian stok opname batch '+item.NoBatch,User:s.username});
-      opnameRows.push({ID:uid_(),Tanggal:tanggal,ProdukID:p.ID,NoBatch:item.NoBatch,QtySistem:sistem,QtyFisik:item.QtyFisik,Penyesuaian:adj,HargaPenyesuaian:num_(p.HargaBeli)*adj,Expired:item.Expired,Catatan:item.Catatan||'Impor stok opname',DibuatOleh:s.username,Dibuat:now_()});
-      results.push({ok:true,ProdukID:p.ID,NoBatch:item.NoBatch,penyesuaian:adj,QtySistem:sistem});
+      if(adj!==0)stockRows.push({ID:uid_(),Tanggal:tanggal,Waktu:now_(),ProdukID:p.ID,NoBatch:item.NoBatch,Jenis:'OPNAME',Ref:noOpname,QtyMasuk:adj>0?adj:0,QtyKeluar:adj<0?Math.abs(adj):0,Saldo:num_(stockTotals[String(p.ID)]||0),Keterangan:'['+noOpname+'] Penyesuaian opname batch '+item.NoBatch+' ('+meta.reason+')',User:s.username});
+      opnameRows.push({ID:uid_(),Tanggal:tanggal,ProdukID:p.ID,NoBatch:item.NoBatch,NoOpname:noOpname,QtySistem:sistem,QtyFisik:item.QtyFisik,Penyesuaian:adj,HargaPenyesuaian:valAdj,HargaBeli:unitCost,NilaiSistem:valSistem,NilaiFisik:valFisik,StatusSelisih:meta.status,AlasanSelisih:meta.reason,Expired:item.Expired,Catatan:item.Catatan||'Stok opname fisik',DibuatOleh:s.username,Dibuat:now_()});
+      results.push({ok:true,ProdukID:p.ID,NoBatch:item.NoBatch,penyesuaian:adj,QtySistem:sistem,StatusSelisih:meta.status,HargaPenyesuaian:valAdj});
     });
     // Tiga penulisan utama dilakukan per sheet, bukan per item.
     flushBatchWriteContext_(batchCtx);
     if(stockRows.length)appendObjectsByHeadersFast_(db_().getSheetByName(APP.SHEETS.KARTU_STOK),stockRows,HEADERS.KARTU_STOK);
     if(opnameRows.length)appendObjectsByHeadersFast_(ensureOpnameSheet_(),opnameRows,HEADERS.OPNAME);
         const stockChanges=results.map(x=>({ProdukID:String(x.ProdukID),NoBatch:String(x.NoBatch),delta:num_(x.penyesuaian)}));
-    const result={ok:true,items:results,processed:results.length,adjusted:stockRows.length,stockChanges,postIntegrityTargets:normalized.map(x=>({ProdukID:String(x.ProdukID),NoBatch:String(x.NoBatch),expectedQty:Number(x.QtyFisik)}))};
+    const result={ok:true,noOpname,items:results,processed:results.length,adjusted:stockRows.length,stockChanges,postIntegrityTargets:normalized.map(x=>({ProdukID:String(x.ProdukID),NoBatch:String(x.NoBatch),expectedQty:Number(x.QtyFisik)}))};
     txCommit_(journalId,result);journalId='';return result;
   }catch(e){if(journalId)txFail_(journalId,e);throw e;}finally{lock.releaseLock();}
 }
@@ -9506,6 +9544,7 @@ function saveStockOpname(token,data){
   const s=requireSession_(token);requireFeatureAccess_(s,'opname','Anda tidak memiliki hak akses Stok Opname.');data=data||{};
   const lock=LockService.getScriptLock();lock.waitLock(20000);let journalId='';
   try{
+    const noOpname=normalizeOpnameNo_(data.noOpname||data.NoOpname);
     const key=data.idempotencyKey||('OPNAME:'+String(data.ProdukID||'')+':'+String(data.NoBatch||'')+':'+String(data.Tanggal||today_())+':'+String(data.QtyFisik));
     const tx=txBegin_(s,'STOK_OPNAME',key,String(data.ProdukID||'')+'|'+String(data.NoBatch||''),data);
     if(tx.duplicate)return tx.result;journalId=tx.id;
@@ -9517,33 +9556,41 @@ function saveStockOpname(token,data){
 
     const batchCtx=createBatchWriteContext_(),stockTotals=Object.create(null);
     batchCtx.rows.forEach(b=>{const pid=String(b.ProdukID||'');if(pid)stockTotals[pid]=(stockTotals[pid]||0)+num_(b.Qty);});
-    let sistem=0,adj=0,stockBatchNo=batchNo;
+    let sistem=0,adj=0,stockBatchNo=batchNo,unitCost=num_(p.HargaBeli);
     const stockRows=[];
     if(batchNo){
       const batch=findBatchInContext_(batchCtx,p.ID,batchNo);sistem=batch?num_(batch.Qty):0;adj=fisik-sistem;
+      if(batch)unitCost=num_(batch.HargaBeli)||num_(p.HargaBeli);
       if(batch){
         if(adj!==0)changeBatchQtyInContext_(batchCtx,batch.ID,adj);
         if(expired){batch.Expired=expired;if(batch.__row)batchCtx.dirtyExpiredRows.add(batchCtx.rows.indexOf(batch));}
       }else if(fisik>0){
-        addBatchInContext_(batchCtx,{ID:uid_(),ProdukID:p.ID,NoBatch:batchNo,Qty:fisik,HargaBeli:num_(p.HargaBeli),Expired:expired||'2099-12-31',TanggalMasuk:tanggal,Sumber:'OPNAME',Ref:'OPNAME'});
+        addBatchInContext_(batchCtx,{ID:uid_(),ProdukID:p.ID,NoBatch:batchNo,Qty:fisik,HargaBeli:unitCost,Expired:expired||'2099-12-31',TanggalMasuk:tanggal,Sumber:'OPNAME',Ref:noOpname});
       }
-      if(adj!==0){stockTotals[String(p.ID)]=(stockTotals[String(p.ID)]||0)+adj;stockRows.push({ID:uid_(),Tanggal:tanggal,Waktu:now_(),ProdukID:p.ID,NoBatch:batchNo,Jenis:'OPNAME',Ref:'OPNAME',QtyMasuk:adj>0?adj:0,QtyKeluar:adj<0?Math.abs(adj):0,Saldo:stockTotals[String(p.ID)]||0,Keterangan:'Penyesuaian stok opname batch '+batchNo,User:s.username});}
+      if(adj!==0){
+        const metaInfo=normalizeOpnameStatusAndReason_(adj,data.AlasanSelisih||data.alasanSelisih);
+        stockTotals[String(p.ID)]=(stockTotals[String(p.ID)]||0)+adj;
+        stockRows.push({ID:uid_(),Tanggal:tanggal,Waktu:now_(),ProdukID:p.ID,NoBatch:batchNo,Jenis:'OPNAME',Ref:noOpname,QtyMasuk:adj>0?adj:0,QtyKeluar:adj<0?Math.abs(adj):0,Saldo:stockTotals[String(p.ID)]||0,Keterangan:'['+noOpname+'] Penyesuaian opname batch '+batchNo+' ('+metaInfo.reason+')',User:s.username});
+      }
     }else{
       sistem=stockTotals[String(p.ID)]||0;adj=fisik-sistem;
       if(adj!==0){
+        const metaInfo=normalizeOpnameStatusAndReason_(adj,data.AlasanSelisih||data.alasanSelisih);
         stockBatchNo='OPNAME-'+Utilities.formatDate(new Date(),Session.getScriptTimeZone(),'yyyyMMddHHmmss');
-        addBatchInContext_(batchCtx,{ID:uid_(),ProdukID:p.ID,NoBatch:stockBatchNo,Qty:adj,HargaBeli:num_(p.HargaBeli),Expired:expired||'2099-12-31',TanggalMasuk:tanggal,Sumber:'OPNAME',Ref:''});
+        addBatchInContext_(batchCtx,{ID:uid_(),ProdukID:p.ID,NoBatch:stockBatchNo,Qty:adj,HargaBeli:unitCost,Expired:expired||'2099-12-31',TanggalMasuk:tanggal,Sumber:'OPNAME',Ref:noOpname});
         stockTotals[String(p.ID)]=(stockTotals[String(p.ID)]||0)+adj;
-        stockRows.push({ID:uid_(),Tanggal:tanggal,Waktu:now_(),ProdukID:p.ID,NoBatch:stockBatchNo,Jenis:'OPNAME',Ref:'OPNAME',QtyMasuk:adj>0?adj:0,QtyKeluar:adj<0?Math.abs(adj):0,Saldo:stockTotals[String(p.ID)]||0,Keterangan:'Penyesuaian stok opname',User:s.username});
+        stockRows.push({ID:uid_(),Tanggal:tanggal,Waktu:now_(),ProdukID:p.ID,NoBatch:stockBatchNo,Jenis:'OPNAME',Ref:noOpname,QtyMasuk:adj>0?adj:0,QtyKeluar:adj<0?Math.abs(adj):0,Saldo:stockTotals[String(p.ID)]||0,Keterangan:'['+noOpname+'] Penyesuaian stok opname ('+metaInfo.reason+')',User:s.username});
       }
     }
 
+    const meta=normalizeOpnameStatusAndReason_(adj,data.AlasanSelisih||data.alasanSelisih);
+    const valSistem=unitCost*sistem,valFisik=unitCost*fisik,valAdj=unitCost*adj;
     // Seluruh perubahan Qty/Expired/batch baru di-flush melalui satu konteks.
     flushBatchWriteContext_(batchCtx);
     if(stockRows.length)appendObjectsByHeadersFast_(db_().getSheetByName(APP.SHEETS.KARTU_STOK),stockRows,HEADERS.KARTU_STOK);
-    const o={ID:uid_(),Tanggal:tanggal,ProdukID:p.ID,NoBatch:batchNo,QtySistem:sistem,QtyFisik:fisik,Penyesuaian:adj,HargaPenyesuaian:num_(p.HargaBeli)*adj,Expired:expired,Catatan:data.Catatan||'',DibuatOleh:s.username,Dibuat:now_()};
+    const o={ID:uid_(),Tanggal:tanggal,ProdukID:p.ID,NoBatch:batchNo,NoOpname:noOpname,QtySistem:sistem,QtyFisik:fisik,Penyesuaian:adj,HargaPenyesuaian:valAdj,HargaBeli:unitCost,NilaiSistem:valSistem,NilaiFisik:valFisik,StatusSelisih:meta.status,AlasanSelisih:meta.reason,Expired:expired,Catatan:String(data.Catatan||'').slice(0,250),DibuatOleh:s.username,Dibuat:now_()};
     appendObjectsByHeadersFast_(opnameSh,[o],HEADERS.OPNAME);
-        const result={ok:true,penyesuaian:adj,NoBatch:batchNo,QtySistem:sistem,stockChanges:[{ProdukID:String(p.ID),NoBatch:String(stockBatchNo||batchNo),delta:adj}],postIntegrityTargets:[{ProdukID:String(p.ID),NoBatch:String(stockBatchNo||batchNo),expectedQty:Number(fisik)}]};txCommit_(journalId,result);journalId='';return result;
+        const result={ok:true,noOpname,penyesuaian:adj,NoBatch:batchNo,QtySistem:sistem,StatusSelisih:meta.status,HargaPenyesuaian:valAdj,stockChanges:[{ProdukID:String(p.ID),NoBatch:String(stockBatchNo||batchNo),delta:adj}],postIntegrityTargets:[{ProdukID:String(p.ID),NoBatch:String(stockBatchNo||batchNo),expectedQty:Number(fisik)}]};txCommit_(journalId,result);journalId='';return result;
   }catch(e){if(journalId)txFail_(journalId,e);throw e;}finally{lock.releaseLock();}
 }
 /* Helpers laporan berbasis array: satu lintasan untuk filter transaksi dan indeks batch unik. */
@@ -12340,6 +12387,27 @@ var APOTEK_PWA_GATEWAY_PUBLIC_METHODS_ = new Set([
  */
 var APOTEK_PWA_DEFAULT_ORIGINS_ = ['https://eenproj.github.io'];
 
+function normalizePwaOriginValue_(value) {
+  var raw = String(value || '').trim();
+  if (!raw) return '';
+  var match = raw.match(/^https:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::([0-9]{1,5}))?\/?$/i);
+  if (!match) return '';
+  var host = match[1].toLowerCase();
+  var port = match[2] || '';
+  var labels = host.split('.');
+  var validHost = labels.every(function(label) {
+    return label.length > 0 &&
+      label.length <= 63 &&
+      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label);
+  });
+  if (!validHost || host.length > 253) return '';
+  if (port) {
+    var portNumber = Number(port);
+    if (!isFinite(portNumber) || portNumber < 1 || portNumber > 65535) return '';
+  }
+  return 'https://' + host + (port ? ':' + String(Number(port)) : '');
+}
+
 function configurePwaGatewayOrigins(origins) {
   if (typeof origins === 'undefined' || origins === null) {
     origins = APOTEK_PWA_DEFAULT_ORIGINS_.slice();
@@ -12352,35 +12420,11 @@ function configurePwaGatewayOrigins(origins) {
   }
 
   var clean = origins.map(function(value) {
-    var raw = String(value || '').trim();
-    var match = raw.match(/^https:\/\/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::([0-9]{1,5}))?\/?$/i);
-
-    if (!match) {
-      throw new Error('Origin harus berupa origin HTTPS saja, tanpa path/query/fragment: ' + value);
+    var normalized = normalizePwaOriginValue_(value);
+    if (!normalized) {
+      throw new Error('Origin harus berupa origin HTTPS valid tanpa path/query/fragment: ' + value);
     }
-
-    var host = match[1].toLowerCase();
-    var port = match[2] || '';
-
-    var labels = host.split('.');
-    var validHost = labels.every(function(label) {
-      return label.length > 0 &&
-        label.length <= 63 &&
-        /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label);
-    });
-
-    if (!validHost || host.length > 253) {
-      throw new Error('Hostname origin tidak valid: ' + value);
-    }
-
-    if (port) {
-      var portNumber = Number(port);
-      if (!isFinite(portNumber) || portNumber < 1 || portNumber > 65535) {
-        throw new Error('Port origin tidak valid: ' + value);
-      }
-    }
-
-    return 'https://' + host + (port ? ':' + String(Number(port)) : '');
+    return normalized;
   }).filter(function(v, i, a) {
     return a.indexOf(v) === i;
   });
@@ -12401,16 +12445,27 @@ function checkPwaGatewayOrigins() {
 }
 function getPwaGatewayOrigins_() {
   try {
-    var a = JSON.parse(PropertiesService.getScriptProperties().getProperty(APOTEK_PWA_GATEWAY_ORIGINS_PROP_) || '[]');
-    return Array.isArray(a) ? a : [];
-  } catch (_) { return []; }
+    var rawProp = PropertiesService.getScriptProperties().getProperty(APOTEK_PWA_GATEWAY_ORIGINS_PROP_);
+    if (rawProp) {
+      var parsed = JSON.parse(rawProp);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        var normalized = parsed
+          .map(function(v) { return normalizePwaOriginValue_(v); })
+          .filter(function(v, i, arr) { return !!v && arr.indexOf(v) === i; });
+        if (normalized.length > 0) return normalized;
+      }
+    }
+  } catch (_) {}
+  return APOTEK_PWA_DEFAULT_ORIGINS_
+    .map(function(v) { return normalizePwaOriginValue_(v); })
+    .filter(function(v, i, arr) { return !!v && arr.indexOf(v) === i; });
 }
 function pwaGatewaySafeJson_(value) {
   return JSON.stringify(value).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
 }
 function pwaGatewayResponse_(origin, requestId, result) {
-  origin=String(origin||'').trim();
-  if(getPwaGatewayOrigins_().indexOf(origin)<0) throw new Error('Gateway response origin tidak diizinkan.');
+  origin=normalizePwaOriginValue_(origin);
+  if(!origin || getPwaGatewayOrigins_().indexOf(origin)<0) throw new Error('Gateway response origin tidak diizinkan.');
   requestId=String(requestId||'').trim();
   if(!/^[A-Za-z0-9_-]{16,100}$/.test(requestId)) throw new Error('Gateway response request ID tidak valid.');
   var transportTrace={version:'C3.2',responsePreparedAt:Date.now(),retryWindowMs:12000,retryIntervalMs:300,maxAttempts:40,ackProtocol:'APOTEK_PWA_GATEWAY_ACK_V1.1'};
@@ -12428,7 +12483,7 @@ function pwaGatewayResponse_(origin, requestId, result) {
   return HtmlService.createHtmlOutput(html).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 function pwaGatewayDispatch_(p) {
-  var origin = String(p.origin || '').trim();
+  var origin = normalizePwaOriginValue_(p.origin);
   var allowedOrigins = getPwaGatewayOrigins_();
   if (!origin || allowedOrigins.indexOf(origin) < 0) throw new Error('Origin PWA tidak diizinkan. Konfigurasikan origin melalui configurePwaGatewayOrigins().');
   var requestId = String(p.requestId || '').trim();

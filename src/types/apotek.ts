@@ -638,3 +638,43 @@ export interface InventoryControlAnalysisResponse {
   items: InventoryControlItem[];
 }
 
+export type OpnameDiscrepancyStatus = 'SESUAI' | 'LEBIH' | 'KURANG';
+
+export const OPNAME_DISCREPANCY_REASONS = [
+  'Sesuai Fisik',
+  'Salah Hitung Sebelumnya',
+  'Hilang / Susut',
+  'Rusak / Kedaluwarsa',
+  'Retur / Bonus Belum Tercatat',
+  'Salah Input / Mutasi',
+  'Stok Awal / Penyesuaian Batch',
+  'Lainnya',
+] as const;
+
+export interface StockOpnameRecord {
+  ID?: string;
+  Tanggal: string;
+  ProdukID: string | number;
+  KodeProduk?: string;
+  NamaProduk?: string;
+  Satuan?: string;
+  LokasiRak?: string;
+  JenisObat?: string;
+  NoBatch?: string;
+  NoOpname?: string;
+  QtySistem: number;
+  QtyFisik: number;
+  Penyesuaian: number;
+  HargaBeli?: number;
+  NilaiSistem?: number;
+  NilaiFisik?: number;
+  HargaPenyesuaian?: number;
+  StatusSelisih?: OpnameDiscrepancyStatus | string;
+  AlasanSelisih?: string;
+  Expired?: string;
+  Catatan?: string;
+  DibuatOleh?: string;
+  Dibuat?: string;
+}
+
+

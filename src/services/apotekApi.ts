@@ -781,7 +781,8 @@ class ApotekSecureClient {
         frame.addEventListener('load', () => {
           if (!dispatched) return;
           try {
-            if (frame.contentWindow?.location?.href === 'about:blank') return;
+            const frameHref = frame.contentWindow?.location?.href || '';
+            if (!frameHref || frameHref === 'about:blank') return;
           } catch {
             // Cross-origin frame indicates Apps Script response loaded.
           }
@@ -808,10 +809,10 @@ class ApotekSecureClient {
               new Error(
                 isEmbedded
                   ? `Aplikasi sedang dibuka di dalam iframe/preview sehingga balasan gateway (window.top.postMessage ke "${window.location.origin}") terblokir. Buka langsung di tab browser utama.`
-                  : `Backend Apps Script merespons tanpa pesan gateway (kemungkinan origin "${window.location.origin}" belum didaftarkan / Forbidden atau deployment lama). Pastikan configurePwaGatewayOrigins(['${window.location.origin}']) sudah dijalankan lalu coba lagi.`,
+                  : `Backend Apps Script merespons tanpa pesan gateway (kemungkinan origin "${window.location.origin}" belum didaftarkan / Forbidden atau Web App GAS belum di-deploy ke versi terbaru). Pastikan deployment GAS menggunakan versi kode terbaru dan configurePwaGatewayOrigins(['${window.location.origin}']) sudah dijalankan lalu coba lagi.`,
               ),
             );
-          }, 20000);
+          }, 12000);
         });
       };
 
