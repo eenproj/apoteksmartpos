@@ -80,6 +80,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   const [quickOpSaving, setQuickOpSaving] = useState(false);
 
   // Kartu Stok state
+  const [kartuTab, setKartuTab] = useState<'summary' | 'history'>('summary');
   const [ksProdSearch, setKsProdSearch] = useState('');
   const [ksProdId, setKsProdId] = useState('');
   const [ksFrom, setKsFrom] = useState('');
@@ -334,16 +335,46 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
 
   if (mode === 'kartuStok') {
     return (
-      <div className="space-y-4">
-        <StockMutationSummaryPanel
-          selectedProductId={ksProdId}
-          onSelectProductForCard={(pid, from, to) => {
-            setKsProdId(pid);
-            setKsFrom(from);
-            setKsTo(to);
-          }}
-        />
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="min-w-0 max-w-full space-y-4">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+          <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto sm:flex-nowrap dark:bg-slate-800">
+            <button
+              type="button"
+              onClick={() => setKartuTab('summary')}
+              className={`flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+                kartuTab === 'summary'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              Ringkasan Mutasi
+            </button>
+            <button
+              type="button"
+              onClick={() => setKartuTab('history')}
+              className={`flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+                kartuTab === 'history'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              Riwayat Mutasi
+            </button>
+          </div>
+        </div>
+
+        {kartuTab === 'summary' ? (
+          <StockMutationSummaryPanel
+            selectedProductId={ksProdId}
+            onSelectProductForCard={(pid, from, to) => {
+              setKsProdId(pid);
+              setKsFrom(from);
+              setKsTo(to);
+              setKartuTab('history');
+            }}
+          />
+        ) : (
+          <section className="min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -490,18 +521,19 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </div>
         </div>
       </section>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+    <div className="min-w-0 max-w-full space-y-4">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto sm:flex-nowrap dark:bg-slate-800">
           <button
             type="button"
             onClick={() => setStokTab('batches')}
-            className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
               stokTab === 'batches'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -512,7 +544,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <button
             type="button"
             onClick={() => setStokTab('control')}
-            className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
               stokTab === 'control'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -523,7 +555,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <button
             type="button"
             onClick={() => setStokTab('mutations')}
-            className={`shrink-0 rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
               stokTab === 'mutations'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -601,7 +633,11 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         />
       ) : stokTab === 'mutations' ? (
         <StockMutationSummaryPanel
-          onSelectProductForCard={() => {
+          onSelectProductForCard={(pid, from, to) => {
+            setKsProdId(pid);
+            setKsFrom(from);
+            setKsTo(to);
+            setKartuTab('history');
             setActivePage('kartuStok');
           }}
         />

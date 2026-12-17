@@ -451,12 +451,12 @@ export const StockMutationSummaryPanel: React.FC<{
   const totals = summary?.totals;
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+    <section className="min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
       {/* Header & Controls */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Activity className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
+            <Activity className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-400" />
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               Ringkasan Mutasi Stok {periodMode === 'daily' ? 'Harian' : 'Bulanan'} (Real-Time)
             </h3>
@@ -467,12 +467,12 @@ export const StockMutationSummaryPanel: React.FC<{
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs dark:border-slate-700 dark:bg-slate-800">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+          <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs sm:inline-flex sm:w-auto sm:flex-nowrap dark:border-slate-700 dark:bg-slate-800">
             <button
               type="button"
               onClick={() => setPeriodMode('daily')}
-              className={`rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap transition ${
+              className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
                 periodMode === 'daily'
                   ? 'bg-cyan-700 text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -483,7 +483,7 @@ export const StockMutationSummaryPanel: React.FC<{
             <button
               type="button"
               onClick={() => setPeriodMode('monthly')}
-              className={`rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap transition ${
+              className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
                 periodMode === 'monthly'
                   ? 'bg-cyan-700 text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -688,12 +688,12 @@ export const StockMutationSummaryPanel: React.FC<{
       )}
 
       {/* Detail View Switcher */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+      <div className="mt-4 flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs sm:inline-flex sm:w-auto sm:flex-nowrap dark:border-slate-700 dark:bg-slate-800">
           <button
             type="button"
             onClick={() => setViewSection('products')}
-            className={`rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap ${
+            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
               viewSection === 'products'
                 ? 'bg-slate-900 text-white dark:bg-cyan-700'
                 : 'text-slate-600 dark:text-slate-300'
@@ -704,7 +704,7 @@ export const StockMutationSummaryPanel: React.FC<{
           <button
             type="button"
             onClick={() => setViewSection('daily')}
-            className={`rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap ${
+            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
               viewSection === 'daily'
                 ? 'bg-slate-900 text-white dark:bg-cyan-700'
                 : 'text-slate-600 dark:text-slate-300'
@@ -716,7 +716,7 @@ export const StockMutationSummaryPanel: React.FC<{
           <button
             type="button"
             onClick={() => setViewSection('feed')}
-            className={`rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap ${
+            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
               viewSection === 'feed'
                 ? 'bg-slate-900 text-white dark:bg-cyan-700'
                 : 'text-slate-600 dark:text-slate-300'
