@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {Suspense, lazy, useEffect, useState} from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -13,7 +13,20 @@ import {
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
-import {UserGuidePage} from './UserGuidePage';
+
+const UserGuidePage = lazy(() =>
+  import('./UserGuidePage').then((m) => ({default: m.UserGuidePage})),
+);
+
+const REMEMBERED_EMAIL_KEY = 'apotek_remembered_email_v1';
+
+function readRememberedEmail(): string {
+  try {
+    return String(localStorage.getItem(REMEMBERED_EMAIL_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
 
 export const LoginView: React.FC = () => {
   const {
@@ -24,8 +37,10 @@ export const LoginView: React.FC = () => {
     showToast,
   } = useApotek();
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => readRememberedEmail());
   const [password, setPassword] = useState('');
+  const [rememberEmail, setRememberEmail] = useState(() => Boolean(readRememberedEmail()));
+  const [keepTabSession, setKeepTabSession] = useState(() => apotekApi.isTabSessionEnabled());
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -103,12 +118,34 @@ export const LoginView: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (isOnline) {
+      apotekApi.prewarm();
+    }
+    const timer = globalThis.setTimeout(() => {
+      void import('../components/AppShell');
+      void import('./DashboardPage');
+    }, 350);
+    return () => globalThis.clearTimeout(timer);
+  }, [isOnline]);
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSubmitting(true);
     try {
-      await signIn(email, password);
+      apotekApi.setTabSessionEnabled(keepTabSession);
+      const cleanEmail = email.trim();
+      try {
+        if (rememberEmail && cleanEmail) {
+          localStorage.setItem(REMEMBERED_EMAIL_KEY, cleanEmail);
+        } else {
+          localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+      await signIn(cleanEmail, password);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');
     } finally {
@@ -195,7 +232,21 @@ export const LoginView: React.FC = () => {
           </div>
         </header>
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-          <UserGuidePage />
+          <Suspense
+            fallback={
+              <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+                <div className="skeleton-shimmer h-6 w-56 rounded-lg" />
+                <div className="skeleton-shimmer h-4 w-full rounded-md" />
+                <div className="skeleton-shimmer h-4 w-4/5 rounded-md" />
+                <div className="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2">
+                  <div className="skeleton-shimmer h-28 rounded-xl" />
+                  <div className="skeleton-shimmer h-28 rounded-xl" />
+                </div>
+              </div>
+            }
+          >
+            <UserGuidePage />
+          </Suspense>
         </main>
       </div>
     );
@@ -343,6 +394,42 @@ export const LoginView: React.FC = () => {
                 </div>
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-slate-600 dark:text-slate-400">
+                <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberEmail}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setRememberEmail(next);
+                      if (!next) {
+                        try {
+                          localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+                        } catch {
+                          // Ignore storage restrictions
+                        }
+                      }
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 text-cyan-700 focus:ring-cyan-700 dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <span>Ingat email terakhir</span>
+                </label>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+                  <input
+                    type="checkbox"
+                    checked={keepTabSession}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setKeepTabSession(next);
+                      apotekApi.setTabSessionEnabled(next);
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 text-cyan-700 focus:ring-cyan-700 dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <span>Pertahankan sesi tab saat refresh</span>
+                </label>
+              </div>
+
               {errorMsg && (
                 <div
                   role="alert"
@@ -394,7 +481,11 @@ export const LoginView: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                <span>Token akses disimpan hanya di memori browser</span>
+                <span>
+                  {keepTabSession
+                    ? 'Sesi aktif hanya di tab ini dan otomatis terhapus saat tab ditutup'
+                    : 'Token akses disimpan hanya di memori browser'}
+                </span>
               </span>
             </div>
           </div>

@@ -3,25 +3,74 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
-import {AppShell} from './components/AppShell';
+import React, {Suspense, lazy} from 'react';
 import {ConfirmModal} from './components/ConfirmModal';
 import {ToastContainer} from './components/ToastContainer';
 import {ApotekProvider, useApotek} from './context/ApotekContext';
-import {BackupRestorePage} from './pages/BackupRestorePage';
-import {DashboardPage} from './pages/DashboardPage';
-import {HostingModularPage} from './pages/HostingModularPage';
-import {KasirPage} from './pages/KasirPage';
-import {LaporanConfigPage} from './pages/LaporanConfigPage';
-import {LicensingTenantsPage} from './pages/LicensingTenantsPage';
 import {LoginView} from './pages/LoginView';
-import {MasterDataPage} from './pages/MasterDataPage';
-import {PembelianPage} from './pages/PembelianPage';
-import {PenjualanPage} from './pages/PenjualanPage';
-import {PersediaanPage} from './pages/PersediaanPage';
-import {SystemHealthCenterPage} from './pages/SystemHealthCenterPage';
-import {UserGuidePage} from './pages/UserGuidePage';
 import type {AppPageId} from './types/apotek';
+
+const AppShell = lazy(() =>
+  import('./components/AppShell').then((m) => ({default: m.AppShell})),
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({default: m.DashboardPage})),
+);
+const KasirPage = lazy(() =>
+  import('./pages/KasirPage').then((m) => ({default: m.KasirPage})),
+);
+const PenjualanPage = lazy(() =>
+  import('./pages/PenjualanPage').then((m) => ({default: m.PenjualanPage})),
+);
+const PersediaanPage = lazy(() =>
+  import('./pages/PersediaanPage').then((m) => ({default: m.PersediaanPage})),
+);
+const PembelianPage = lazy(() =>
+  import('./pages/PembelianPage').then((m) => ({default: m.PembelianPage})),
+);
+const MasterDataPage = lazy(() =>
+  import('./pages/MasterDataPage').then((m) => ({default: m.MasterDataPage})),
+);
+const LaporanConfigPage = lazy(() =>
+  import('./pages/LaporanConfigPage').then((m) => ({default: m.LaporanConfigPage})),
+);
+const BackupRestorePage = lazy(() =>
+  import('./pages/BackupRestorePage').then((m) => ({default: m.BackupRestorePage})),
+);
+const LicensingTenantsPage = lazy(() =>
+  import('./pages/LicensingTenantsPage').then((m) => ({default: m.LicensingTenantsPage})),
+);
+const SystemHealthCenterPage = lazy(() =>
+  import('./pages/SystemHealthCenterPage').then((m) => ({default: m.SystemHealthCenterPage})),
+);
+const HostingModularPage = lazy(() =>
+  import('./pages/HostingModularPage').then((m) => ({default: m.HostingModularPage})),
+);
+const UserGuidePage = lazy(() =>
+  import('./pages/UserGuidePage').then((m) => ({default: m.UserGuidePage})),
+);
+
+const WorkspaceShellFallback: React.FC = () => (
+  <div className="min-h-screen bg-slate-50 p-4 sm:p-6 dark:bg-slate-950">
+    <div className="mx-auto max-w-7xl space-y-5">
+      <div className="skeleton-shimmer h-14 rounded-2xl border border-slate-200 dark:border-slate-800" />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="skeleton-shimmer h-28 rounded-2xl border border-slate-200 dark:border-slate-800" />
+        <div className="skeleton-shimmer h-28 rounded-2xl border border-slate-200 dark:border-slate-800" />
+        <div className="skeleton-shimmer h-28 rounded-2xl border border-slate-200 dark:border-slate-800" />
+        <div className="skeleton-shimmer h-28 rounded-2xl border border-slate-200 dark:border-slate-800" />
+      </div>
+      <div className="skeleton-shimmer h-72 rounded-2xl border border-slate-200 dark:border-slate-800" />
+    </div>
+  </div>
+);
+
+const PageChunkFallback: React.FC = () => (
+  <div className="space-y-4">
+    <div className="skeleton-shimmer h-24 rounded-2xl border border-slate-200 dark:border-slate-800" />
+    <div className="skeleton-shimmer h-64 rounded-2xl border border-slate-200 dark:border-slate-800" />
+  </div>
+);
 
 const OWNER_PAGES = new Set<AppPageId>([
   'licenses',
@@ -156,7 +205,13 @@ const ApotekWorkspace: React.FC = () => {
     }
   };
 
-  return <AppShell>{renderPage()}</AppShell>;
+  return (
+    <Suspense fallback={<WorkspaceShellFallback />}>
+      <AppShell>
+        <Suspense fallback={<PageChunkFallback />}>{renderPage()}</Suspense>
+      </AppShell>
+    </Suspense>
+  );
 };
 
 export default function App() {

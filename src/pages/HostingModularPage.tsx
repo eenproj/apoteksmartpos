@@ -96,7 +96,7 @@ export const HostingModularPage: React.FC = () => {
           </div>
           <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             Validasi ketat URL endpoint GAS HTTPS, allowlist origin <code>script.google.com</code>,
-            token akses disimpan eksklusif di memori, dan ekspor CSV terlindungi dari injeksi formula.
+            pemulihan sesi aman berbasis tab (opsional) atau eksklusif di memori, dan ekspor CSV terlindungi dari injeksi formula.
           </p>
         </section>
 

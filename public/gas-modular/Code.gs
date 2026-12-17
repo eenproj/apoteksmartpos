@@ -36,6 +36,9 @@ function include(filename) {
  * @return {GoogleAppsScript.HTML.HtmlOutput} Halaman aplikasi siap pakai.
  */
 function doGet(e) {
+  if (e && e.parameter && String(e.parameter.pwaWarmup || '') === '1') {
+    return ContentService.createTextOutput('OK').setMimeType(ContentService.MimeType.TEXT);
+  }
   var template = HtmlService.createTemplateFromFile('index');
   var output = template.evaluate()
     .setTitle('APOTEK · SMART POS')

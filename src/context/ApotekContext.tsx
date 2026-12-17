@@ -1,5 +1,5 @@
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
-import {apotekApi} from '../services/apotekApi';
+import {apotekApi, type TabSessionSnapshot} from '../services/apotekApi';
 import {
   clearDashboardChartMemoryCache,
   loadDashboardSnapshot,
@@ -158,7 +158,42 @@ export const DEFAULT_RECEIPT_PREFS: ReceiptPrefs = {
 const OFFLINE_QUEUE_KEY = 'apotek_react_offline_queue_v1';
 const RECEIPT_PREFS_KEY = 'apotek_printer_struk_v2';
 const THEME_STORAGE_KEY = 'apotek_theme_mode_v1';
+const ACTIVE_PAGE_SESSION_KEY = 'apotek_active_page_v1';
 const IDLE_LOGOUT_MS = 15 * 60 * 1000;
+
+const VALID_APP_PAGES = new Set<AppPageId>([
+  'dashboard',
+  'kasir',
+  'penjualan',
+  'returJual',
+  'stok',
+  'opname',
+  'kartuStok',
+  'produk',
+  'kategori',
+  'satuan',
+  'rak',
+  'supplier',
+  'users',
+  'rencana',
+  'pesanan',
+  'pembelian',
+  'returBeli',
+  'laporan',
+  'profilApotek',
+  'pengaturan',
+  'backupRestore',
+  'printerStruk',
+  'auditLog',
+  'hostingModular',
+  'panduan',
+  'licenses',
+  'tenants',
+  'systemHealthDashboard',
+  'systemHealth',
+  'dataIntegrity',
+  'dataArchiving',
+]);
 
 const ApotekContext = createContext<ApotekContextValue | null>(null);
 
@@ -190,23 +225,58 @@ function playSaleChime() {
 
 export function ApotekProvider({children}: {children: React.ReactNode}) {
   const isOnline = useOnlineStatus();
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const restoredTabRef = useRef<TabSessionSnapshot | null | undefined>(undefined);
+  if (restoredTabRef.current === undefined) {
+    restoredTabRef.current = apotekApi.tryRestoreTabSession();
+  }
+  const initialTab = restoredTabRef.current;
+  const initialSnapshot = initialTab?.user ? loadDashboardSnapshot(initialTab.user) : null;
+
+  const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(initialTab?.user));
   const [isBootstrapping, setIsBootstrapping] = useState(false);
   const [isDashboardSyncing, setIsDashboardSyncing] = useState(false);
-  const [user, setUser] = useState<UserSession | null>(null);
-  const [data, setData] = useState<BootstrapData | null>(null);
-  const [profile, setProfile] = useState<ApotekProfile>({});
-  const [profileComplete, setProfileComplete] = useState(true);
-  const [profileMissing, setProfileMissing] = useState<string[]>([]);
-  const [featureAccess, setFeatureAccess] = useState<string[]>([]);
-  const [featureAccessReady, setFeatureAccessReady] = useState(false);
-  const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
-  const [notifications, setNotifications] = useState<NotificationSummary>({
-    lowStock: [],
-    expired: [],
-    expiring: [],
+  const [user, setUser] = useState<UserSession | null>(() => initialTab?.user || null);
+  const [data, setData] = useState<BootstrapData | null>(() => {
+    if (!initialTab?.user) return null;
+    return {
+      user: initialTab.user,
+      master: {kategori: [], satuan: [], rak: [], supplier: [], produk: []},
+      dashboard: initialSnapshot?.dashboard || undefined,
+      dataRevision: initialSnapshot?.dataRevision,
+    };
   });
-  const [activePage, setActivePage] = useState<AppPageId>('dashboard');
+  const [profile, setProfile] = useState<ApotekProfile>(() => initialSnapshot?.branding || {});
+  const [profileComplete, setProfileComplete] = useState(
+    () => initialTab?.profileComplete !== false,
+  );
+  const [profileMissing, setProfileMissing] = useState<string[]>(
+    () => (Array.isArray(initialTab?.profileMissing) ? initialTab.profileMissing : []),
+  );
+  const [featureAccess, setFeatureAccess] = useState<string[]>(() =>
+    Array.isArray(initialTab?.features) ? initialTab.features : [],
+  );
+  const [featureAccessReady, setFeatureAccessReady] = useState(() =>
+    Boolean(initialTab && Array.isArray(initialTab.features)),
+  );
+  const [pendingOrdersCount, setPendingOrdersCount] = useState(
+    () => Number(initialSnapshot?.pendingOrdersCount || 0),
+  );
+  const [notifications, setNotifications] = useState<NotificationSummary>(() => ({
+    lowStock: initialSnapshot?.notifications?.lowStock || [],
+    expired: initialSnapshot?.notifications?.expired || [],
+    expiring: initialSnapshot?.notifications?.expiring || [],
+  }));
+  const [activePage, setActivePage] = useState<AppPageId>(() => {
+    if (!initialTab?.user) return 'dashboard';
+    if (initialTab.profileComplete === false) return 'profilApotek';
+    try {
+      const savedPage = sessionStorage.getItem(ACTIVE_PAGE_SESSION_KEY) as AppPageId | null;
+      if (savedPage && VALID_APP_PAGES.has(savedPage)) return savedPage;
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'dashboard';
+  });
   const [stockPreset, setStockPreset] = useState<StockFilterPreset | null>(null);
   const [purchaseReturnPresetInvoice, setPurchaseReturnPresetInvoice] = useState<string | null>(
     null,
@@ -218,14 +288,20 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [gasEndpoint, setGasEndpoint] = useState<string>(() => apotekApi.getEndpoint());
 
-  const lastRevisionRef = useRef<string>('');
+  const lastRevisionRef = useRef<string>(
+    initialSnapshot?.dataRevision ? JSON.stringify(initialSnapshot.dataRevision) : '',
+  );
   const saleNotifyCursorRef = useRef<string>('');
-  const lastActivityRef = useRef<number>(Date.now());
+  const lastActivityRef = useRef<number>(initialTab?.lastActivityAt || Date.now());
   const bootstrapGenRef = useRef<number>(0);
-  const featureAccessReadyRef = useRef<boolean>(false);
+  const featureAccessReadyRef = useRef<boolean>(
+    Boolean(initialTab && Array.isArray(initialTab.features)),
+  );
   const featureAccessRef = useRef<string[]>(featureAccess);
   featureAccessRef.current = featureAccess;
-  const profileStatusLoadedRef = useRef<boolean>(false);
+  const profileStatusLoadedRef = useRef<boolean>(
+    Boolean(initialTab && initialTab.profileComplete !== undefined),
+  );
   const lastRevisionCheckRef = useRef<number>(0);
   const dataRef = useRef<BootstrapData | null>(null);
   dataRef.current = data;
@@ -1126,7 +1202,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
 
   const signIn = useCallback(
     async (email: string, password: string) => {
-      const auth = await apotekApi.login(email, password);
+      const auth = await apotekApi.login(email, password, {includeFastBundle: true});
       if (Array.isArray(auth.features)) {
         setFeatureAccess(auth.features);
         setFeatureAccessReady(true);
@@ -1138,33 +1214,55 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       }
       profileStatusLoadedRef.current = auth.profileComplete !== undefined;
 
-      const snapshot = auth.user ? loadDashboardSnapshot(auth.user) : null;
+      const loginHasDashboard = Boolean(auth.dashboard?.cards);
+      const loginHasMaster = Boolean(auth.master && Array.isArray(auth.master.produk));
+      const snapshot = !loginHasDashboard && auth.user ? loadDashboardSnapshot(auth.user) : null;
       const snapshotRevisionsMatch = Boolean(
-        snapshot?.dataRevision &&
-          auth.dataRevision &&
-          JSON.stringify(snapshot.dataRevision) === JSON.stringify(auth.dataRevision),
+        loginHasDashboard ||
+          (snapshot?.dataRevision &&
+            auth.dataRevision &&
+            JSON.stringify(snapshot.dataRevision) === JSON.stringify(auth.dataRevision)),
       );
 
-      if (auth.user) {
-        setData({
-          user: auth.user,
-          master: {kategori: [], satuan: [], rak: [], supplier: [], produk: []},
-          dashboard: snapshot?.dashboard || undefined,
-          dataRevision: auth.dataRevision as Record<string, string | number> | undefined,
-        });
-        if (auth.dataRevision) {
-          lastRevisionRef.current = JSON.stringify(auth.dataRevision);
+      if (loginHasDashboard && auth.user) {
+        applyFastBundleToState(
+          {
+            user: auth.user,
+            features: auth.features,
+            profileComplete: auth.profileComplete,
+            profileMissing: auth.profileMissing,
+            pendingOrdersCount: auth.pendingOrdersCount,
+            notifications: auth.notifications,
+            branding: auth.branding,
+            dashboard: auth.dashboard,
+            dataRevision: auth.dataRevision as Record<string, string | number> | undefined,
+            master: auth.master,
+          },
+          auth.user,
+        );
+      } else {
+        if (auth.user) {
+          setData({
+            user: auth.user,
+            master: auth.master || {kategori: [], satuan: [], rak: [], supplier: [], produk: []},
+            dashboard: snapshot?.dashboard || undefined,
+            dataRevision: auth.dataRevision as Record<string, string | number> | undefined,
+          });
+          if (auth.dataRevision) {
+            lastRevisionRef.current = JSON.stringify(auth.dataRevision);
+          }
+        }
+        if (snapshot?.notifications) {
+          setNotifications(snapshot.notifications);
+        }
+        if (typeof snapshot?.pendingOrdersCount === 'number') {
+          setPendingOrdersCount(snapshot.pendingOrdersCount);
+        }
+        if (snapshot?.branding) {
+          applyBrandingData(snapshot.branding);
         }
       }
-      if (snapshot?.notifications) {
-        setNotifications(snapshot.notifications);
-      }
-      if (typeof snapshot?.pendingOrdersCount === 'number') {
-        setPendingOrdersCount(snapshot.pendingOrdersCount);
-      }
-      if (snapshot?.branding) {
-        applyBrandingData(snapshot.branding);
-      }
+
       setUser(auth.user);
       setIsAuthenticated(true);
       setProfileComplete(auth.profileComplete !== false);
@@ -1173,14 +1271,17 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       lastRevisionCheckRef.current = Date.now();
       setActivePage(auth.profileComplete === false ? 'profilApotek' : 'dashboard');
       showToast(`Selamat datang, ${auth.user?.nama || 'Pengguna'}.`);
-      void runProgressiveBootstrap({
-        hasInitialDashboard: Boolean(snapshot?.dashboard?.cards),
-        revisionFresh: snapshotRevisionsMatch,
-        needsBrandingRefresh: !snapshot?.branding?.logoData,
-        loginUser: auth.user,
-      });
+
+      if (!(loginHasDashboard && loginHasMaster)) {
+        void runProgressiveBootstrap({
+          hasInitialDashboard: loginHasDashboard || Boolean(snapshot?.dashboard?.cards),
+          revisionFresh: snapshotRevisionsMatch,
+          needsBrandingRefresh: !(auth.branding?.logoData || snapshot?.branding?.logoData),
+          loginUser: auth.user,
+        });
+      }
     },
-    [applyBrandingData, runProgressiveBootstrap, showToast],
+    [applyBrandingData, applyFastBundleToState, runProgressiveBootstrap, showToast],
   );
 
   const signOut = useCallback(async () => {
@@ -1188,6 +1289,11 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     await apotekApi.logout();
     clearDashboardChartMemoryCache();
     clearKasirPrefetchMemoryCache();
+    try {
+      sessionStorage.removeItem(ACTIVE_PAGE_SESSION_KEY);
+    } catch {
+      // Ignore storage failures
+    }
     featureAccessReadyRef.current = false;
     profileStatusLoadedRef.current = false;
     lastRevisionRef.current = '';
@@ -1205,6 +1311,41 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     setActivePage('dashboard');
     showToast('Anda telah keluar dari sistem.', 'info');
   }, [showToast]);
+
+  // Verify & sync tab-restored session in the background without blocking UI render
+  const restoredSyncRanRef = useRef(false);
+  useEffect(() => {
+    if (restoredSyncRanRef.current) return;
+    restoredSyncRanRef.current = true;
+    const restored = restoredTabRef.current;
+    if (!restored?.user || !isOnline) return;
+    const snap = loadDashboardSnapshot(restored.user);
+    void (async () => {
+      try {
+        await apotekApi.call('validateSession');
+        void runProgressiveBootstrap({
+          hasInitialDashboard: Boolean(snap?.dashboard?.cards),
+          revisionFresh: false,
+          needsBrandingRefresh: !snap?.branding?.logoData,
+          loginUser: restored.user,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/sesi|token|autentikasi|unauthorized|expired|kedaluwarsa|login/i.test(msg)) {
+          await signOut();
+        }
+      }
+    })();
+  }, [isOnline, runProgressiveBootstrap, signOut]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !apotekApi.isTabSessionEnabled()) return;
+    try {
+      sessionStorage.setItem(ACTIVE_PAGE_SESSION_KEY, activePage);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [activePage, isAuthenticated]);
 
   const changeMyPassword = useCallback(
     async (oldPassword: string, newPassword: string) => {
@@ -1303,11 +1444,13 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     };
   }, [isAuthenticated, isOnline, user, hasFeature, showToast]);
 
-  // 15-minute idle auto-logout
+  // 15-minute idle auto-logout + tab session activity sync
   useEffect(() => {
     if (!isAuthenticated) return;
     const touch = () => {
-      lastActivityRef.current = Date.now();
+      const now = Date.now();
+      lastActivityRef.current = now;
+      apotekApi.touchTabSessionActivity(now);
     };
     const events = ['pointerdown', 'keydown', 'scroll', 'touchstart'] as const;
     events.forEach((ev) => window.addEventListener(ev, touch, {passive: true}));

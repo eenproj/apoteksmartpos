@@ -1,10 +1,56 @@
-import type {UserSession} from '../types/apotek';
+import type {
+  ApotekProfile,
+  BootstrapData,
+  DashboardPayload,
+  NotificationSummary,
+  ReceiptPrefs,
+  UserSession,
+} from '../types/apotek';
 import {
   DEFAULT_GAS_ENDPOINT,
   isTrustedGoogleOrigin,
   isValidGasEndpoint,
   resolveInitialGasEndpoint,
 } from './security';
+
+const TAB_SESSION_STORAGE_KEY = 'apotek_tab_session_v1';
+const TAB_SESSION_PREF_KEY = 'apotek_tab_session_pref_v1';
+const PREWARM_COOLDOWN_MS = 120_000;
+const IDLE_SESSION_EXPIRY_MS = 15 * 60 * 1000;
+
+export interface TabSessionSnapshot {
+  endpoint: string;
+  accessToken: string;
+  refreshToken: string;
+  accessDeadline: number;
+  user: UserSession;
+  tenant: Record<string, unknown> | null;
+  features?: string[];
+  profileComplete?: boolean;
+  profileMissing?: string[];
+  savedAt: number;
+  lastActivityAt: number;
+}
+
+export interface LoginFastOptions {
+  includeFastBundle?: boolean;
+  knownDataRevision?: Record<string, string | number>;
+}
+
+export interface AuthLoginResponse {
+  user: UserSession | null;
+  profileComplete?: boolean;
+  profileMissing?: string[];
+  features?: string[];
+  permissions?: string[];
+  settings?: Record<string, unknown>;
+  dataRevision?: Record<string, unknown>;
+  dashboard?: DashboardPayload | null;
+  notifications?: NotificationSummary;
+  pendingOrdersCount?: number;
+  branding?: (ApotekProfile & {receiptPrefs?: Partial<ReceiptPrefs> | null}) | null;
+  master?: BootstrapData['master'];
+}
 
 interface GatewayResponse {
   channel?: string;
@@ -414,9 +460,160 @@ class ApotekSecureClient {
   private currentRevision: Record<string, string> = {};
   private refreshPromise: Promise<string> | null = null;
   private listenerAttached = false;
+  private lastPrewarmAt = 0;
+  private lastPrewarmEndpoint = '';
+  private tabMeta: {
+    features?: string[];
+    profileComplete?: boolean;
+    profileMissing?: string[];
+    lastActivityAt: number;
+  } = {lastActivityAt: Date.now()};
 
   constructor() {
     this.ensureMessageListener();
+  }
+
+  public isTabSessionEnabled(): boolean {
+    if (typeof sessionStorage === 'undefined') return false;
+    try {
+      const val = sessionStorage.getItem(TAB_SESSION_PREF_KEY);
+      if (val === '0') return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public setTabSessionEnabled(enabled: boolean): void {
+    if (typeof sessionStorage === 'undefined') return;
+    try {
+      sessionStorage.setItem(TAB_SESSION_PREF_KEY, enabled ? '1' : '0');
+      if (!enabled) {
+        this.clearTabSession();
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  public persistTabSession(meta?: {
+    features?: string[];
+    profileComplete?: boolean;
+    profileMissing?: string[];
+    lastActivityAt?: number;
+  }): void {
+    if (meta) {
+      this.tabMeta = {
+        features: meta.features ?? this.tabMeta.features,
+        profileComplete:
+          meta.profileComplete !== undefined ? meta.profileComplete : this.tabMeta.profileComplete,
+        profileMissing: meta.profileMissing ?? this.tabMeta.profileMissing,
+        lastActivityAt: meta.lastActivityAt ?? Date.now(),
+      };
+    }
+    if (!this.isTabSessionEnabled() || typeof sessionStorage === 'undefined') return;
+    if (!this.auth.accessToken || !this.auth.refreshToken || !this.auth.user) return;
+    try {
+      const payload: TabSessionSnapshot = {
+        endpoint: this.endpoint,
+        accessToken: this.auth.accessToken,
+        refreshToken: this.auth.refreshToken,
+        accessDeadline: this.auth.accessDeadline,
+        user: this.auth.user,
+        tenant: this.auth.tenant,
+        features: this.tabMeta.features,
+        profileComplete: this.tabMeta.profileComplete,
+        profileMissing: this.tabMeta.profileMissing,
+        savedAt: Date.now(),
+        lastActivityAt: this.tabMeta.lastActivityAt || Date.now(),
+      };
+      sessionStorage.setItem(TAB_SESSION_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore sessionStorage quota or restricted environments
+    }
+  }
+
+  public touchTabSessionActivity(now = Date.now()): void {
+    if (now - this.tabMeta.lastActivityAt < 15_000) return;
+    this.tabMeta.lastActivityAt = now;
+    if (this.isAuthenticated()) {
+      this.persistTabSession({lastActivityAt: now});
+    }
+  }
+
+  public tryRestoreTabSession(): TabSessionSnapshot | null {
+    if (!this.isTabSessionEnabled() || typeof sessionStorage === 'undefined') return null;
+    try {
+      const raw = sessionStorage.getItem(TAB_SESSION_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as TabSessionSnapshot;
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        parsed.endpoint !== this.endpoint ||
+        !parsed.accessToken ||
+        !parsed.refreshToken ||
+        !parsed.user
+      ) {
+        this.clearTabSession();
+        return null;
+      }
+      const idleMs = Date.now() - Number(parsed.lastActivityAt || parsed.savedAt || 0);
+      if (!Number.isFinite(idleMs) || idleMs < 0 || idleMs >= IDLE_SESSION_EXPIRY_MS) {
+        this.clearTabSession();
+        return null;
+      }
+      this.auth = {
+        accessToken: parsed.accessToken,
+        refreshToken: parsed.refreshToken,
+        accessDeadline: Number(parsed.accessDeadline || 0),
+        user: parsed.user,
+        tenant: parsed.tenant || null,
+      };
+      this.tabMeta = {
+        features: parsed.features,
+        profileComplete: parsed.profileComplete,
+        profileMissing: parsed.profileMissing,
+        lastActivityAt: Date.now(),
+      };
+      return parsed;
+    } catch {
+      this.clearTabSession();
+      return null;
+    }
+  }
+
+  public clearTabSession(): void {
+    if (typeof sessionStorage === 'undefined') return;
+    try {
+      sessionStorage.removeItem(TAB_SESSION_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  public prewarm(): void {
+    if (typeof window === 'undefined' || this.isGasHosted()) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (!isValidGasEndpoint(this.endpoint)) return;
+    const now = Date.now();
+    if (this.lastPrewarmEndpoint === this.endpoint && now - this.lastPrewarmAt < PREWARM_COOLDOWN_MS) {
+      return;
+    }
+    this.lastPrewarmEndpoint = this.endpoint;
+    this.lastPrewarmAt = now;
+    try {
+      const separator = this.endpoint.includes('?') ? '&' : '?';
+      const url = `${this.endpoint}${separator}pwaWarmup=1&_t=${now}`;
+      void fetch(url, {
+        method: 'GET',
+        mode: 'no-cors',
+        cache: 'no-store',
+        credentials: 'omit',
+      }).catch(() => {});
+    } catch {
+      // Best-effort silent connection warm-up
+    }
   }
 
   private clearAllReadCaches(): void {
@@ -532,6 +729,7 @@ class ApotekSecureClient {
     }
     this.endpoint = trimmed;
     this.clearAllReadCaches();
+    this.clearTabSession();
     try {
       localStorage.setItem('apotek_gas_endpoint_v1', trimmed);
     } catch {
@@ -542,6 +740,7 @@ class ApotekSecureClient {
   public resetEndpoint(): void {
     this.endpoint = DEFAULT_GAS_ENDPOINT;
     this.clearAllReadCaches();
+    this.clearTabSession();
     try {
       localStorage.removeItem('apotek_gas_endpoint_v1');
     } catch {
@@ -837,15 +1036,7 @@ class ApotekSecureClient {
     });
   }
 
-  private applyAuthResponse(payload: unknown): {
-    user: UserSession | null;
-    profileComplete?: boolean;
-    profileMissing?: string[];
-    features?: string[];
-    permissions?: string[];
-    settings?: Record<string, unknown>;
-    dataRevision?: Record<string, unknown>;
-  } {
+  private applyAuthResponse(payload: unknown): AuthLoginResponse {
     const r = payload as {
       ok?: boolean;
       message?: string;
@@ -860,6 +1051,11 @@ class ApotekSecureClient {
       permissions?: string[];
       settings?: Record<string, unknown>;
       dataRevision?: Record<string, unknown>;
+      dashboard?: DashboardPayload | null;
+      notifications?: NotificationSummary;
+      pendingOrdersCount?: number;
+      branding?: (ApotekProfile & {receiptPrefs?: Partial<ReceiptPrefs> | null}) | null;
+      master?: BootstrapData['master'];
     };
 
     if (!r || r.ok !== true || !r.accessToken || !r.refreshToken) {
@@ -878,6 +1074,13 @@ class ApotekSecureClient {
       this.syncRevision(r.dataRevision);
     }
 
+    this.persistTabSession({
+      features: Array.isArray(r.features) ? r.features : undefined,
+      profileComplete: r.profileComplete,
+      profileMissing: Array.isArray(r.profileMissing) ? r.profileMissing : undefined,
+      lastActivityAt: Date.now(),
+    });
+
     return {
       user: this.auth.user,
       profileComplete: r.profileComplete,
@@ -887,6 +1090,12 @@ class ApotekSecureClient {
       settings: r.settings && typeof r.settings === 'object' ? r.settings : undefined,
       dataRevision:
         r.dataRevision && typeof r.dataRevision === 'object' ? r.dataRevision : undefined,
+      dashboard: r.dashboard,
+      notifications: r.notifications,
+      pendingOrdersCount:
+        typeof r.pendingOrdersCount === 'number' ? r.pendingOrdersCount : undefined,
+      branding: r.branding,
+      master: r.master,
     };
   }
 
@@ -902,23 +1111,32 @@ class ApotekSecureClient {
     }
     const token = this.auth.refreshToken;
     this.refreshPromise = (async () => {
-      const res = await this.rawPost('pwaRefreshV12', [token]);
-      this.applyAuthResponse(res);
-      return this.auth.accessToken;
+      try {
+        const res = await this.rawPost('pwaRefreshV12', [token]);
+        this.applyAuthResponse(res);
+        return this.auth.accessToken;
+      } catch (err) {
+        this.clearTabSession();
+        throw err;
+      }
     })().finally(() => {
       this.refreshPromise = null;
     });
     return this.refreshPromise;
   }
 
-  public async login(email: string, password: string) {
+  public async login(email: string, password: string, options?: LoginFastOptions) {
     const cleanEmail = String(email || '').trim();
     const cleanPass = String(password || '');
     if (!cleanEmail || !cleanPass) {
       throw new Error('Email dan password wajib diisi.');
     }
     this.clearAllReadCaches();
-    const res = await this.rawPost('pwaLoginV12', [cleanEmail, cleanPass]);
+    this.clearTabSession();
+    const args: unknown[] = options
+      ? [cleanEmail, cleanPass, options]
+      : [cleanEmail, cleanPass];
+    const res = await this.rawPost('pwaLoginV12', args);
     return this.applyAuthResponse(res);
   }
 
@@ -926,6 +1144,7 @@ class ApotekSecureClient {
     const access = this.auth.accessToken;
     const refresh = this.auth.refreshToken;
     this.clearAllReadCaches();
+    this.clearTabSession();
     this.auth = {
       accessToken: '',
       refreshToken: '',
