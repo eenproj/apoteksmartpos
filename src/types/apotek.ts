@@ -356,11 +356,15 @@ export interface ThermalPrinterState {
 export interface MyFeatureAccessResponse {
   role: string;
   features: string[];
+  tenantModulesMode?: 'ALL' | 'CUSTOM' | string;
+  tenantAllowedFeatures?: string[];
+  isLicenseOwner?: boolean;
 }
 
 export interface FeatureAccessConfig {
   features: Record<string, string>;
   roles: Record<string, string[]>;
+  tenantModulesMode?: 'ALL' | 'CUSTOM' | string;
 }
 
 export interface LicenseRecord {
@@ -397,6 +401,21 @@ export interface TenantRecord {
   spreadsheetId?: string;
   folderId?: string;
   createdAt?: string;
+  moduleMode?: 'ALL' | 'CUSTOM' | string;
+  modulePresetId?: string;
+  enabledFeaturesCount?: number;
+  totalFeaturesCount?: number;
+}
+
+export interface TenantModuleAccessResponse {
+  tenantCode: string;
+  tenantName?: string;
+  mode: 'ALL' | 'CUSTOM' | string;
+  presetId?: string;
+  allowedFeatures: string[];
+  features: Record<string, string>;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface TenantLicenseDetails {

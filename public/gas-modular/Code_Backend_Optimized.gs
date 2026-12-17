@@ -2059,9 +2059,12 @@ function putCodeCachedAuthUserForEmail_(email,u){
     if(packedUser.length<90000)tenantCache_().put(codeLoginUserCacheKey_(email),packedUser,CODE_LOGIN_FAST_TTL_SEC_);
   }catch(e){}
 }
-function getCodeCachedLoginMeta_(roleUpper){
+function getCodeCachedLoginMeta_(roleUpper,isLicenseOwner){
   const rev=String(tenantPropGet_('DATA_GLOBAL_REV')||'1');
-  const cKey='LOGIN_META_V1_'+rev+'_'+String(roleUpper||'').toUpperCase();
+  const tmRev=tenantModulesRev_();
+  const isOwner=!!isLicenseOwner;
+  const tCode=String(_ACTIVE_TENANT&&_ACTIVE_TENANT.code||'DEFAULT').toUpperCase();
+  const cKey='LOGIN_META_V2_'+rev+'_'+tmRev+'_'+tCode+'_'+String(roleUpper||'').toUpperCase()+'_'+(isOwner?'1':'0');
   try{
     const hit=tenantCache_().get(cKey);
     if(hit){
@@ -2071,8 +2074,8 @@ function getCodeCachedLoginMeta_(roleUpper){
   }catch(e){}
   const profileStatus=apotekProfileStatus_();
   const r=String(roleUpper||'').toUpperCase();
-  const features=r==='ADMIN'?Object.keys(ACCESS_FEATURES):Array.from(getRoleFeatureSet_(r));
-  const perms=permissions_(r);
+  const features=getEffectiveSessionFeatures_({role:r,isLicenseOwner:isOwner,tenantCode:tCode});
+  const perms=permissions_(r,tCode,isOwner);
   const settings={appName:getSetting_('APP_NAME')||'APOTEK TRANSACTION SYSTEM'};
   const meta={profileStatus,features,permissions:perms,settings};
   try{
@@ -2148,7 +2151,7 @@ function login(emailInput, password) {
   pwaGatewayTrace_('LOGIN_SESSION_CACHE_COMPLETE','',loginStartedAt);
   log_({username:u.Username,nama:u.Nama},'LOGIN','AUTH','Login menggunakan email '+email);
   pwaGatewayTrace_('LOGIN_AUDIT_COMPLETE','',loginStartedAt);
-  const loginMeta=getCodeCachedLoginMeta_(payload.role);
+  const loginMeta=getCodeCachedLoginMeta_(payload.role,isLicenseOwner);
   const profileStatus=loginMeta.profileStatus;
   const features=loginMeta.features;
   const perms=loginMeta.permissions;
@@ -2213,12 +2216,12 @@ function getDataRevision_(){
   stock:cacheDomainRevision_('stock'),sales:cacheDomainRevision_('sales'),purchase:cacheDomainRevision_('purchase'),
   salesReturn:cacheDomainRevision_('salesReturn'),purchaseReturn:cacheDomainRevision_('purchaseReturn'),plan:cacheDomainRevision_('plan'),
   stockCard:cacheDomainRevision_('stockCard'),dashboard:cacheDomainRevision_('dashboard'),priceHistory:cacheDomainRevision_('priceHistory'),
-  archive:String(archiveProp_('REVISION')||'1')+'_'+cacheDomainRevision_('archive'),global:tenantPropGet_('DATA_GLOBAL_REV')||'1'};
+  archive:String(archiveProp_('REVISION')||'1')+'_'+cacheDomainRevision_('archive'),tenantModules:tenantModulesRev_(),global:tenantPropGet_('DATA_GLOBAL_REV')||'1'};
 }
 function bootstrapShell(token) {
   const s = requireSession_(token);
   return {
-    user: safeUser_(s), permissions: permissions_(s.role),
+    user: safeUser_(s), permissions: permissions_(s.role, s.tenantCode, !!(s.isLicenseOwner || isLicenseOwner_(s))),
     master: { kategori: [], satuan: [], rak: [], supplier: [], produk: [] },
     dashboard: null,
     settings: { appName: getSetting_('APP_NAME') || 'APOTEK TRANSACTION SYSTEM' },
@@ -2252,8 +2255,8 @@ function pendingOrdersCountCached_() {
 
 function getDashboardFastBundle(token) {
   const s = requireSession_(token);
-  const role = String(s.role || '').toUpperCase();
-  const features = role === 'ADMIN' ? Object.keys(ACCESS_FEATURES) : Array.from(getRoleFeatureSet_(role));
+  const isOwner = !!(s.isLicenseOwner || isLicenseOwner_(s));
+  const features = getEffectiveSessionFeatures_(s);
   const profileStatus = apotekProfileStatus_();
   const pendingOrdersCount = hasFeatureAccess_(s, ['pesanan', 'pembelian', 'dashboard'])
     ? pendingOrdersCountCached_()
@@ -2264,7 +2267,7 @@ function getDashboardFastBundle(token) {
   try { branding = getApotekBrandingPayload_(); } catch (e) {}
   return {
     user: safeUser_(s),
-    permissions: permissions_(s.role),
+    permissions: permissions_(s.role, s.tenantCode, isOwner),
     features: features,
     profileComplete: profileStatus.complete,
     profileMissing: profileStatus.missing,
@@ -2317,8 +2320,8 @@ function bootstrapStartupBundle(token) {
   const activeMaster = name => (masterRows[name] || []).filter(r => String(r.Status || 'AKTIF') === 'AKTIF');
   const kategori = activeMaster(APP.SHEETS.KATEGORI), satuan = activeMaster(APP.SHEETS.SATUAN);
   const rak = activeMaster(APP.SHEETS.RAK), supplier = activeMaster(APP.SHEETS.SUPPLIER);
-  const role = String(s.role || '').toUpperCase();
-  const features = role === 'ADMIN' ? Object.keys(ACCESS_FEATURES) : Array.from(getRoleFeatureSet_(role));
+  const isOwner = !!(s.isLicenseOwner || isLicenseOwner_(s));
+  const features = getEffectiveSessionFeatures_(s);
   const profileStatus = apotekProfileStatus_();
   const pendingOrdersCount = hasFeatureAccess_(s, ['pesanan', 'pembelian', 'dashboard'])
     ? pendingOrdersCountCached_()
@@ -2329,7 +2332,7 @@ function bootstrapStartupBundle(token) {
   try { branding = getApotekBrandingPayload_(); } catch (e) {}
   return {
     user: safeUser_(s),
-    permissions: permissions_(s.role),
+    permissions: permissions_(s.role, s.tenantCode, isOwner),
     features: features,
     profileComplete: profileStatus.complete,
     profileMissing: profileStatus.missing,
@@ -2435,7 +2438,7 @@ function bootstrap(token) {
 
   return {
     user: safeUser_(s),
-    permissions: permissions_(s.role),
+    permissions: permissions_(s.role, s.tenantCode, !!(s.isLicenseOwner || isLicenseOwner_(s))),
     master: { kategori, satuan, rak, supplier, produk: products },
     dashboard: dashboard_(s, {
       products: activeProducts,
@@ -4643,6 +4646,7 @@ let _LIFECYCLE_DIAG_MEM_ = Object.create(null);
 let _GATEWAY_OPS_BUF_ = null;
 let _SHEET_BY_KEY_ = Object.create(null);
 let _CENTRAL_LICENSES_EXEC_CACHE = null;
+let _TENANT_MODULES_EXEC_CACHE = null;
 let _DEFERRED_RECOVERY_AUDIT_ = null;
 function resetRequestExecutionCaches_(){
   _DB_CONNECTION = null;
@@ -4657,6 +4661,7 @@ function resetRequestExecutionCaches_(){
   _GATEWAY_OPS_BUF_ = null;
   _SHEET_BY_KEY_ = Object.create(null);
   _CENTRAL_LICENSES_EXEC_CACHE = null;
+  _TENANT_MODULES_EXEC_CACHE = null;
   _DEFERRED_RECOVERY_AUDIT_ = null;
 }
 function cachedSheet_(name){
@@ -4746,9 +4751,30 @@ function db_() {
 const TENANT_REGISTRY_SHEET_='TENANTS';
 const TENANT_HEADERS_=['TenantID','KodeToko','NamaToko','SpreadsheetID','FolderID','Status','Dibuat','DibuatOleh','EmailAdmin'];
 const TENANT_ROWS_CACHE_KEY_='APOTEK_TENANT_ROWS_V1';
+const TENANT_MODULES_SHEET_='TENANT_MODULES';
+const TENANT_MODULES_HEADERS_=['TenantCode','Mode','AllowedFeaturesJson','PresetId','UpdatedAt','UpdatedBy'];
+const TENANT_MODULES_CACHE_KEY_='APOTEK_TENANT_MODULES_V1';
+const TENANT_MODULES_REV_PROP_='APOTEK_TENANT_MODULES_REV';
 function invalidateTenantRowsCache_(){
   _TENANT_ROWS_EXEC_CACHE=null;
   try{CacheService.getScriptCache().remove(TENANT_ROWS_CACHE_KEY_);}catch(e){}
+}
+function invalidateTenantModulesCache_(){
+  _TENANT_MODULES_EXEC_CACHE=null;
+  try{CacheService.getScriptCache().remove(TENANT_MODULES_CACHE_KEY_);}catch(e){}
+}
+function tenantModulesRev_(){
+  try{
+    return String(PropertiesService.getScriptProperties().getProperty(TENANT_MODULES_REV_PROP_)||'1');
+  }catch(e){
+    return '1';
+  }
+}
+function bumpTenantModulesRev_(){
+  const rev=Utilities.getUuid().slice(0,12);
+  try{PropertiesService.getScriptProperties().setProperty(TENANT_MODULES_REV_PROP_,rev);}catch(e){}
+  invalidateTenantModulesCache_();
+  return rev;
 }
 function tenantRegistry_(){
   const props=PropertiesService.getScriptProperties();let id=props.getProperty(APP.TENANT_REGISTRY_PROP),ss=null;
@@ -4863,6 +4889,8 @@ function listTenants(token){
   // hanya tenant lama yang memerlukan fallback ke sheet USERS masing-masing.
   const tenants=tenantRows_();
   const result=new Array(tenants.length);
+  const totalFeatures=Object.keys(ACCESS_FEATURES).length;
+  const modMap=tenantModulesMap_();
 
   for(let i=0;i<tenants.length;i++){
     const t=tenants[i];
@@ -4900,7 +4928,20 @@ function listTenants(token){
       }
     }
 
-    result[i]={tenantId:t.tenantId,code:t.code,name:t.name,status:t.status,adminEmail};
+    const modEntry=modMap[String(t.code||'').toUpperCase()];
+    const modMode=modEntry&&modEntry.mode==='CUSTOM'?'CUSTOM':'ALL';
+    const enabledCount=modMode==='CUSTOM'?modEntry.allowedFeatures.length:totalFeatures;
+    result[i]={
+      tenantId:t.tenantId,
+      code:t.code,
+      name:t.name,
+      status:t.status,
+      adminEmail,
+      moduleMode:modMode,
+      modulePresetId:modEntry?String(modEntry.presetId||''):'ALL',
+      enabledFeaturesCount:enabledCount,
+      totalFeaturesCount:totalFeatures
+    };
   }
   return result;
 }
@@ -4958,7 +4999,19 @@ function deleteTenant(token,code,confirmationCode){
   const sh=tenantRegistry_().sh;
   const row=rows.indexOf(t)+2;
   sh.deleteRow(row);
+  try{
+    const modSh=tenantRegistry_().ss.getSheetByName(TENANT_MODULES_SHEET_);
+    if(modSh&&modSh.getLastRow()>1){
+      const vals=modSh.getRange(2,1,modSh.getLastRow()-1,1).getDisplayValues();
+      for(let i=vals.length-1;i>=0;i--){
+        if(String(vals[i][0]||'').trim().toUpperCase()===normalized){
+          modSh.deleteRow(i+2);
+        }
+      }
+    }
+  }catch(_){}
   invalidateTenantRowsCache_();
+  bumpTenantModulesRev_();
   bumpEmailTenantIdxRev_();
   return {ok:true,code:t.code,message:'Toko '+t.code+' dihapus dari registry. Database dan folder dipindahkan ke Sampah Google Drive.'};
 }
@@ -6181,11 +6234,19 @@ function requireSession_(token){
   return s;
 }
 function safeUser_(s){return {id:s.id,username:s.username,nama:s.nama,role:s.role,email:s.email||'',isLicenseOwner:!!s.isLicenseOwner,tenantId:s.tenantId||'',tenantCode:s.tenantCode||'',tenantName:s.tenantName||''};}
-function permissions_(role){
+function permissions_(role,tenantCode,isOwner){
   const r=String(role||'').toUpperCase();
   const all=['MASTER_EDIT','PURCHASE','SALES','OPNAME','USER_MANAGE'];
-  if(r==='ADMIN') return all;
-  const f=getRoleFeatureSet_(r),out=[];
+  if(r==='ADMIN'&&isOwner) return all;
+  const tenantAllowed=getTenantAllowedFeatureSet_(tenantCode,!!isOwner);
+  let f;
+  if(r==='ADMIN'){
+    f=tenantAllowed;
+  }else{
+    const roleSet=getRoleFeatureSet_(r);
+    f=new Set(Array.from(roleSet).filter(k=>tenantAllowed.has(k)));
+  }
+  const out=[];
   if(f.has('produk')||f.has('kategori')||f.has('satuan')||f.has('rak')||f.has('supplier')||f.has('stok')||f.has('stokKebabAction'))out.push('MASTER_EDIT');
   if(f.has('rencana')||f.has('pesanan')||f.has('pembelian')||f.has('returBeli'))out.push('PURCHASE');
   if(f.has('kasir')||f.has('penjualan')||f.has('returJual')||f.has('salesKebabAction')||f.has('kasirRecentActions'))out.push('SALES');
@@ -6193,7 +6254,7 @@ function permissions_(role){
   if(f.has('users'))out.push('USER_MANAGE');
   return out;
 }
-function checkPermission_(s,p){if(!permissions_(s.role).includes(p))throw new Error('Anda tidak memiliki izin untuk tindakan ini.');}
+function checkPermission_(s,p){if(!permissions_(s.role,s.tenantCode,!!(s.isLicenseOwner||isLicenseOwner_(s))).includes(p))throw new Error('Anda tidak memiliki izin untuk tindakan ini.');}
 
 /* ===================== MANAJEMEN AKSES FITUR ===================== */
 const ACCESS_FEATURES = {
@@ -6212,6 +6273,100 @@ const ACCESS_FEATURES = {
   reportPriceHistory:'Laporan Riwayat Harga (Price History Report)',
   profilApotek:'Profil Apotek', pengaturan:'Pajak & Diskon', backupRestore:'Backup & Restore', printerStruk:'Printer & Struk', auditLog:'Aktivitas Log'
 };
+function tenantModulesSheet_(){
+  const ss=tenantRegistry_().ss;
+  let sh=ss.getSheetByName(TENANT_MODULES_SHEET_);
+  if(!sh)sh=ss.insertSheet(TENANT_MODULES_SHEET_);
+  if(sh.getLastRow()===0)sh.getRange(1,1,1,TENANT_MODULES_HEADERS_.length).setValues([TENANT_MODULES_HEADERS_]);
+  else ensureHeaders_(sh,TENANT_MODULES_HEADERS_);
+  return sh;
+}
+function tenantModulesMap_(){
+  if(_TENANT_MODULES_EXEC_CACHE)return _TENANT_MODULES_EXEC_CACHE;
+  try{
+    const cached=CacheService.getScriptCache().get(TENANT_MODULES_CACHE_KEY_);
+    if(cached){
+      const parsed=JSON.parse(cached);
+      if(parsed&&typeof parsed==='object'){_TENANT_MODULES_EXEC_CACHE=parsed;return parsed;}
+    }
+  }catch(e){}
+  const out=Object.create(null);
+  try{
+    const reg=tenantRegistry_();
+    const sh=reg.ss.getSheetByName(TENANT_MODULES_SHEET_);
+    if(sh&&sh.getLastRow()>1){
+      const vals=sh.getRange(2,1,sh.getLastRow()-1,TENANT_MODULES_HEADERS_.length).getValues();
+      for(let i=0;i<vals.length;i++){
+        const code=String(vals[i][0]||'').trim().toUpperCase();
+        if(!code)continue;
+        const mode=String(vals[i][1]||'ALL').trim().toUpperCase()==='CUSTOM'?'CUSTOM':'ALL';
+        let allowed=[];
+        if(mode==='CUSTOM'){
+          try{
+            const parsed=JSON.parse(String(vals[i][2]||'[]'));
+            if(Array.isArray(parsed)){
+              allowed=Array.from(new Set(parsed.map(String).filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k))));
+            }
+          }catch(e){allowed=[];}
+        }
+        out[code]={
+          tenantCode:code,
+          mode:mode,
+          allowedFeatures:allowed,
+          presetId:String(vals[i][3]||''),
+          updatedAt:String(vals[i][4]||''),
+          updatedBy:String(vals[i][5]||'')
+        };
+      }
+    }
+  }catch(e){}
+  _TENANT_MODULES_EXEC_CACHE=out;
+  try{
+    const json=JSON.stringify(out);
+    if(json.length<90000)CacheService.getScriptCache().put(TENANT_MODULES_CACHE_KEY_,json,120);
+  }catch(e){}
+  return out;
+}
+function resolveTenantModulePolicy_(tenantCode){
+  const code=String(tenantCode||(_ACTIVE_TENANT&&_ACTIVE_TENANT.code)||'DEFAULT').trim().toUpperCase();
+  const map=tenantModulesMap_();
+  const entry=map[code];
+  const allKeys=Object.keys(ACCESS_FEATURES);
+  if(!entry||entry.mode!=='CUSTOM'){
+    return {
+      tenantCode:code,
+      mode:'ALL',
+      presetId:'ALL',
+      allowedFeatures:allKeys,
+      updatedAt:entry?entry.updatedAt:'',
+      updatedBy:entry?entry.updatedBy:''
+    };
+  }
+  return {
+    tenantCode:code,
+    mode:'CUSTOM',
+    presetId:entry.presetId||'CUSTOM',
+    allowedFeatures:entry.allowedFeatures.slice(),
+    updatedAt:entry.updatedAt||'',
+    updatedBy:entry.updatedBy||''
+  };
+}
+function getTenantAllowedFeatureSet_(tenantCode,isOwner){
+  const allKeys=Object.keys(ACCESS_FEATURES);
+  if(isOwner)return new Set(allKeys);
+  const policy=resolveTenantModulePolicy_(tenantCode);
+  return new Set(policy.allowedFeatures);
+}
+function getEffectiveSessionFeatures_(session){
+  const role=String(session&&session.role||'').toUpperCase();
+  const isOwner=!!(session&&(session.isLicenseOwner||isLicenseOwner_(session)));
+  if(isOwner&&role==='ADMIN')return Object.keys(ACCESS_FEATURES);
+  const tenantCode=session&&session.tenantCode?session.tenantCode:(_ACTIVE_TENANT&&_ACTIVE_TENANT.code);
+  const tenantAllowed=getTenantAllowedFeatureSet_(tenantCode,isOwner);
+  if(role==='ADMIN')return Array.from(tenantAllowed);
+  const roleSet=getRoleFeatureSet_(role);
+  return Array.from(roleSet).filter(k=>tenantAllowed.has(k));
+}
 function defaultFeatureAccess_(){
   const all=Object.keys(ACCESS_FEATURES);
   const reportKeys=['reportKartuStok','reportLabaRugi','reportPembelian','reportPenjualan','reportPersediaan','reportStokNegatif','reportStokKadaluarsa','reportRetur','reportPriceHistory'];
@@ -6279,49 +6434,162 @@ function getRoleFeatureSet_(role){
 }
 function hasFeatureAccess_(session,feature){
   const role=String(session&&session.role||'').toUpperCase();
-  if(role==='ADMIN')return true;
+  const isOwner=!!(session&&(session.isLicenseOwner||isLicenseOwner_(session)));
+  if(isOwner&&role==='ADMIN')return true;
+  const tenantCode=session&&session.tenantCode?session.tenantCode:(_ACTIVE_TENANT&&_ACTIVE_TENANT.code);
+  const tenantAllowed=getTenantAllowedFeatureSet_(tenantCode,isOwner);
+  if(role==='ADMIN'){
+    if(Array.isArray(feature))return feature.some(k=>tenantAllowed.has(String(k)));
+    return tenantAllowed.has(String(feature));
+  }
   const featureSet=getRoleFeatureSet_(role);
-  if(Array.isArray(feature))return feature.some(k=>featureSet.has(String(k)));
-  return featureSet.has(String(feature));
+  if(Array.isArray(feature))return feature.some(k=>tenantAllowed.has(String(k))&&featureSet.has(String(k)));
+  const fk=String(feature);
+  return tenantAllowed.has(fk)&&featureSet.has(fk);
 }
 function requireFeatureAccess_(session,featureOrList,message){
   if(hasFeatureAccess_(session,featureOrList))return true;
-  throw new Error(message||'Anda tidak memiliki hak akses untuk fitur ini. Hubungi Admin untuk pengaturan RBAC.');
+  throw new Error(message||'Anda tidak memiliki hak akses untuk fitur ini. Hubungi Admin atau Pemilik Skrip untuk aktivasi modul.');
 }
 
 function getMyFeatureAccess(token){
-  const s=requireSession_(token);migrateFeatureAccessV2_(); const role=String(s.role||'').toUpperCase();
-  const defaults=defaultFeatureAccess_();
-  const featureSet=getRoleFeatureSet_(role);
-  return {role,features:role==='ADMIN'?defaults.ADMIN:Array.from(featureSet)};
+  const s=requireSession_(token);migrateFeatureAccessV2_();
+  const role=String(s.role||'').toUpperCase();
+  const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
+  const policy=resolveTenantModulePolicy_(s.tenantCode);
+  const tenantAllowed=getTenantAllowedFeatureSet_(s.tenantCode,isOwner);
+  return {
+    role,
+    features:getEffectiveSessionFeatures_(s),
+    tenantModulesMode:isOwner?'ALL':policy.mode,
+    tenantAllowedFeatures:Array.from(tenantAllowed),
+    isLicenseOwner:isOwner
+  };
 }
 
 function getFeatureAccess(token){
   const s=requireSession_(token);migrateFeatureAccessV2_();
   if(String(s.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat mengatur akses fitur.');
+  const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
+  const policy=resolveTenantModulePolicy_(s.tenantCode);
+  const tenantAllowed=getTenantAllowedFeatureSet_(s.tenantCode,isOwner);
   let saved={};
   try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
   const defaults=defaultFeatureAccess_(), out={};
-  Object.keys(defaults).forEach(role=>{
-    const candidate=Array.isArray(saved[role])?saved[role]:defaults[role];
-    out[role]=role==='ADMIN'?defaults.ADMIN:candidate.filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k));
+  const visibleFeatures={};
+  Object.keys(ACCESS_FEATURES).forEach(k=>{
+    if(tenantAllowed.has(k))visibleFeatures[k]=ACCESS_FEATURES[k];
   });
-  return {features:ACCESS_FEATURES,roles:out};
+  Object.keys(defaults).forEach(role=>{
+    if(role==='ADMIN'){
+      out.ADMIN=Array.from(tenantAllowed);
+      return;
+    }
+    const candidate=Array.isArray(saved[role])?saved[role]:defaults[role];
+    out[role]=candidate.filter(k=>tenantAllowed.has(k));
+  });
+  return {
+    features:visibleFeatures,
+    roles:out,
+    tenantModulesMode:isOwner?'ALL':policy.mode
+  };
 }
 function saveFeatureAccess(token, config){
   const s=requireSession_(token);
   if(String(s.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat mengatur akses fitur.');
+  const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
+  const tenantAllowed=getTenantAllowedFeatureSet_(s.tenantCode,isOwner);
+  let existing={};
+  try{existing=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){existing={};}
   const defaults=defaultFeatureAccess_(), src=config&&config.roles||{}, out={};
   Object.keys(defaults).forEach(role=>{
     if(role==='ADMIN'){out.ADMIN=defaults.ADMIN;return;}
-    const list=Array.isArray(src[role])?src[role]:defaults[role];
-    out[role]=Array.from(new Set(list.map(String).filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k))));
+    const list=Array.isArray(src[role])?src[role]:(Array.isArray(existing[role])?existing[role]:defaults[role]);
+    const filteredIncoming=list.map(String).filter(k=>tenantAllowed.has(k));
+    const preservedHidden=Array.isArray(existing[role])
+      ? existing[role].map(String).filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k)&&!tenantAllowed.has(k))
+      : [];
+    out[role]=Array.from(new Set(filteredIncoming.concat(preservedHidden)));
   });
   setSetting_('ACCESS_FEATURES',JSON.stringify(out));
   setSetting_('ACCESS_FEATURES_VERSION','7');
   nextDataRevision_();
   log_(s,'UBAH_AKSES_FITUR','KONFIGURASI',JSON.stringify({roles:Object.keys(out).filter(r=>r!=='ADMIN').map(r=>({role:r,jumlahFitur:out[r].length}))}));
   return {ok:true,roles:out};
+}
+
+function getTenantModuleAccess(token, tenantCode){
+  const s=requireSession_(token);
+  if(!isLicenseOwner_(s)) throw new Error('Hanya Admin Pemilik Skrip yang dapat mengelola modul Tenant.');
+  const code=String(tenantCode||'').trim().toUpperCase();
+  const tenant=tenantRows_().find(t=>t.code===code);
+  if(!tenant) throw new Error('Toko (Tenant) tidak ditemukan.');
+  const policy=resolveTenantModulePolicy_(code);
+  return {
+    tenant:{tenantId:tenant.tenantId,code:tenant.code,name:tenant.name,status:tenant.status},
+    mode:policy.mode,
+    presetId:policy.presetId,
+    allowedFeatures:policy.allowedFeatures,
+    catalog:ACCESS_FEATURES,
+    updatedAt:policy.updatedAt,
+    updatedBy:policy.updatedBy
+  };
+}
+
+function saveTenantModuleAccess(token, tenantCode, payload){
+  const s=requireSession_(token);
+  if(!isLicenseOwner_(s)) throw new Error('Hanya Admin Pemilik Skrip yang dapat mengubah modul Tenant.');
+  const code=String(tenantCode||'').trim().toUpperCase();
+  const tenant=tenantRows_().find(t=>t.code===code);
+  if(!tenant) throw new Error('Toko (Tenant) tidak ditemukan.');
+  const req=payload||{};
+  const mode=String(req.mode||'ALL').trim().toUpperCase()==='CUSTOM'?'CUSTOM':'ALL';
+  const allKeys=Object.keys(ACCESS_FEATURES);
+  const allowedFeatures=mode==='ALL'
+    ? allKeys
+    : Array.from(new Set((Array.isArray(req.allowedFeatures)?req.allowedFeatures:[]).map(String).filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k))));
+  const presetId=mode==='ALL'?'ALL':String(req.presetId||'CUSTOM').trim().slice(0,40);
+  const updatedAt=now_();
+  const updatedBy=String(s.email||s.username||s.nama||'OWNER').trim();
+
+  const lock=LockService.getScriptLock();
+  lock.waitLock(20000);
+  try{
+    const sh=tenantModulesSheet_();
+    const lastRow=sh.getLastRow();
+    let targetRow=-1;
+    if(lastRow>1){
+      const codes=sh.getRange(2,1,lastRow-1,1).getDisplayValues();
+      for(let i=0;i<codes.length;i++){
+        if(String(codes[i][0]||'').trim().toUpperCase()===code){
+          targetRow=i+2;
+          break;
+        }
+      }
+    }
+    const rowValues=[code,mode,JSON.stringify(mode==='ALL'?[]:allowedFeatures),presetId,updatedAt,updatedBy];
+    if(targetRow>0){
+      sh.getRange(targetRow,1,1,TENANT_MODULES_HEADERS_.length).setValues([rowValues]);
+    }else{
+      sh.appendRow(rowValues);
+    }
+    bumpTenantModulesRev_();
+    if(_ACTIVE_TENANT&&String(_ACTIVE_TENANT.code||'').toUpperCase()===code){
+      nextDataRevision_();
+    }
+    log_(s,'UBAH_MODUL_TENANT','TENANT_MODULES',JSON.stringify({tenantCode:code,mode,presetId,jumlahFitur:allowedFeatures.length}));
+    return {
+      ok:true,
+      code,
+      mode,
+      presetId,
+      allowedFeatures,
+      updatedAt,
+      updatedBy
+    };
+  }finally{
+    lock.releaseLock();
+  }
 }
 
 function listMaster_(sn){
@@ -7170,7 +7438,9 @@ function getApotekProfile(token){
 }
 function saveApotekProfile(token,data){
   const s=requireSessionRaw_(token);
-  requireFeatureAccess_(s,'profilApotek','Anda tidak memiliki izin mengubah Profil Apotek.');
+  if(!(String(s.role||'').toUpperCase()==='ADMIN'&&!apotekProfileStatus_().complete)){
+    requireFeatureAccess_(s,'profilApotek','Anda tidak memiliki izin mengubah Profil Apotek.');
+  }
   const clean=k=>String(data[k]??'').trim();
   const requiredFields=[
     ['Nama Apotek','namaApotek'],['Alamat','alamat'],['Provinsi','provinsi'],
@@ -12770,6 +13040,7 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "getSystemHealthDashboardSnapshot",
   "getSystemHealthHistory",
   "getTenantLicenseDetails",
+  "getTenantModuleAccess",
   "getTransactionRecoveryQueue",
   "getTransactionWalReport",
   "getTransactions",
@@ -12815,6 +13086,7 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "saveStockOpname",
   "saveStockOpnameBatch",
   "saveSystemHealthDashboardSnapshot",
+  "saveTenantModuleAccess",
   "saveUser",
   "setDelegatedLicenseStatus",
   "setLicenseStatus",

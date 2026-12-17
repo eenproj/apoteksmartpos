@@ -136,11 +136,12 @@ const ApotekWorkspace: React.FC = () => {
     }
 
     if (
-      !isAdmin &&
+      !isOwner &&
       featureAccessReady &&
       !OWNER_PAGES.has(activePage) &&
-      activePage !== 'hostingModular' &&
-      activePage !== 'panduan'
+      !ADMIN_ONLY_PAGES.has(activePage) &&
+      activePage !== 'panduan' &&
+      !(!profileComplete && activePage === 'profilApotek')
     ) {
       const allowed =
         activePage === 'kasir'
@@ -149,7 +150,9 @@ const ApotekWorkspace: React.FC = () => {
       if (!allowed) {
         return (
           <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
-            Anda tidak memiliki hak akses ke modul ini. Hubungi Admin untuk pengaturan RBAC.
+            {isAdmin
+              ? 'Modul atau fitur ini dibatasi untuk Tenant Anda oleh Admin Pemilik Skrip.'
+              : 'Anda tidak memiliki hak akses ke modul ini. Hubungi Admin toko atau Admin Pemilik Skrip.'}
           </div>
         );
       }

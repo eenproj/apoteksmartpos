@@ -2166,8 +2166,9 @@ export const MasterDataPage: React.FC<{
                 <div>
                   <h3 className="text-base font-bold">Manajemen Hak Akses Fitur per Peran</h3>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Perubahan centang langsung menyinkronkan izin tampilan aplikasi dan validasi API
-                    server. Peran ADMIN selalu memiliki akses penuh.
+                    {rbacConfig.tenantModulesMode === 'CUSTOM'
+                      ? 'Pembatasan modul Tenant aktif: hanya modul & fitur yang diizinkan Admin Pemilik Skrip untuk Tenant ini yang tampil dan dapat diatur.'
+                      : 'Perubahan centang langsung menyinkronkan izin tampilan aplikasi dan validasi API server. Peran ADMIN toko mengikuti batas modul Tenant.'}
                   </p>
                 </div>
                 <button type="button" onClick={() => setRbacOpen(false)} className="text-slate-400">
@@ -2192,8 +2193,12 @@ export const MasterDataPage: React.FC<{
                     <tr>
                       <th className="py-2 pr-3 font-semibold">Fitur / Menu</th>
                       {RBAC_ROLES.map((r) => {
-                        const totalFeat = Object.keys(rbacConfig.features || {}).length;
-                        const activeCount = (rbacConfig.roles[r] || []).length;
+                        const allowedKeys = Object.keys(rbacConfig.features || {});
+                        const allowedSet = new Set(allowedKeys);
+                        const totalFeat = allowedKeys.length;
+                        const activeCount = (rbacConfig.roles[r] || []).filter((k) =>
+                          allowedSet.has(k),
+                        ).length;
                         return (
                           <th key={r} className="px-2 py-2 text-center font-semibold">
                             <div>{r}</div>
@@ -2249,12 +2254,22 @@ export const MasterDataPage: React.FC<{
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const allowedSet = new Set(Object.keys(rbacConfig.features || {}));
+                    const filteredDefaults = RBAC_ROLES.reduce(
+                      (acc, roleKey) => {
+                        acc[roleKey] = (DEFAULT_ROLE_FEATURES[roleKey] || []).filter((k) =>
+                          allowedSet.has(k),
+                        );
+                        return acc;
+                      },
+                      {} as Record<RbacRoleKey, string[]>,
+                    );
                     setRbacConfig({
                       ...rbacConfig,
-                      roles: {...rbacConfig.roles, ...DEFAULT_ROLE_FEATURES},
-                    })
-                  }
+                      roles: {...rbacConfig.roles, ...filteredDefaults},
+                    });
+                  }}
                   className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
                 >
                   Reset ke Default

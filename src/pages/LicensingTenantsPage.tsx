@@ -10,6 +10,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Store,
   Trash2,
   X,
@@ -17,11 +18,183 @@ import {
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {todayInputDate} from '../services/security';
-import type {LicenseRecord, TenantLicenseDetails, TenantRecord} from '../types/apotek';
+import type {
+  LicenseRecord,
+  TenantLicenseDetails,
+  TenantModuleAccessResponse,
+  TenantRecord,
+} from '../types/apotek';
 
 interface LicensingTenantsPageProps {
   mode: 'licenses' | 'tenants';
 }
+
+interface ModuleCategoryGroup {
+  id: string;
+  label: string;
+  keys: string[];
+}
+
+const TENANT_MODULE_CATEGORIES: ModuleCategoryGroup[] = [
+  {
+    id: 'kasir_penjualan',
+    label: 'Kasir & Penjualan',
+    keys: [
+      'dashboard',
+      'kasir',
+      'kasirRecent',
+      'kasirRecentActions',
+      'penjualan',
+      'salesDetailAction',
+      'salesKebabAction',
+      'returJual',
+      'kasirSaleNotify',
+    ],
+  },
+  {
+    id: 'persediaan',
+    label: 'Persediaan & Mutasi Stok',
+    keys: ['stok', 'stokKebabAction', 'opname', 'kartuStok', 'kartuStokKebabAction'],
+  },
+  {
+    id: 'pembelian',
+    label: 'Pembelian & Supplier',
+    keys: ['rencana', 'pesanan', 'pembelian', 'returBeli'],
+  },
+  {
+    id: 'master_users',
+    label: 'Master Data & Pengguna',
+    keys: ['produk', 'kategori', 'satuan', 'rak', 'supplier', 'users'],
+  },
+  {
+    id: 'laporan',
+    label: 'Laporan & Analitik',
+    keys: [
+      'laporan',
+      'reportPenjualan',
+      'reportPembelian',
+      'reportPersediaan',
+      'reportKartuStok',
+      'reportLabaRugi',
+      'reportStokNegatif',
+      'reportStokKadaluarsa',
+      'reportRetur',
+      'reportPriceHistory',
+    ],
+  },
+  {
+    id: 'pengaturan',
+    label: 'Pengaturan & Pemeliharaan',
+    keys: ['profilApotek', 'pengaturan', 'printerStruk', 'backupRestore', 'auditLog'],
+  },
+];
+
+const TENANT_MODULE_PRESETS: Array<{id: string; label: string; keys: string[]}> = [
+  {
+    id: 'kasir_stok_dasar',
+    label: 'Kasir & Stok Dasar',
+    keys: [
+      'dashboard',
+      'kasir',
+      'kasirRecent',
+      'kasirRecentActions',
+      'penjualan',
+      'salesDetailAction',
+      'returJual',
+      'stok',
+      'kartuStok',
+      'produk',
+      'kategori',
+      'satuan',
+      'rak',
+      'profilApotek',
+      'printerStruk',
+    ],
+  },
+  {
+    id: 'operasional_standar',
+    label: 'Operasional Standar',
+    keys: [
+      'dashboard',
+      'kasir',
+      'kasirRecent',
+      'kasirRecentActions',
+      'salesDetailAction',
+      'salesKebabAction',
+      'kasirSaleNotify',
+      'penjualan',
+      'returJual',
+      'stok',
+      'opname',
+      'stokKebabAction',
+      'kartuStok',
+      'kartuStokKebabAction',
+      'rencana',
+      'pesanan',
+      'pembelian',
+      'returBeli',
+      'produk',
+      'kategori',
+      'satuan',
+      'rak',
+      'supplier',
+      'users',
+      'laporan',
+      'reportPenjualan',
+      'reportPersediaan',
+      'reportKartuStok',
+      'reportStokNegatif',
+      'reportStokKadaluarsa',
+      'reportRetur',
+      'profilApotek',
+      'pengaturan',
+      'printerStruk',
+    ],
+  },
+  {
+    id: 'tanpa_backup_audit',
+    label: 'Tanpa Backup & Audit',
+    keys: [
+      'dashboard',
+      'kasir',
+      'kasirRecent',
+      'kasirRecentActions',
+      'salesDetailAction',
+      'salesKebabAction',
+      'kasirSaleNotify',
+      'penjualan',
+      'returJual',
+      'stok',
+      'opname',
+      'stokKebabAction',
+      'kartuStok',
+      'kartuStokKebabAction',
+      'rencana',
+      'pesanan',
+      'pembelian',
+      'returBeli',
+      'produk',
+      'kategori',
+      'satuan',
+      'rak',
+      'supplier',
+      'users',
+      'laporan',
+      'reportPenjualan',
+      'reportPembelian',
+      'reportPersediaan',
+      'reportKartuStok',
+      'reportLabaRugi',
+      'reportStokNegatif',
+      'reportStokKadaluarsa',
+      'reportRetur',
+      'reportPriceHistory',
+      'profilApotek',
+      'pengaturan',
+      'printerStruk',
+    ],
+  },
+];
 
 function formatShortDate(raw?: string): string {
   if (!raw) return '-';
@@ -35,7 +208,7 @@ function formatShortDate(raw?: string): string {
 }
 
 export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}) => {
-  const {user, setActivePage, showToast, askConfirm} = useApotek();
+  const {user, setActivePage, showToast, askConfirm, refreshFeatureAccess} = useApotek();
   const isOwner =
     String(user?.role || '').toUpperCase() === 'ADMIN' && Boolean(user?.isLicenseOwner);
 
@@ -75,6 +248,17 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
   // Tenant Delete Confirmation Modal (requires typing Tenant Code)
   const [deleteTargetCode, setDeleteTargetCode] = useState('');
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+
+  // Tenant Module & Feature Access Modal
+  const [modModalOpen, setModModalOpen] = useState(false);
+  const [modLoading, setModLoading] = useState(false);
+  const [modSaving, setModSaving] = useState(false);
+  const [modError, setModError] = useState('');
+  const [modSearch, setModSearch] = useState('');
+  const [modData, setModData] = useState<TenantModuleAccessResponse | null>(null);
+  const [modMode, setModMode] = useState<'ALL' | 'CUSTOM'>('ALL');
+  const [modPresetId, setModPresetId] = useState('');
+  const [modAllowedSet, setModAllowedSet] = useState<Set<string>>(new Set());
 
   const loadLicenses = useCallback(async () => {
     if (!isOwner) return;
@@ -300,6 +484,99 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       showToast(err instanceof Error ? err.message : 'Gagal memperbarui status toko.', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openTenantModulesModal = async (tenant: TenantRecord) => {
+    setModModalOpen(true);
+    setModLoading(true);
+    setModError('');
+    setModSearch('');
+    setModData(null);
+    try {
+      const res = await apotekApi.call<TenantModuleAccessResponse>('getTenantModuleAccess', tenant.code);
+      const allKeys = Object.keys(res?.features || {});
+      const nextMode = String(res?.mode || 'ALL').toUpperCase() === 'CUSTOM' ? 'CUSTOM' : 'ALL';
+      const initialAllowed =
+        nextMode === 'CUSTOM'
+          ? new Set(Array.isArray(res?.allowedFeatures) ? res.allowedFeatures : ['dashboard'])
+          : new Set(allKeys);
+      setModData(res);
+      setModMode(nextMode);
+      setModPresetId(String(res?.presetId || ''));
+      setModAllowedSet(initialAllowed);
+    } catch (err) {
+      setModError(err instanceof Error ? err.message : 'Gagal memuat hak akses modul Tenant.');
+    } finally {
+      setModLoading(false);
+    }
+  };
+
+  const toggleTenantFeature = (key: string) => {
+    setModPresetId('custom');
+    setModAllowedSet((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleTenantCategoryAll = (keys: string[]) => {
+    setModPresetId('custom');
+    setModAllowedSet((prev) => {
+      const next = new Set(prev);
+      const allChecked = keys.length > 0 && keys.every((k) => next.has(k));
+      if (allChecked) {
+        keys.forEach((k) => next.delete(k));
+      } else {
+        keys.forEach((k) => next.add(k));
+      }
+      return next;
+    });
+  };
+
+  const applyTenantModulePreset = (presetId: string, keys: string[]) => {
+    if (!modData) return;
+    const validSet = new Set(Object.keys(modData.features || {}));
+    setModMode('CUSTOM');
+    setModPresetId(presetId);
+    setModAllowedSet(new Set(keys.filter((k) => validSet.has(k))));
+  };
+
+  const handleSaveTenantModules = async () => {
+    if (!modData) return;
+    const allKeys = Object.keys(modData.features || {});
+    if (modMode === 'CUSTOM' && modAllowedSet.size === 0) {
+      setModError('Pilih minimal 1 fitur (misal Dashboard) atau ubah mode ke Semua Modul.');
+      return;
+    }
+    setModSaving(true);
+    setModError('');
+    try {
+      const payload = {
+        mode: modMode,
+        presetId: modMode === 'ALL' ? '' : modPresetId || 'custom',
+        allowedFeatures: modMode === 'ALL' ? allKeys : allKeys.filter((k) => modAllowedSet.has(k)),
+      };
+      await apotekApi.call('saveTenantModuleAccess', modData.tenantCode, payload);
+      showToast(
+        modMode === 'ALL'
+          ? `Akses penuh seluruh modul diaktifkan untuk Tenant ${modData.tenantCode}.`
+          : `Pembatasan modul Tenant ${modData.tenantCode} disimpan (${payload.allowedFeatures.length}/${allKeys.length} fitur aktif).`,
+      );
+      setModModalOpen(false);
+      await loadTenants();
+      if (
+        String(user?.tenantCode || '').trim().toUpperCase() ===
+        String(modData.tenantCode || '').trim().toUpperCase()
+      ) {
+        await refreshFeatureAccess();
+      }
+    } catch (err) {
+      setModError(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan modul Tenant.');
+    } finally {
+      setModSaving(false);
     }
   };
 
@@ -545,12 +822,13 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
           </div>
 
           <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-            <table className="w-full min-w-[680px] text-left text-xs">
+            <table className="w-full min-w-[780px] text-left text-xs">
               <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800/70">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Kode Toko</th>
                   <th className="px-4 py-3 font-semibold">Nama Toko</th>
                   <th className="px-4 py-3 font-semibold">Email Admin</th>
+                  <th className="px-4 py-3 font-semibold">Modul &amp; Fitur</th>
                   <th className="px-4 py-3 font-semibold">Status</th>
                   <th className="px-4 py-3 text-right font-semibold">Aksi</th>
                 </tr>
@@ -558,13 +836,13 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {loading && tenants.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
                       Memuat daftar toko...
                     </td>
                   </tr>
                 ) : filteredTenants.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
                       Tidak ada toko yang cocok.
                     </td>
                   </tr>
@@ -572,6 +850,9 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                   filteredTenants.map((t) => {
                     const isActive = String(t.status || '').toUpperCase() === 'AKTIF';
                     const isDefault = String(t.code || '').toUpperCase() === 'DEFAULT';
+                    const isCustomModules = String(t.moduleMode || 'ALL').toUpperCase() === 'CUSTOM';
+                    const enabledCount = Number(t.enabledFeaturesCount ?? t.totalFeaturesCount ?? 0);
+                    const totalCount = Number(t.totalFeaturesCount ?? 0);
                     return (
                       <tr key={t.code} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white">
@@ -579,6 +860,17 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                         </td>
                         <td className="px-4 py-3 font-semibold">{t.name}</td>
                         <td className="px-4 py-3 text-slate-500">{t.adminEmail || '-'}</td>
+                        <td className="px-4 py-3 font-medium tabular-nums">
+                          {isCustomModules ? (
+                            <span className="text-amber-700 dark:text-amber-300">
+                              Kustom · {enabledCount}/{totalCount || '-'} aktif
+                            </span>
+                          ) : (
+                            <span className="text-slate-600 dark:text-slate-300">
+                              Semua{totalCount > 0 ? ` (${totalCount}/${totalCount})` : ''}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3">
                           <span
                             className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
@@ -592,6 +884,15 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              title="Kelola modul & fitur tenant"
+                              onClick={() => void openTenantModulesModal(t)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50/70 px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 text-cyan-800 hover:bg-cyan-100 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300 dark:hover:bg-cyan-950/70"
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5" />
+                              <span>Modul</span>
+                            </button>
                             <button
                               type="button"
                               title="Detail lisensi toko"
@@ -1012,6 +1313,313 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 </>
               ) : null}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tenant Module & Feature Management Modal */}
+      {modModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Manajemen Modul &amp; Fitur Tenant
+                </h3>
+                {modData ? (
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {modData.tenantName || modData.tenantCode} ·{' '}
+                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                      {modData.tenantCode}
+                    </span>
+                    {modData.updatedAt && (
+                      <span>
+                        {' '}
+                        · Diperbarui {formatShortDate(modData.updatedAt)}
+                        {modData.updatedBy ? ` oleh ${modData.updatedBy}` : ''}
+                      </span>
+                    )}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Tentukan modul dan fitur yang dapat diakses oleh pengguna Tenant ini.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setModModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {modLoading ? (
+              <div className="py-16 text-center text-xs text-slate-400">
+                Memuat konfigurasi modul &amp; fitur Tenant...
+              </div>
+            ) : !modData ? (
+              <div className="p-6">
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                  {modError || 'Gagal memuat konfigurasi modul Tenant.'}
+                </div>
+              </div>
+            ) : (
+              (() => {
+                const featureEntries = Object.entries(modData.features || {});
+                const allKeys = featureEntries.map(([k]) => k);
+                const knownCategoryKeys = new Set(TENANT_MODULE_CATEGORIES.flatMap((c) => c.keys));
+                const extraKeys = allKeys.filter((k) => !knownCategoryKeys.has(k));
+                const groups = [
+                  ...TENANT_MODULE_CATEGORIES.map((g) => ({
+                    ...g,
+                    keys: g.keys.filter((k) => Boolean(modData.features[k])),
+                  })),
+                  ...(extraKeys.length > 0
+                    ? [{id: 'lainnya', label: 'Fitur Tambahan', keys: extraKeys}]
+                    : []),
+                ].filter((g) => g.keys.length > 0);
+                const q = modSearch.trim().toLowerCase();
+                const activeCount = modMode === 'ALL' ? allKeys.length : modAllowedSet.size;
+
+                return (
+                  <>
+                    <div className="space-y-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-800/80">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModMode('ALL');
+                              setModPresetId('');
+                            }}
+                            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition ${
+                              modMode === 'ALL'
+                                ? 'bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-300'
+                                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                            }`}
+                          >
+                            Semua Modul (Full)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (modMode !== 'CUSTOM') {
+                                setModMode('CUSTOM');
+                                if (modAllowedSet.size === 0) {
+                                  setModAllowedSet(new Set(allKeys));
+                                }
+                              }
+                            }}
+                            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition ${
+                              modMode === 'CUSTOM'
+                                ? 'bg-white text-amber-700 shadow-xs dark:bg-slate-900 dark:text-amber-300'
+                                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                            }`}
+                          >
+                            Batasi Modul &amp; Fitur
+                          </button>
+                        </div>
+
+                        <div className="text-xs font-semibold text-slate-600 tabular-nums dark:text-slate-300">
+                          {activeCount} / {allKeys.length} fitur aktif
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-slate-500">
+                        {modMode === 'ALL'
+                          ? 'Seluruh modul terbuka untuk Admin toko ini (peran staf tetap dapat dibatasi oleh Admin toko lewat RBAC). Admin Pemilik Skrip tidak pernah dibatasi.'
+                          : 'Batas ini berlaku ketat untuk seluruh pengguna di dalam Tenant ini—termasuk Admin toko. Fitur yang tidak dicentang disembunyikan dari menu dan ditolak server.'}
+                      </p>
+
+                      {modMode === 'CUSTOM' && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="mr-1 text-[11px] font-semibold text-slate-500">
+                              Paket cepat:
+                            </span>
+                            {TENANT_MODULE_PRESETS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => applyTenantModulePreset(p.id, p.keys)}
+                                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition ${
+                                  modPresetId === p.id
+                                    ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300'
+                                    : 'border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                {p.label}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModPresetId('all_custom');
+                                setModAllowedSet(new Set(allKeys));
+                              }}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              Centang Semua
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModPresetId('minimal');
+                                setModAllowedSet(new Set(['dashboard']));
+                              }}
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              Minimal (Dashboard)
+                            </button>
+                          </div>
+
+                          <div className="relative w-full sm:w-64">
+                            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                            <input
+                              type="search"
+                              value={modSearch}
+                              onChange={(e) => setModSearch(e.target.value)}
+                              placeholder="Cari modul atau kode fitur..."
+                              className="w-full rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-6">
+                      {modMode === 'ALL' ? (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          {groups.map((grp) => (
+                            <div
+                              key={grp.id}
+                              className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                  {grp.label}
+                                </span>
+                                <span className="text-[11px] font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                                  {grp.keys.length}/{grp.keys.length} aktif
+                                </span>
+                              </div>
+                              <p className="mt-1.5 text-[11px] text-slate-500">
+                                {grp.keys.map((k) => modData.features[k]).join(', ')}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                          {groups.map((grp) => {
+                            const visibleKeys = grp.keys.filter((k) => {
+                              if (!q) return true;
+                              return (
+                                k.toLowerCase().includes(q) ||
+                                String(modData.features[k] || '').toLowerCase().includes(q)
+                              );
+                            });
+                            if (visibleKeys.length === 0) return null;
+                            const grpCheckedCount = grp.keys.filter((k) =>
+                              modAllowedSet.has(k),
+                            ).length;
+                            const allGrpChecked = grpCheckedCount === grp.keys.length;
+
+                            return (
+                              <div
+                                key={grp.id}
+                                className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 dark:border-slate-800 dark:bg-slate-800/20"
+                              >
+                                <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
+                                  <div>
+                                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                                      {grp.label}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 tabular-nums">
+                                      {grpCheckedCount} / {grp.keys.length} aktif
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleTenantCategoryAll(grp.keys)}
+                                    className="text-[11px] font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
+                                  >
+                                    {allGrpChecked ? 'Kosongkan' : 'Pilih Semua'}
+                                  </button>
+                                </div>
+
+                                <div className="space-y-1.5">
+                                  {visibleKeys.map((featKey) => {
+                                    const checked = modAllowedSet.has(featKey);
+                                    return (
+                                      <label
+                                        key={featKey}
+                                        className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-xs hover:bg-white dark:hover:bg-slate-800/70"
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={() => toggleTenantFeature(featKey)}
+                                          className="mt-0.5 shrink-0"
+                                        />
+                                        <span className="min-w-0 flex-1">
+                                          <span className="font-medium text-slate-800 dark:text-slate-200">
+                                            {modData.features[featKey] || featKey}
+                                          </span>{' '}
+                                          <span className="font-mono text-[10px] text-slate-400">
+                                            ({featKey})
+                                          </span>
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="border-t border-slate-200 px-6 py-4 dark:border-slate-800">
+                      {modError && (
+                        <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                          {modError}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[11px] text-slate-500">
+                          Perubahan langsung berlaku saat sinkronisasi revisi dan login berikutnya.
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setModModalOpen(false)}
+                            className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={modSaving}
+                            onClick={() => void handleSaveTenantModules()}
+                            className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                          >
+                            {modSaving ? 'Menyimpan...' : 'Simpan Akses Modul'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()
+            )}
           </div>
         </div>
       )}

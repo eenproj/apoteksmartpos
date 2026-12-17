@@ -387,7 +387,8 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const hasFeature = useCallback(
     (key: string): boolean => {
       const role = String(user?.role || '').toUpperCase();
-      if (role === 'ADMIN') return true;
+      const isOwner = role === 'ADMIN' && Boolean(user?.isLicenseOwner);
+      if (isOwner) return true;
       if (!featureAccessReady) {
         return key === 'dashboard';
       }
@@ -896,7 +897,8 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             );
             const activeUser = options?.loginUser || user;
             const roleUpper = String(activeUser?.role || '').toUpperCase();
-            const canUseKasir = roleUpper === 'ADMIN' || featureAccessRef.current.includes('kasir');
+            const isOwnerUser = roleUpper === 'ADMIN' && Boolean(activeUser?.isLicenseOwner);
+            const canUseKasir = isOwnerUser || featureAccessRef.current.includes('kasir');
             const kScope = buildKasirScope(activeUser);
             const kRev = buildKasirRevisionToken(m.dataRevision);
             if (canUseKasir && kScope) {

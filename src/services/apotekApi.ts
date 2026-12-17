@@ -128,6 +128,7 @@ type CacheDomain =
   | 'dashboard'
   | 'priceHistory'
   | 'archive'
+  | 'tenantModules'
   | 'global'
   | 'auth';
 
@@ -201,6 +202,7 @@ const READ_METHODS = new Set([
   'listLicenses',
   'listTenants',
   'getTenantLicenseDetails',
+  'getTenantModuleAccess',
   'getBackupStatus',
   'validateBackupFile',
   'validateBackupDryRun',
@@ -221,11 +223,11 @@ const READ_METHODS = new Set([
 
 const STATIC_CACHE_POLICIES: Record<string, ReadCachePolicy> = {
   bootstrapStartupBundle: {
-    domains: ['master', 'product', 'masterProduct', 'stock', 'dashboard', 'plan', 'global'],
+    domains: ['master', 'product', 'masterProduct', 'stock', 'dashboard', 'plan', 'tenantModules', 'global'],
     ttlMs: 45_000,
   },
   getDashboardFastBundle: {
-    domains: ['stock', 'dashboard', 'sales', 'purchase', 'salesReturn', 'purchaseReturn', 'plan', 'global'],
+    domains: ['stock', 'dashboard', 'sales', 'purchase', 'salesReturn', 'purchaseReturn', 'plan', 'tenantModules', 'global'],
     ttlMs: 45_000,
   },
   getMasterHydrationBundle: {
@@ -282,13 +284,14 @@ const STATIC_CACHE_POLICIES: Record<string, ReadCachePolicy> = {
   getAuditLogRetentionSettings: {domains: ['global'], ttlMs: 120_000},
   listAuditLogBackups: {domains: ['global'], ttlMs: 120_000},
   getUsersPage: {domains: ['auth', 'global'], ttlMs: 60_000},
-  getMyFeatureAccess: {domains: ['auth', 'global'], ttlMs: 180_000},
-  getFeatureAccess: {domains: ['auth', 'global'], ttlMs: 120_000},
+  getMyFeatureAccess: {domains: ['auth', 'tenantModules', 'global'], ttlMs: 180_000},
+  getFeatureAccess: {domains: ['auth', 'tenantModules', 'global'], ttlMs: 120_000},
   getMyLicenseInfo: {domains: ['auth', 'global'], ttlMs: 180_000},
   listMyDelegatedUsers: {domains: ['auth', 'global'], ttlMs: 180_000},
   listLicenses: {domains: ['global'], ttlMs: 60_000},
-  listTenants: {domains: ['global'], ttlMs: 60_000},
+  listTenants: {domains: ['tenantModules', 'global'], ttlMs: 60_000},
   getTenantLicenseDetails: {domains: ['global'], ttlMs: 60_000},
+  getTenantModuleAccess: {domains: ['tenantModules', 'auth', 'global'], ttlMs: 60_000},
   getBackupStatus: {domains: ['global'], ttlMs: 60_000},
   getDataArchiveStatus: {domains: ['archive', 'global'], ttlMs: 60_000},
 };
@@ -363,10 +366,11 @@ const MUTATION_DOMAIN_MAP: Record<string, CacheDomain[]> = {
   deleteLicenseRecord: ['global', 'auth'],
   saveLicense: ['global', 'auth'],
   deleteLicense: ['global', 'auth'],
-  createTenant: ['global'],
+  createTenant: ['global', 'tenantModules'],
   setTenantStatus: ['global'],
   updateTenantStatus: ['global'],
-  deleteTenant: ['global'],
+  deleteTenant: ['global', 'tenantModules'],
+  saveTenantModuleAccess: ['tenantModules', 'global', 'auth'],
   saveAuditLogRetentionSettings: ['global'],
   createAuditLogBackup: ['global'],
   confirmDeleteAuditLogBackup: ['global'],
@@ -817,6 +821,9 @@ class ApotekSecureClient {
       const prevVal = this.currentRevision[key];
       if (prevVal !== undefined && prevVal !== nextVal) {
         changed.push(key as CacheDomain);
+        if (key === 'tenantModules') {
+          changed.push('auth', 'global');
+        }
       }
       this.currentRevision[key] = nextVal;
     });

@@ -26,11 +26,11 @@ export const MODULAR_FILES: ModularFileItem[] = [
     gasName: 'Code.gs (Backend Lengkap)',
     category: 'gas-entry',
     path: './gas-modular/Code_Backend_Optimized.gs',
-    summary: 'File Code.gs backend lengkap siap menggantikan Code.gs lama di GAS: sudah mencakup include(filename), warmup ?pwaWarmup=1, CacheService user/RBAC, login 1-roundtrip dengan fast bundle, dan proteksi batas 100 KB CacheService.',
+    summary: 'File Code.gs backend lengkap siap menggantikan Code.gs lama di GAS: sudah mencakup include(filename), warmup ?pwaWarmup=1, CacheService user/RBAC, manajemen modul & fitur per-Tenant (Admin Pemilik Skrip), login 1-roundtrip dengan fast bundle, dan proteksi batas 100 KB CacheService.',
     exportsOrIds: [
       'include(filename) + doGet(e)',
       'login() + CacheService User/RBAC',
-      'codeBumpUserAuthRev_()',
+      'getTenantModuleAccess() / saveTenantModuleAccess()',
       'pwaLoginV12_() + FastBundle',
     ],
   },
