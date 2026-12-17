@@ -62,6 +62,20 @@ const HEADERS = {
   PRICE_HISTORY: ['ID','Tanggal','Waktu','ProdukID','JenisHarga','SupplierID','HargaLama','HargaBaru','Selisih','PersentasePerubahan','Sumber','Referensi','DicatatOleh','AlasanPerubahan','Dibuat']
 };
 
+function include(filename) {
+  var cleanName = String(filename || '').trim().replace(/\.html$/i, '');
+  if (!cleanName) throw new Error('Nama file untuk include() tidak boleh kosong.');
+  try {
+    return HtmlService.createHtmlOutputFromFile(cleanName).getContent();
+  } catch (err) {
+    var lowerName = cleanName.toLowerCase();
+    if (lowerName !== cleanName) {
+      return HtmlService.createHtmlOutputFromFile(lowerName).getContent();
+    }
+    throw err;
+  }
+}
+
 function doGet(e) {
   // JSONP status recovery: hanya menerima capability key acak per request,
   // bukan token sesi. Referrer-Policy dipasang pada elemen script di Scanner.
@@ -70,7 +84,12 @@ function doGet(e) {
   if(String(params.bridgeStatus||'')==='1') return barcodeRequestStatusJsonp_(params);
   const raw=String(params.resetToken||'').trim();
   const resetToken=/^[a-f0-9]{64}$/i.test(raw)?raw:'';
-  const template=HtmlService.createTemplateFromFile('Index');
+  let template;
+  try {
+    template=HtmlService.createTemplateFromFile('Index');
+  } catch (_tplErr) {
+    template=HtmlService.createTemplateFromFile('index');
+  }
   template.passwordResetToken=resetToken;
   template.barcodeBridgeUrl=ScriptApp.getService().getUrl();
   return template.evaluate()
@@ -1952,7 +1971,7 @@ function resolveTenantForLoginWithMeta_(emailInput,bypassCache) {
     let ownerFound=false;
     try {
       activateTenant_(defaultTenant);
-      const cachedOwner=bypassCache?null:getCachedAuthUserForEmail_(email);
+      const cachedOwner=bypassCache?null:getCodeCachedAuthUserForEmail_(email);
       if(cachedOwner&&String(cachedOwner.Status||'').toUpperCase()==='AKTIF'){
         ownerFound=true;
       }else{
@@ -1961,7 +1980,7 @@ function resolveTenantForLoginWithMeta_(emailInput,bypassCache) {
           String(u.Status||'').toUpperCase()==='AKTIF'
         );
         ownerFound=!!ownerUser;
-        if(ownerUser)putCachedAuthUserForEmail_(email,ownerUser);
+        if(ownerUser)putCodeCachedAuthUserForEmail_(email,ownerUser);
       }
     } finally {
       if(previous) activateTenant_(previous);
@@ -2005,26 +2024,26 @@ function resolveTenantForLogin_(emailInput) {
   return resolveTenantForLoginWithMeta_(emailInput,false).tenant;
 }
 
-const USER_AUTH_REV_PROP_='USER_AUTH_REV';
-const LOGIN_FAST_CACHE_TTL_SEC_=300;
-function userAuthRev_(){
-  return String(tenantPropGet_(USER_AUTH_REV_PROP_)||'1');
+const CODE_USER_AUTH_REV_PROP_='USER_AUTH_REV';
+const CODE_LOGIN_FAST_TTL_SEC_=300;
+function codeUserAuthRev_(){
+  return String(tenantPropGet_(CODE_USER_AUTH_REV_PROP_)||'1');
 }
-function bumpUserAuthRev_(){
-  try{tenantPropSet_(USER_AUTH_REV_PROP_,Utilities.getUuid());}catch(e){}
+function codeBumpUserAuthRev_(){
+  try{tenantPropSet_(CODE_USER_AUTH_REV_PROP_,Utilities.getUuid());}catch(e){}
 }
-function loginUserCacheKey_(email){
-  return 'LOGIN_USR_V1_'+emailTenantIdxRev_()+'_'+userAuthRev_()+'_'+hash_(String(email||'')).slice(0,32);
+function codeLoginUserCacheKey_(email){
+  return 'LOGIN_USR_V1_'+emailTenantIdxRev_()+'_'+codeUserAuthRev_()+'_'+hash_(String(email||'')).slice(0,32);
 }
-function getCachedAuthUserForEmail_(email){
+function getCodeCachedAuthUserForEmail_(email){
   try{
-    const raw=tenantCache_().get(loginUserCacheKey_(email));
+    const raw=tenantCache_().get(codeLoginUserCacheKey_(email));
     if(!raw)return null;
     const parsed=JSON.parse(raw);
     return (parsed&&typeof parsed==='object'&&parsed.ID)?parsed:null;
   }catch(e){return null;}
 }
-function putCachedAuthUserForEmail_(email,u){
+function putCodeCachedAuthUserForEmail_(email,u){
   if(!email||!u||!u.ID)return;
   try{
     const compact={
@@ -2036,10 +2055,11 @@ function putCachedAuthUserForEmail_(email,u){
       Status:u.Status||'',
       Email:u.Email||''
     };
-    tenantCache_().put(loginUserCacheKey_(email),JSON.stringify(compact),LOGIN_FAST_CACHE_TTL_SEC_);
+    const packedUser=JSON.stringify(compact);
+    if(packedUser.length<90000)tenantCache_().put(codeLoginUserCacheKey_(email),packedUser,CODE_LOGIN_FAST_TTL_SEC_);
   }catch(e){}
 }
-function getCachedLoginMeta_(roleUpper){
+function getCodeCachedLoginMeta_(roleUpper){
   const rev=String(tenantPropGet_('DATA_GLOBAL_REV')||'1');
   const cKey='LOGIN_META_V1_'+rev+'_'+String(roleUpper||'').toUpperCase();
   try{
@@ -2055,7 +2075,10 @@ function getCachedLoginMeta_(roleUpper){
   const perms=permissions_(r);
   const settings={appName:getSetting_('APP_NAME')||'APOTEK TRANSACTION SYSTEM'};
   const meta={profileStatus,features,permissions:perms,settings};
-  try{tenantCache_().put(cKey,JSON.stringify(meta),LOGIN_FAST_CACHE_TTL_SEC_);}catch(e){}
+  try{
+    const packedMeta=JSON.stringify(meta);
+    if(packedMeta.length<90000)tenantCache_().put(cKey,packedMeta,CODE_LOGIN_FAST_TTL_SEC_);
+  }catch(e){}
   return meta;
 }
 
@@ -2075,7 +2098,7 @@ function login(emailInput, password) {
   if(fails>=APP.LOGIN_MAX_ATTEMPTS) return {ok:false,message:'Terlalu banyak percobaan login. Coba lagi dalam '+APP.LOGIN_LOCK_MINUTES+' menit.'};
   pwaGatewayTrace_('LOGIN_USERS_READ_START','',loginStartedAt);
   let rows=null;
-  let u=getCachedAuthUserForEmail_(email);
+  let u=getCodeCachedAuthUserForEmail_(email);
   let valid=!!(u && String(u.Status).toUpperCase()==='AKTIF' && verifyPassword_(password,String(u.PasswordHash||'')));
   if(!valid){
     pwaGatewayTrace_('LOGIN_DB_INIT_START','',loginStartedAt);
@@ -2093,7 +2116,7 @@ function login(emailInput, password) {
       u=rows.find(r=>normalizeLicenseEmail_(r.Email)===email);
     }
     valid=!!(u && String(u.Status).toUpperCase()==='AKTIF' && verifyPassword_(password,String(u.PasswordHash||'')));
-    if(valid)putCachedAuthUserForEmail_(email,u);
+    if(valid)putCodeCachedAuthUserForEmail_(email,u);
   }
   pwaGatewayTrace_('LOGIN_USERS_READ_COMPLETE','',loginStartedAt,{rowCount:rows?rows.length:1,fromUserCache:!rows});
   if(!valid){
@@ -2106,7 +2129,7 @@ function login(emailInput, password) {
     const row=rows.findIndex(r=>r.ID===u.ID)+2;
     if(row>1){
       db_().getSheetByName(APP.SHEETS.USERS).getRange(row,4).setValue(hashPassword_(password));
-      bumpUserAuthRev_();
+      codeBumpUserAuthRev_();
     }
   }
   pwaGatewayTrace_('LOGIN_PASSWORD_VALIDATED','',loginStartedAt);
@@ -2125,7 +2148,7 @@ function login(emailInput, password) {
   pwaGatewayTrace_('LOGIN_SESSION_CACHE_COMPLETE','',loginStartedAt);
   log_({username:u.Username,nama:u.Nama},'LOGIN','AUTH','Login menggunakan email '+email);
   pwaGatewayTrace_('LOGIN_AUDIT_COMPLETE','',loginStartedAt);
-  const loginMeta=getCachedLoginMeta_(payload.role);
+  const loginMeta=getCodeCachedLoginMeta_(payload.role);
   const profileStatus=loginMeta.profileStatus;
   const features=loginMeta.features;
   const perms=loginMeta.permissions;
@@ -2177,7 +2200,7 @@ function changeMyPassword(token, oldPassword, newPassword) {
   const row = rows.findIndex(r=>r.ID===s.id)+2;
   sh.getRange(row,4).setValue(hashPassword_(newPassword));
   sh.getRange(row,8).setValue(now_());
-  bumpUserAuthRev_();
+  codeBumpUserAuthRev_();
   log_(s,'CHANGE_PASSWORD','USERS','Mengubah password sendiri');
   return {ok:true};
 }
@@ -2971,7 +2994,7 @@ function saveUser(token,data) {
       }
     }
     bumpEmailTenantIdxRev_();
-    bumpUserAuthRev_();
+    codeBumpUserAuthRev_();
     log_(s,existing?'EDIT':'TAMBAH','USERS',obj.Username);
     return {ok:true};
   }finally{lock.releaseLock();}
@@ -3165,7 +3188,7 @@ function deleteManagedUser(token,userId){
     // Cari ulang baris akun karena penghapusan sheet LICENSES tidak memengaruhi USERS.
     userSheet.deleteRow(userRow);
     bumpEmailTenantIdxRev_();
-    bumpUserAuthRev_();
+    codeBumpUserAuthRev_();
     log_(s,'HAPUS_PENGGUNA','USERS',targetEmail+'; UserID '+userId+'; lisensi terkait '+targetIds.length);
     return {ok:true,userId:userId,email:targetEmail,deletedLicenses:targetIds.length};
   }finally{lock.releaseLock();}
@@ -3196,7 +3219,7 @@ function deleteUser(token,id) {
     if(String(target.values[statusCol]||'').trim().toUpperCase()==='NONAKTIF')return {ok:true,alreadyInactive:true};
     sh.getRange(target.rowNumber,statusCol+1).setValue('NONAKTIF');
     bumpEmailTenantIdxRev_();
-    bumpUserAuthRev_();
+    codeBumpUserAuthRev_();
     log_(s,'NONAKTIFKAN','USERS',id);
     return {ok:true};
   }finally{lock.releaseLock();}
@@ -5397,7 +5420,7 @@ function completePasswordReset(rawToken,newPassword){
     sh.getRange(found.row,expiryCol).clearContent();
     if(requestedCol)sh.getRange(found.row,requestedCol).clearContent();
     SpreadsheetApp.flush();
-    bumpUserAuthRev_();
+    codeBumpUserAuthRev_();
     return {ok:true,message:'Password berhasil diperbarui. Silakan login menggunakan password baru.'};
   }finally{lock.releaseLock();}
 }
@@ -12958,7 +12981,25 @@ function pwaGatewayDispatch_(p) {
       var lifecycleResult={ok:true,requestId:requestId,method:method,data:lifecycleData};
       // Keep the exact issued credentials available long enough for a page reload
       // or a delayed gateway response to recover the same refresh operation.
-      lifecycleCache.put(lifecycleKey,JSON.stringify({fingerprint:lifecycleFingerprint,result:lifecycleResult}),600);
+      // CacheService membatasi nilai maks 100 KB: jika fast bundle (branding/dashboard) besar,
+      // simpan salinan ringkas (hanya kredensial + metadata inti) ke replay cache agar tidak melebihi batas.
+      try {
+        var lifecyclePayloadStr=JSON.stringify({fingerprint:lifecycleFingerprint,result:lifecycleResult});
+        if(lifecyclePayloadStr.length>=90000 && lifecycleData && typeof lifecycleData==='object'){
+          var slimData=Object.assign({},lifecycleData);
+          delete slimData.dashboard;
+          delete slimData.notifications;
+          delete slimData.branding;
+          delete slimData.pendingOrdersCount;
+          lifecyclePayloadStr=JSON.stringify({
+            fingerprint:lifecycleFingerprint,
+            result:{ok:true,requestId:requestId,method:method,data:slimData}
+          });
+        }
+        if(Utilities.newBlob(lifecyclePayloadStr).getBytes().length<95000){
+          lifecycleCache.put(lifecycleKey,lifecyclePayloadStr,600);
+        }
+      } catch (_) {}
       return lifecycleResult;
     } finally { if(lifecycleLock) lifecycleLock.releaseLock(); }
   }
