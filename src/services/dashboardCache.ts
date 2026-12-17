@@ -16,6 +16,24 @@ export interface DashboardSnapshotRecord {
   savedAt: number;
 }
 
+export interface DashboardRangeMetrics {
+  rangeKey: string;
+  from: string;
+  to: string;
+  totalSales: number;
+  totalPurch: number;
+  totalReturSales: number;
+  totalReturPurch: number;
+  profit: number;
+  prevSales: number;
+  prevProfit: number;
+  transactionCount: number;
+  soldProductCount: number;
+  topProducts: Array<{nama: string; qty: number}>;
+  topCustomers: Array<{nama: string; total: number}>;
+  fetchedAt: number;
+}
+
 const SNAPSHOT_PREFIX = 'apotek_dash_snap_v1_';
 const CHART_SESSION_PREFIX = 'apotek_chart_lazy_v1_';
 const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -23,6 +41,8 @@ const CHART_CACHE_MAX_AGE_MS = 30 * 60 * 1000;
 const MAX_LOCAL_LOGO_CHARS = 48_000;
 const MAX_MEMORY_CHARTS = 24;
 const MAX_SESSION_CHARTS = 12;
+const RANGE_CACHE_MAX_AGE_MS = 2 * 60 * 1000;
+const MAX_MEMORY_RANGES = 16;
 
 interface CachedChartEntry {
   response: ChartResponse;
@@ -31,6 +51,8 @@ interface CachedChartEntry {
 
 const memoryChartCache = new Map<string, CachedChartEntry>();
 const inflightChartRequests = new Map<string, Promise<ChartResponse | null>>();
+const memoryRangeCache = new Map<string, DashboardRangeMetrics>();
+const inflightRangeRequests = new Map<string, Promise<DashboardRangeMetrics>>();
 
 export function buildDashboardScope(user: UserSession | null | undefined): string {
   if (!user) return '';
@@ -248,6 +270,8 @@ export function getOrLoadDashboardChart(
 export function clearDashboardChartMemoryCache(): void {
   memoryChartCache.clear();
   inflightChartRequests.clear();
+  memoryRangeCache.clear();
+  inflightRangeRequests.clear();
   if (typeof sessionStorage === 'undefined') return;
   try {
     const toRemove: string[] = [];
@@ -261,4 +285,71 @@ export function clearDashboardChartMemoryCache(): void {
   } catch {
     // Ignore sessionStorage access errors
   }
+}
+
+export function buildRangeRevisionToken(
+  dataRevision: Record<string, string | number> | undefined,
+): string {
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (!dataRevision) return today;
+  return [
+    today,
+    String(dataRevision.sales ?? ''),
+    String(dataRevision.purchase ?? ''),
+    String(dataRevision.salesReturn ?? ''),
+    String(dataRevision.purchaseReturn ?? ''),
+    String(dataRevision.archive ?? ''),
+    String(dataRevision.dashboard ?? ''),
+  ].join('|');
+}
+
+export function getCachedDashboardRangeMetrics(
+  scope: string,
+  revToken: string,
+  rangeKey: string,
+): DashboardRangeMetrics | null {
+  if (!scope) return null;
+  const fullKey = `${scope}|${revToken}|${rangeKey}`;
+  const hit = memoryRangeCache.get(fullKey);
+  if (!hit) return null;
+  if (Date.now() - hit.fetchedAt > RANGE_CACHE_MAX_AGE_MS) {
+    memoryRangeCache.delete(fullKey);
+    return null;
+  }
+  return hit;
+}
+
+export function getOrLoadDashboardRangeMetrics(
+  scope: string,
+  revToken: string,
+  rangeKey: string,
+  loader: () => Promise<DashboardRangeMetrics>,
+): Promise<DashboardRangeMetrics> {
+  const cached = getCachedDashboardRangeMetrics(scope, revToken, rangeKey);
+  if (cached) return Promise.resolve(cached);
+
+  const fullKey = `${scope}|${revToken}|${rangeKey}`;
+  const existing = inflightRangeRequests.get(fullKey);
+  if (existing) return existing;
+
+  const task = loader()
+    .then((res) => {
+      if (scope && res) {
+        if (memoryRangeCache.has(fullKey)) memoryRangeCache.delete(fullKey);
+        while (memoryRangeCache.size >= MAX_MEMORY_RANGES) {
+          const oldest = memoryRangeCache.keys().next().value;
+          if (!oldest) break;
+          memoryRangeCache.delete(oldest);
+        }
+        memoryRangeCache.set(fullKey, res);
+      }
+      return res;
+    })
+    .finally(() => {
+      inflightRangeRequests.delete(fullKey);
+    });
+
+  inflightRangeRequests.set(fullKey, task);
+  return task;
 }

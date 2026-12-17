@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -21,8 +22,12 @@ import {
   buildChartCacheKey,
   buildChartRevisionToken,
   buildDashboardScope,
+  buildRangeRevisionToken,
   getCachedDashboardChart,
+  getCachedDashboardRangeMetrics,
   getOrLoadDashboardChart,
+  getOrLoadDashboardRangeMetrics,
+  type DashboardRangeMetrics,
 } from '../services/dashboardCache';
 import {
   exportRowsToCsv,
@@ -34,9 +39,24 @@ import type {
   ChartSeriesPoint,
   DashboardCards,
   NotificationItem,
+  PaginatedResult,
+  ReportPreviewResponse,
 } from '../types/apotek';
 
 type ChartMode = 'weekly' | 'monthly' | 'yearly';
+type DashboardQuickRange = 'all' | 'today' | 'last7' | 'thisMonth';
+
+interface QuickRangeOption {
+  id: DashboardQuickRange;
+  label: string;
+}
+
+const QUICK_RANGE_OPTIONS: readonly QuickRangeOption[] = [
+  {id: 'all', label: 'Semua'},
+  {id: 'today', label: 'Hari Ini'},
+  {id: 'last7', label: '7 Hari Terakhir'},
+  {id: 'thisMonth', label: 'Bulan Ini'},
+];
 
 interface TrendInfo {
   direction: 'up' | 'down' | 'flat';
@@ -44,6 +64,80 @@ interface TrendInfo {
 }
 
 const CHART_MODES: readonly ChartMode[] = ['weekly', 'monthly', 'yearly'];
+
+function formatLocalYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addLocalDays(base: Date, deltaDays: number): Date {
+  const copy = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  copy.setDate(copy.getDate() + deltaDays);
+  return copy;
+}
+
+function formatShortDateID(ymd: string): string {
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return ymd;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return d.toLocaleDateString('id-ID', {day: 'numeric', month: 'short', year: 'numeric'});
+}
+
+function computeQuickRangeBounds(range: Exclude<DashboardQuickRange, 'all'>): {
+  from: string;
+  to: string;
+  prevFrom: string;
+  prevTo: string;
+  periodText: string;
+} {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const to = formatLocalYmd(today);
+
+  if (range === 'today') {
+    const yesterday = formatLocalYmd(addLocalDays(today, -1));
+    return {
+      from: to,
+      to,
+      prevFrom: yesterday,
+      prevTo: yesterday,
+      periodText: formatShortDateID(to),
+    };
+  }
+
+  if (range === 'last7') {
+    const fromDate = addLocalDays(today, -6);
+    const prevToDate = addLocalDays(today, -7);
+    const prevFromDate = addLocalDays(today, -13);
+    const from = formatLocalYmd(fromDate);
+    return {
+      from,
+      to,
+      prevFrom: formatLocalYmd(prevFromDate),
+      prevTo: formatLocalYmd(prevToDate),
+      periodText: `${formatShortDateID(from)} – ${formatShortDateID(to)}`,
+    };
+  }
+
+  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+  const from = formatLocalYmd(monthStart);
+  const prevMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const prevMonthLastDay = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+  const prevMonthSameDay = new Date(
+    prevMonthStart.getFullYear(),
+    prevMonthStart.getMonth(),
+    Math.min(today.getDate(), prevMonthLastDay),
+  );
+  return {
+    from,
+    to,
+    prevFrom: formatLocalYmd(prevMonthStart),
+    prevTo: formatLocalYmd(prevMonthSameDay),
+    periodText: `${formatShortDateID(from)} – ${formatShortDateID(to)}`,
+  };
+}
 const CHART_WIDTH = 620;
 const CHART_HEIGHT = 250;
 const CHART_LEFT = 54;
@@ -355,7 +449,22 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
       <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span>Total Keuntungan</span>
-          <span className="font-mono font-semibold text-emerald-600">{profitTrend.label}</span>
+          <span
+            className={`inline-flex items-center gap-0.5 font-mono font-semibold ${
+              profitTrend.direction === 'up'
+                ? 'text-emerald-600'
+                : profitTrend.direction === 'down'
+                  ? 'text-rose-600'
+                  : 'text-slate-500'
+            }`}
+          >
+            {profitTrend.direction === 'up' ? (
+              <TrendingUp className="h-3 w-3" />
+            ) : profitTrend.direction === 'down' ? (
+              <TrendingDown className="h-3 w-3" />
+            ) : null}
+            {profitTrend.label}
+          </span>
         </div>
         <div className="mt-2 font-mono text-lg font-extrabold text-emerald-600 tabular-nums dark:text-emerald-400">
           {formatRupiah(cards.profit)}
@@ -658,55 +767,71 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
 
 ExpiryAlertsCard.displayName = 'ExpiryAlertsCard';
 
-const TopProductsCard: React.FC<{items: Array<{nama: string; qty: number}>}> = React.memo(
-  ({items}) => (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+const TopProductsCard: React.FC<{
+  items: Array<{nama: string; qty: number}>;
+  periodLabel?: string;
+}> = React.memo(({items, periodLabel}) => (
+  <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+    <div className="flex items-center justify-between gap-2">
       <h3 className="text-sm font-bold text-slate-900 dark:text-white">10 Produk Terlaris</h3>
-      <ul className="mt-3 divide-y divide-slate-100 text-xs dark:divide-slate-800">
-        {items.length === 0 ? (
-          <li className="py-4 text-slate-500">Belum ada data penjualan.</li>
-        ) : (
-          items.map((item, idx) => (
-            <li key={`${item.nama}-${idx}`} className="flex items-center justify-between py-2.5">
-              <span className="font-medium text-slate-700 dark:text-slate-200">
-                {idx + 1}. {item.nama}
-              </span>
-              <span className="font-mono font-bold text-slate-900 tabular-nums dark:text-white">
-                {formatNumberID(item.qty)} unit
-              </span>
-            </li>
-          ))
-        )}
-      </ul>
-    </section>
-  ),
-);
+      {periodLabel && (
+        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          {periodLabel}
+        </span>
+      )}
+    </div>
+    <ul className="mt-3 divide-y divide-slate-100 text-xs dark:divide-slate-800">
+      {items.length === 0 ? (
+        <li className="py-4 text-slate-500">Belum ada data penjualan.</li>
+      ) : (
+        items.map((item, idx) => (
+          <li key={`${item.nama}-${idx}`} className="flex items-center justify-between py-2.5">
+            <span className="font-medium text-slate-700 dark:text-slate-200">
+              {idx + 1}. {item.nama}
+            </span>
+            <span className="font-mono font-bold text-slate-900 tabular-nums dark:text-white">
+              {formatNumberID(item.qty)} unit
+            </span>
+          </li>
+        ))
+      )}
+    </ul>
+  </section>
+));
 
 TopProductsCard.displayName = 'TopProductsCard';
 
-const TopCustomersCard: React.FC<{items: Array<{nama: string; total: number}>}> = React.memo(
-  ({items}) => (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+const TopCustomersCard: React.FC<{
+  items: Array<{nama: string; total: number}>;
+  periodLabel?: string;
+}> = React.memo(({items, periodLabel}) => (
+  <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+    <div className="flex items-center justify-between gap-2">
       <h3 className="text-sm font-bold text-slate-900 dark:text-white">10 Pelanggan Terloyal</h3>
-      <ul className="mt-3 divide-y divide-slate-100 text-xs dark:divide-slate-800">
-        {items.length === 0 ? (
-          <li className="py-4 text-slate-500">Belum ada data pelanggan.</li>
-        ) : (
-          items.map((item, idx) => (
-            <li key={`${item.nama}-${idx}`} className="flex items-center justify-between py-2.5">
-              <span className="font-medium text-slate-700 dark:text-slate-200">
-                {idx + 1}. {item.nama}
-              </span>
-              <span className="font-mono font-bold text-cyan-700 tabular-nums dark:text-cyan-400">
-                {formatRupiah(item.total)}
-              </span>
-            </li>
-          ))
-        )}
-      </ul>
-    </section>
-  ),
-);
+      {periodLabel && (
+        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          {periodLabel}
+        </span>
+      )}
+    </div>
+    <ul className="mt-3 divide-y divide-slate-100 text-xs dark:divide-slate-800">
+      {items.length === 0 ? (
+        <li className="py-4 text-slate-500">Belum ada data pelanggan.</li>
+      ) : (
+        items.map((item, idx) => (
+          <li key={`${item.nama}-${idx}`} className="flex items-center justify-between py-2.5">
+            <span className="font-medium text-slate-700 dark:text-slate-200">
+              {idx + 1}. {item.nama}
+            </span>
+            <span className="font-mono font-bold text-cyan-700 tabular-nums dark:text-cyan-400">
+              {formatRupiah(item.total)}
+            </span>
+          </li>
+        ))
+      )}
+    </ul>
+  </section>
+));
 
 TopCustomersCard.displayName = 'TopCustomersCard';
 
@@ -731,6 +856,7 @@ export const DashboardPage: React.FC = () => {
   const {
     data,
     user,
+    hasFeature,
     isBootstrapping,
     isDashboardSyncing,
     notifications,
@@ -743,7 +869,22 @@ export const DashboardPage: React.FC = () => {
     () => buildChartRevisionToken(data?.dataRevision),
     [data?.dataRevision],
   );
+  const rangeRevToken = useMemo(
+    () => buildRangeRevisionToken(data?.dataRevision),
+    [data?.dataRevision],
+  );
   const embeddedDefaultChart = data?.dashboard?.defaultChart || null;
+
+  const productNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    const list = data?.master?.produk || [];
+    for (const p of list) {
+      if (p.ID != null) {
+        map.set(String(p.ID), p.NamaProduk || String(p.ID));
+      }
+    }
+    return map;
+  }, [data?.master?.produk]);
 
   const resolveInstantChart = useCallback(
     (mode: ChartMode, offset: number): ChartResponse | null => {
@@ -754,6 +895,11 @@ export const DashboardPage: React.FC = () => {
     },
     [chartScope, chartRevToken, embeddedDefaultChart],
   );
+
+  const [dateRange, setDateRange] = useState<DashboardQuickRange>('all');
+  const [rangeMetricsMap, setRangeMetricsMap] = useState<Record<string, DashboardRangeMetrics>>({});
+  const [loadingRangeKey, setLoadingRangeKey] = useState<string | null>(null);
+  const [rangeError, setRangeError] = useState<string>('');
 
   const [moneyMode, setMoneyMode] = useState<ChartMode>('monthly');
   const [moneyOffset, setMoneyOffset] = useState(0);
@@ -817,9 +963,287 @@ export const DashboardPage: React.FC = () => {
     void ensureChartLoaded(activityMode, activityOffset);
   }, [ensureChartLoaded, activityMode, activityOffset]);
 
+  const activeRangeBounds = useMemo(
+    () => (dateRange === 'all' ? null : computeQuickRangeBounds(dateRange)),
+    [dateRange],
+  );
+
+  const activeRangeFullKey = useMemo(
+    () => (dateRange === 'all' || !chartScope ? '' : `${chartScope}|${rangeRevToken}|${dateRange}`),
+    [chartScope, dateRange, rangeRevToken],
+  );
+
+  const cachedRangeMetrics = useMemo(
+    () =>
+      dateRange === 'all' || !chartScope
+        ? null
+        : getCachedDashboardRangeMetrics(chartScope, rangeRevToken, dateRange),
+    [chartScope, dateRange, rangeRevToken],
+  );
+
+  const activeRangeMetrics =
+    dateRange === 'all'
+      ? null
+      : cachedRangeMetrics ?? (activeRangeFullKey ? rangeMetricsMap[activeRangeFullKey] ?? null : null);
+
+  const loadRangeMetrics = useCallback(
+    async (targetRange: Exclude<DashboardQuickRange, 'all'>): Promise<DashboardRangeMetrics | null> => {
+      if (!chartScope) return null;
+      const existing = getCachedDashboardRangeMetrics(chartScope, rangeRevToken, targetRange);
+      if (existing) {
+        const fullKey = `${chartScope}|${rangeRevToken}|${targetRange}`;
+        setRangeMetricsMap((prev) => (prev[fullKey] === existing ? prev : {...prev, [fullKey]: existing}));
+        return existing;
+      }
+
+      const bounds = computeQuickRangeBounds(targetRange);
+      const fullKey = `${chartScope}|${rangeRevToken}|${targetRange}`;
+      setLoadingRangeKey(fullKey);
+      setRangeError('');
+
+      const isAdmin = String(user?.role || data?.user?.role || '').toUpperCase() === 'ADMIN';
+      const canViewSales =
+        isAdmin ||
+        ['penjualan', 'kasir', 'kasirRecent', 'returJual', 'reportPenjualan'].some((f) =>
+          hasFeature(f),
+        );
+      const canViewFinance = isAdmin || hasFeature('reportLabaRugi');
+      const canViewPurchase =
+        isAdmin || ['pembelian', 'returBeli', 'reportPembelian'].some((f) => hasFeature(f));
+      const canViewSalesReturn =
+        isAdmin || ['returJual', 'penjualan', 'reportRetur'].some((f) => hasFeature(f));
+      const canViewPurchaseReturn =
+        isAdmin || ['returBeli', 'pembelian', 'reportRetur'].some((f) => hasFeature(f));
+
+      try {
+        const result = await getOrLoadDashboardRangeMetrics(
+          chartScope,
+          rangeRevToken,
+          targetRange,
+          async () => {
+            const [salesRes, financeRes, purchRes, salesRetRes, purchRetRes, prevFinanceRes, prevSalesRes] =
+              await Promise.all([
+                canViewSales
+                  ? apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+                      'getTransactionsPage',
+                      'sales',
+                      1,
+                      100,
+                      {from: bounds.from, to: bounds.to, status: 'POSTED'},
+                    )
+                  : Promise.resolve(null),
+                canViewFinance
+                  ? apotekApi.call<ReportPreviewResponse>(
+                      'getReportPreview',
+                      'finance',
+                      bounds.from,
+                      bounds.to,
+                      '',
+                      1,
+                      25,
+                    )
+                  : Promise.resolve(null),
+                canViewPurchase
+                  ? apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+                      'getTransactionsPage',
+                      'purchase',
+                      1,
+                      25,
+                      {from: bounds.from, to: bounds.to, status: 'POSTED'},
+                    )
+                  : Promise.resolve(null),
+                !canViewFinance && canViewSalesReturn
+                  ? apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+                      'getTransactionsPage',
+                      'salesReturn',
+                      1,
+                      100,
+                      {from: bounds.from, to: bounds.to, status: 'POSTED'},
+                    )
+                  : Promise.resolve(null),
+                canViewPurchaseReturn
+                  ? apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+                      'getTransactionsPage',
+                      'purchaseReturn',
+                      1,
+                      100,
+                      {from: bounds.from, to: bounds.to, status: 'POSTED'},
+                    )
+                  : Promise.resolve(null),
+                canViewFinance
+                  ? apotekApi.call<ReportPreviewResponse>(
+                      'getReportPreview',
+                      'finance',
+                      bounds.prevFrom,
+                      bounds.prevTo,
+                      '',
+                      1,
+                      25,
+                    )
+                  : Promise.resolve(null),
+                !canViewFinance && canViewSales
+                  ? apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+                      'getTransactionsPage',
+                      'sales',
+                      1,
+                      100,
+                      {from: bounds.prevFrom, to: bounds.prevTo, status: 'POSTED'},
+                    )
+                  : Promise.resolve(null),
+              ]);
+
+            const allSalesRows: Array<Record<string, unknown>> = [...(salesRes?.rows || [])];
+            const totalSalesPages = Math.min(5, Number(salesRes?.totalPages || 1));
+            if (canViewSales && totalSalesPages > 1) {
+              const extraPages = await Promise.all(
+                Array.from({length: totalSalesPages - 1}, (_, idx) =>
+                  apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+                    'getTransactionsPage',
+                    'sales',
+                    idx + 2,
+                    100,
+                    {from: bounds.from, to: bounds.to, status: 'POSTED'},
+                  ),
+                ),
+              );
+              for (const extra of extraPages) {
+                if (Array.isArray(extra?.rows)) {
+                  allSalesRows.push(...extra.rows);
+                }
+              }
+            }
+
+            const productQtyMap = new Map<string, number>();
+            const customerTotalMap = new Map<string, number>();
+            let fallbackGrossSales = 0;
+            let fallbackGrossProfit = 0;
+
+            for (const row of allSalesRows) {
+              const rowStatus = String(row.Status || 'POSTED').trim().toUpperCase();
+              if (rowStatus !== 'POSTED') continue;
+              const qty = Number(row.Qty || 0);
+              const sub = Number(row.Subtotal || 0);
+              const disc = Number(row.Discount || 0);
+              const tax = Number(row.Tax || 0);
+              const lineGrand = sub - disc + tax;
+              fallbackGrossSales += lineGrand;
+              fallbackGrossProfit += Number(row.Laba || 0) + tax;
+
+              const pid = String(row.ProdukID || '').trim();
+              if (pid) {
+                const prodLabel =
+                  productNameById.get(pid) || String(row.NamaProduk || '').trim() || pid;
+                productQtyMap.set(prodLabel, (productQtyMap.get(prodLabel) || 0) + qty);
+              }
+              const customer = String(row.Customer || 'Umum').trim() || 'Umum';
+              customerTotalMap.set(customer, (customerTotalMap.get(customer) || 0) + sub);
+            }
+
+            const topProducts = Array.from(productQtyMap.entries())
+              .map(([nama, qty]) => ({nama, qty}))
+              .sort((a, b) => b.qty - a.qty)
+              .slice(0, 10);
+
+            const topCustomers = Array.from(customerTotalMap.entries())
+              .map(([nama, total]) => ({nama, total}))
+              .sort((a, b) => b.total - a.total)
+              .slice(0, 10);
+
+            const financeRows = financeRes?.rows || [];
+            const hasFinanceMetrics = financeRows.length >= 5;
+            const grossRevenue = hasFinanceMetrics
+              ? Number(financeRows[0]?.[1] ?? 0)
+              : salesRes?.summary?.total != null
+                ? Number(salesRes.summary.total)
+                : fallbackGrossSales;
+            const grossProfit = hasFinanceMetrics
+              ? Number(financeRows[2]?.[1] ?? 0)
+              : fallbackGrossProfit;
+            const totalReturSales = hasFinanceMetrics
+              ? Number(financeRows[3]?.[1] ?? 0)
+              : (salesRetRes?.rows || []).reduce((acc, r) => {
+                  const st = String(r.Status || 'POSTED').trim().toUpperCase();
+                  return st === 'POSTED' ? acc + Number(r.Total || 0) : acc;
+                }, 0);
+
+            const totalSales = grossRevenue - totalReturSales;
+            const profit = hasFinanceMetrics
+              ? Number(financeRows[4]?.[1] ?? grossProfit - totalReturSales)
+              : grossProfit - totalReturSales;
+
+            const totalReturPurch = (purchRetRes?.rows || []).reduce((acc, r) => {
+              const st = String(r.Status || 'POSTED').trim().toUpperCase();
+              return st === 'POSTED' ? acc + Number(r.Total || 0) : acc;
+            }, 0);
+            const grossPurch = Number(purchRes?.summary?.total ?? 0);
+            const totalPurch = grossPurch - totalReturPurch;
+
+            const prevFinanceRows = prevFinanceRes?.rows || [];
+            let prevSales = 0;
+            let prevProfit = 0;
+            if (prevFinanceRows.length >= 5) {
+              prevSales =
+                Number(prevFinanceRows[0]?.[1] ?? 0) - Number(prevFinanceRows[3]?.[1] ?? 0);
+              prevProfit = Number(prevFinanceRows[4]?.[1] ?? 0);
+            } else if (prevSalesRes) {
+              prevSales = Number(prevSalesRes.summary?.total ?? 0);
+              prevProfit = (prevSalesRes.rows || []).reduce((acc, r) => {
+                const st = String(r.Status || 'POSTED').trim().toUpperCase();
+                return st === 'POSTED' ? acc + Number(r.Laba || 0) + Number(r.Tax || 0) : acc;
+              }, 0);
+            }
+
+            return {
+              rangeKey: targetRange,
+              from: bounds.from,
+              to: bounds.to,
+              totalSales,
+              totalPurch,
+              totalReturSales,
+              totalReturPurch,
+              profit,
+              prevSales,
+              prevProfit,
+              transactionCount: Number(
+                salesRes?.summary?.transactions ?? salesRes?.totalRecords ?? 0,
+              ),
+              soldProductCount: Number(salesRes?.summary?.products ?? productQtyMap.size),
+              topProducts,
+              topCustomers,
+              fetchedAt: Date.now(),
+            };
+          },
+        );
+
+        setRangeMetricsMap((prev) => ({...prev, [fullKey]: result}));
+        return result;
+      } catch (err) {
+        setRangeError(
+          err instanceof Error ? err.message : 'Gagal memuat metrik rentang tanggal.',
+        );
+        return null;
+      } finally {
+        setLoadingRangeKey((prev) => (prev === fullKey ? null : prev));
+      }
+    },
+    [chartScope, data?.user?.role, hasFeature, productNameById, rangeRevToken, user?.role],
+  );
+
+  useEffect(() => {
+    if (dateRange === 'all') {
+      setRangeError('');
+      return;
+    }
+    void loadRangeMetrics(dateRange);
+  }, [dateRange, loadRangeMetrics]);
+
   const cards = data?.dashboard?.cards;
   const isInitialLoading = !cards && (isBootstrapping || isDashboardSyncing);
   const resolvedCards = cards || EMPTY_DASHBOARD_CARDS;
+  const isRangeLoading =
+    dateRange !== 'all' &&
+    !activeRangeMetrics &&
+    Boolean(loadingRangeKey && loadingRangeKey === activeRangeFullKey);
 
   // Lazy background warm-up of adjacent chart periods once primary KPI cards are ready
   useEffect(() => {
@@ -865,23 +1289,65 @@ export const DashboardPage: React.FC = () => {
     };
   }, [cards, chartRevToken, chartScope]);
 
-  const salesTrend = useMemo(
-    () => computeTrend(resolvedCards.totalSalesCurrentWeek, resolvedCards.totalSalesPreviousWeek),
-    [resolvedCards.totalSalesCurrentWeek, resolvedCards.totalSalesPreviousWeek],
-  );
-  const profitTrend = useMemo(
-    () => computeTrend(resolvedCards.profitCurrentWeek, resolvedCards.profitPreviousWeek),
-    [resolvedCards.profitCurrentWeek, resolvedCards.profitPreviousWeek],
-  );
+  const activeCards = useMemo<DashboardCards>(() => {
+    if (dateRange === 'all' || !activeRangeMetrics) {
+      return resolvedCards;
+    }
+    return {
+      ...resolvedCards,
+      totalSales: activeRangeMetrics.totalSales,
+      totalPurch: activeRangeMetrics.totalPurch,
+      totalReturSales: activeRangeMetrics.totalReturSales,
+      totalReturPurch: activeRangeMetrics.totalReturPurch,
+      profit: activeRangeMetrics.profit,
+    };
+  }, [activeRangeMetrics, dateRange, resolvedCards]);
+
+  const salesTrend = useMemo(() => {
+    if (dateRange !== 'all' && activeRangeMetrics) {
+      return computeTrend(activeRangeMetrics.totalSales, activeRangeMetrics.prevSales);
+    }
+    return computeTrend(resolvedCards.totalSalesCurrentWeek, resolvedCards.totalSalesPreviousWeek);
+  }, [
+    activeRangeMetrics,
+    dateRange,
+    resolvedCards.totalSalesCurrentWeek,
+    resolvedCards.totalSalesPreviousWeek,
+  ]);
+
+  const profitTrend = useMemo(() => {
+    if (dateRange !== 'all' && activeRangeMetrics) {
+      return computeTrend(activeRangeMetrics.profit, activeRangeMetrics.prevProfit);
+    }
+    return computeTrend(resolvedCards.profitCurrentWeek, resolvedCards.profitPreviousWeek);
+  }, [
+    activeRangeMetrics,
+    dateRange,
+    resolvedCards.profitCurrentWeek,
+    resolvedCards.profitPreviousWeek,
+  ]);
 
   const expiryAlerts = useMemo(
     () => [...notifications.expired, ...notifications.expiring],
     [notifications.expired, notifications.expiring],
   );
-  const topProducts = useMemo(() => data?.dashboard?.topProducts || [], [data?.dashboard?.topProducts]);
-  const topCustomers = useMemo(
-    () => data?.dashboard?.topCustomers || [],
-    [data?.dashboard?.topCustomers],
+  const topProducts = useMemo(() => {
+    if (dateRange !== 'all' && activeRangeMetrics) {
+      return activeRangeMetrics.topProducts;
+    }
+    return data?.dashboard?.topProducts || [];
+  }, [activeRangeMetrics, data?.dashboard?.topProducts, dateRange]);
+
+  const topCustomers = useMemo(() => {
+    if (dateRange !== 'all' && activeRangeMetrics) {
+      return activeRangeMetrics.topCustomers;
+    }
+    return data?.dashboard?.topCustomers || [];
+  }, [activeRangeMetrics, data?.dashboard?.topCustomers, dateRange]);
+
+  const activeRangeLabel = useMemo(
+    () => QUICK_RANGE_OPTIONS.find((opt) => opt.id === dateRange)?.label || 'Semua',
+    [dateRange],
   );
 
   const handleOpenKasir = useCallback(() => setActivePage('kasir'), [setActivePage]);
@@ -921,37 +1387,90 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
           <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
             Ringkasan Operasional Apotek
           </h1>
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
             <span>Pantau penjualan, profit, dan status batch persediaan secara langsung.</span>
-            {isDashboardSyncing && (
+            {activeRangeBounds && (
+              <span className="inline-flex items-center gap-1 font-medium text-cyan-700 tabular-nums dark:text-cyan-400">
+                <span>·</span>
+                <Calendar className="h-3 w-3 shrink-0" />
+                <span>Periode: {activeRangeBounds.periodText}</span>
+                {activeRangeMetrics && (
+                  <span>
+                    · {formatNumberID(activeRangeMetrics.transactionCount)} transaksi ·{' '}
+                    {formatNumberID(activeRangeMetrics.soldProductCount)} produk
+                  </span>
+                )}
+              </span>
+            )}
+            {(isDashboardSyncing || isRangeLoading) && (
               <span className="inline-flex items-center gap-1 text-cyan-700 dark:text-cyan-400">
                 <RefreshCw className="h-3 w-3 animate-spin" />
-                <span>Menyinkronkan data terbaru...</span>
+                <span>
+                  {isRangeLoading
+                    ? `Memuat metrik ${activeRangeLabel}...`
+                    : 'Menyinkronkan data terbaru...'}
+                </span>
               </span>
             )}
           </div>
+          {rangeError && dateRange !== 'all' && (
+            <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+              {rangeError}
+            </p>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={handleOpenKasir}
-          className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800"
-        >
-          <span>Buka Menu Kasir</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+
+        <div className="flex max-w-full flex-wrap items-center gap-2.5">
+          <div
+            role="group"
+            aria-label="Filter rentang tanggal penjualan"
+            className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800"
+          >
+            {QUICK_RANGE_OPTIONS.map((opt) => {
+              const active = dateRange === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDateRange(opt.id)}
+                  onMouseEnter={() => {
+                    if (opt.id !== 'all') void loadRangeMetrics(opt.id);
+                  }}
+                  aria-pressed={active}
+                  className={`shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleOpenKasir}
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800"
+          >
+            <span>Buka Menu Kasir</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* KPI Metrics Grid */}
-      {isInitialLoading ? (
+      {isInitialLoading || isRangeLoading ? (
         <DashboardKpiGridSkeleton />
       ) : (
         <DashboardKpiGrid
-          cards={resolvedCards}
+          cards={activeCards}
           salesTrend={salesTrend}
           profitTrend={profitTrend}
           onOpenNegatif={handleOpenNegatif}
@@ -996,15 +1515,21 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {/* Top 10 Lists */}
-      {isInitialLoading ? (
+      {isInitialLoading || isRangeLoading ? (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           <DashboardTopListCardSkeleton />
           <DashboardTopListCardSkeleton />
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <TopProductsCard items={topProducts} />
-          <TopCustomersCard items={topCustomers} />
+          <TopProductsCard
+            items={topProducts}
+            periodLabel={dateRange === 'all' ? undefined : activeRangeLabel}
+          />
+          <TopCustomersCard
+            items={topCustomers}
+            periodLabel={dateRange === 'all' ? undefined : activeRangeLabel}
+          />
         </div>
       )}
     </div>
