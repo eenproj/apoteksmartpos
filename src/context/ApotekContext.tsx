@@ -97,6 +97,8 @@ interface ApotekContextValue {
   setCart: React.Dispatch<React.SetStateAction<CartItem[]>>;
   offlineQueue: OfflineSaleQueueItem[];
   enqueueOfflineSale: (item: OfflineSaleQueueItem) => void;
+  removeOfflineQueueItem: (id: string) => void;
+  clearSyncedOfflineQueue: () => void;
   syncOfflineQueue: (includeFailed?: boolean) => Promise<void>;
   isSyncingOffline: boolean;
   receiptPrefs: ReceiptPrefs;
@@ -192,6 +194,8 @@ const VALID_APP_PAGES = new Set<AppPageId>([
   'systemHealthDashboard',
   'systemHealth',
   'dataIntegrity',
+  'pwaOfflineSync',
+  'realtimeLogs',
   'dataArchiving',
 ]);
 
@@ -270,6 +274,9 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     if (!initialTab?.user) return 'dashboard';
     if (initialTab.profileComplete === false) return 'profilApotek';
     try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const queryPage = urlParams.get('page') as AppPageId | null;
+      if (queryPage && VALID_APP_PAGES.has(queryPage)) return queryPage;
       const savedPage = sessionStorage.getItem(ACTIVE_PAGE_SESSION_KEY) as AppPageId | null;
       if (savedPage && VALID_APP_PAGES.has(savedPage)) return savedPage;
     } catch {
@@ -548,6 +555,21 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     },
     [offlineQueue, persistOfflineQueue, showToast],
   );
+
+  const removeOfflineQueueItem = useCallback(
+    (id: string) => {
+      const next = offlineQueue.filter((x) => x.id !== id);
+      persistOfflineQueue(next);
+      showToast('Item antrean offline dihapus dari cache lokal.');
+    },
+    [offlineQueue, persistOfflineQueue, showToast],
+  );
+
+  const clearSyncedOfflineQueue = useCallback(() => {
+    const remaining = offlineQueue.filter((x) => x.status !== 'SYNCED');
+    persistOfflineQueue(remaining);
+    showToast('Riwayat antrean offline yang sudah tersinkron dibersihkan.');
+  }, [offlineQueue, persistOfflineQueue, showToast]);
 
   const refreshNotifications = useCallback(async () => {
     if (!apotekApi.isAuthenticated()) return;
@@ -1538,6 +1560,8 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         setCart,
         offlineQueue,
         enqueueOfflineSale,
+        removeOfflineQueueItem,
+        clearSyncedOfflineQueue,
         syncOfflineQueue,
         isSyncingOffline,
         receiptPrefs,

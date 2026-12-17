@@ -1,0 +1,1065 @@
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {
+  Activity,
+  CheckCircle2,
+  Database,
+  Download,
+  HardDrive,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Trash2,
+  Wifi,
+  WifiOff,
+  XCircle,
+} from 'lucide-react';
+import {useApotek} from '../context/ApotekContext';
+import {
+  apotekApi,
+  type ApiDiagnosticLogEntry,
+  type CacheTelemetryStats,
+} from '../services/apotekApi';
+
+interface PwaSyncAndLogsPanelProps {
+  mode: 'pwaOfflineSync' | 'realtimeLogs';
+  isOwner: boolean;
+}
+
+interface SwDiagnosticsInfo {
+  supported: boolean;
+  controllerState: string;
+  registrations: Array<{
+    scope: string;
+    activeState: string;
+    waitingState: string;
+  }>;
+  cacheBuckets: Array<{name: string; entryCount: number}>;
+  checkedAt: number;
+}
+
+interface LocalStorageEntryInfo {
+  key: string;
+  bytes: number;
+  storage: 'localStorage' | 'sessionStorage';
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatTimestampMs(ts?: number | string): string {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts);
+  return d.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function formatDateTimeFull(ts?: number | string): string {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return String(ts);
+  return d.toLocaleString('id-ID');
+}
+
+function levelTextClass(level: ApiDiagnosticLogEntry['level']): string {
+  switch (level) {
+    case 'ERROR':
+      return 'text-rose-700 dark:text-rose-400';
+    case 'WARN':
+      return 'text-amber-700 dark:text-amber-400';
+    case 'SUCCESS':
+      return 'text-emerald-700 dark:text-emerald-400';
+    default:
+      return 'text-cyan-700 dark:text-cyan-400';
+  }
+}
+
+export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, isOwner}) => {
+  const {
+    isOnline,
+    offlineQueue,
+    syncOfflineQueue,
+    removeOfflineQueueItem,
+    clearSyncedOfflineQueue,
+    isSyncingOffline,
+    setActivePage,
+    showToast,
+  } = useApotek();
+
+  // ================= PWA OFFLINE SYNC STATE =================
+  const [pingResult, setPingResult] = useState<{
+    ok: boolean;
+    latencyMs: number;
+    mode: 'GAS' | 'FETCH';
+    checkedAt: number;
+    message: string;
+  } | null>(null);
+  const [pingBusy, setPingBusy] = useState(false);
+  const [swInfo, setSwInfo] = useState<SwDiagnosticsInfo>({
+    supported: typeof navigator !== 'undefined' && 'serviceWorker' in navigator,
+    controllerState: 'Memeriksa...',
+    registrations: [],
+    cacheBuckets: [],
+    checkedAt: 0,
+  });
+  const [swBusy, setSwBusy] = useState(false);
+  const [cacheStats, setCacheStats] = useState<CacheTelemetryStats>(() =>
+    apotekApi.getCacheTelemetryStats(),
+  );
+  const [storageKeys, setStorageKeys] = useState<LocalStorageEntryInfo[]>([]);
+
+  const collectStorageAndSwInfo = useCallback(async () => {
+    setCacheStats(apotekApi.getCacheTelemetryStats());
+
+    const collectedKeys: LocalStorageEntryInfo[] = [];
+    try {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        const val = localStorage.getItem(key) || '';
+        collectedKeys.push({
+          key,
+          bytes: new Blob([key, val]).size,
+          storage: 'localStorage',
+        });
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    try {
+      for (let i = 0; i < sessionStorage.length; i += 1) {
+        const key = sessionStorage.key(i);
+        if (!key) continue;
+        const val = sessionStorage.getItem(key) || '';
+        collectedKeys.push({
+          key,
+          bytes: new Blob([key, val]).size,
+          storage: 'sessionStorage',
+        });
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    collectedKeys.sort((a, b) => b.bytes - a.bytes);
+    setStorageKeys(collectedKeys);
+
+    const swSupported = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
+    const registrations: SwDiagnosticsInfo['registrations'] = [];
+    let controllerState = swSupported
+      ? navigator.serviceWorker.controller?.state || 'Tidak aktif mengontrol tab'
+      : 'Tidak didukung browser';
+
+    if (swSupported) {
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        regs.forEach((r) => {
+          registrations.push({
+            scope: r.scope,
+            activeState: r.active?.state || 'none',
+            waitingState: r.waiting?.state || 'none',
+          });
+        });
+        if (regs.length > 0 && !navigator.serviceWorker.controller) {
+          controllerState = 'Terdaftar (menunggu reload)';
+        }
+      } catch {
+        controllerState = 'Gagal membaca registrasi SW';
+      }
+    }
+
+    const cacheBuckets: Array<{name: string; entryCount: number}> = [];
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      try {
+        const names = await window.caches.keys();
+        for (const name of names) {
+          const cache = await window.caches.open(name);
+          const keys = await cache.keys();
+          cacheBuckets.push({name, entryCount: keys.length});
+        }
+      } catch {
+        // Ignore CacheStorage inspection failure
+      }
+    }
+
+    setSwInfo({
+      supported: swSupported,
+      controllerState,
+      registrations,
+      cacheBuckets,
+      checkedAt: Date.now(),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'pwaOfflineSync') {
+      void collectStorageAndSwInfo();
+    }
+  }, [mode, collectStorageAndSwInfo, offlineQueue.length]);
+
+  const handlePingGateway = async () => {
+    setPingBusy(true);
+    try {
+      const res = await apotekApi.pingGatewayLatency();
+      setPingResult(res);
+      setCacheStats(apotekApi.getCacheTelemetryStats());
+      showToast(
+        res.ok ? `Gateway merespons dalam ${res.latencyMs} ms.` : res.message,
+        res.ok ? 'success' : 'warning',
+      );
+    } finally {
+      setPingBusy(false);
+    }
+  };
+
+  const handleUpdateServiceWorker = async () => {
+    if (!('serviceWorker' in navigator)) {
+      showToast('Browser tidak mendukung Service Worker.', 'warning');
+      return;
+    }
+    setSwBusy(true);
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      if (regs.length === 0) {
+        showToast('Belum ada Service Worker terdaftar di origin ini.', 'info');
+      } else {
+        await Promise.all(regs.map((r) => r.update()));
+        showToast('Pemeriksaan pembaruan Service Worker selesai.');
+      }
+      await collectStorageAndSwInfo();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memperbarui Service Worker.', 'error');
+    } finally {
+      setSwBusy(false);
+    }
+  };
+
+  const handleClearApiReadCache = async () => {
+    apotekApi.invalidateCache();
+    await collectStorageAndSwInfo();
+    showToast('Cache baca memori API disegarkan.');
+  };
+
+  const offlineCounts = useMemo(() => {
+    let pending = 0;
+    let failed = 0;
+    let synced = 0;
+    offlineQueue.forEach((x) => {
+      if (x.status === 'PENDING') pending += 1;
+      else if (x.status === 'FAILED') failed += 1;
+      else synced += 1;
+    });
+    return {pending, failed, synced, total: offlineQueue.length};
+  }, [offlineQueue]);
+
+  const totalStorageBytes = useMemo(
+    () => storageKeys.reduce((acc, item) => acc + item.bytes, 0),
+    [storageKeys],
+  );
+
+  // ================= REAL-TIME LOG DIAGNOSTICS STATE =================
+  const [logView, setLogView] = useState<'gateway' | 'serverAudit'>('gateway');
+  const [liveStreamActive, setLiveStreamActive] = useState(true);
+  const [streamLogs, setStreamLogs] = useState<ApiDiagnosticLogEntry[]>(() =>
+    apotekApi.getDiagnosticLogs(),
+  );
+  const [levelFilter, setLevelFilter] = useState<'ALL' | 'ERROR' | 'WARN' | 'SUCCESS' | 'INFO'>('ALL');
+  const [logQuery, setLogQuery] = useState('');
+
+  const [auditRows, setAuditRows] = useState<Array<Record<string, unknown>>>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
+  const [auditLastUpdatedAt, setAuditLastUpdatedAt] = useState<number>(0);
+  const [auditPollSec, setAuditPollSec] = useState<0 | 5 | 10 | 30>(10);
+  const [auditQuery, setAuditQuery] = useState('');
+
+  useEffect(() => {
+    if (!liveStreamActive) return undefined;
+    return apotekApi.subscribeDiagnosticLogs((next) => {
+      setStreamLogs(next);
+    });
+  }, [liveStreamActive]);
+
+  const fetchLiveAuditLogs = useCallback(async (silent = false) => {
+    if (!isOnline) {
+      setAuditError('Perangkat offline — Audit Log server memerlukan koneksi internet.');
+      return;
+    }
+    if (!silent) setAuditLoading(true);
+    setAuditError('');
+    try {
+      const res = await apotekApi.callFresh<{rows?: Array<Record<string, unknown>>}>(
+        'getAuditLogs',
+        100,
+      );
+      setAuditRows(Array.isArray(res?.rows) ? res.rows : []);
+      setAuditLastUpdatedAt(Date.now());
+    } catch (err) {
+      setAuditError(err instanceof Error ? err.message : 'Gagal mengambil Audit Log server.');
+    } finally {
+      if (!silent) setAuditLoading(false);
+    }
+  }, [isOnline]);
+
+  useEffect(() => {
+    if (mode !== 'realtimeLogs' || logView !== 'serverAudit') return undefined;
+    void fetchLiveAuditLogs(false);
+    if (auditPollSec === 0) return undefined;
+    const timer = window.setInterval(() => {
+      void fetchLiveAuditLogs(true);
+    }, auditPollSec * 1000);
+    return () => window.clearInterval(timer);
+  }, [mode, logView, auditPollSec, fetchLiveAuditLogs]);
+
+  const filteredStreamLogs = useMemo(() => {
+    const q = logQuery.trim().toLowerCase();
+    return streamLogs.filter((entry) => {
+      if (levelFilter !== 'ALL' && entry.level !== levelFilter) return false;
+      if (!q) return true;
+      return `${entry.method} ${entry.source} ${entry.message} ${entry.requestId || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [streamLogs, levelFilter, logQuery]);
+
+  const filteredAuditRows = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    if (!q) return auditRows;
+    return auditRows.filter((row) =>
+      JSON.stringify(row).toLowerCase().includes(q),
+    );
+  }, [auditRows, auditQuery]);
+
+  const streamStats = useMemo(() => {
+    const errors = streamLogs.filter((x) => x.level === 'ERROR').length;
+    const warns = streamLogs.filter((x) => x.level === 'WARN').length;
+    const cached = streamLogs.filter((x) => x.source === 'CACHE').length;
+    const timed = streamLogs.filter((x) => typeof x.durationMs === 'number' && x.durationMs > 0);
+    const avgMs = timed.length
+      ? Math.round(timed.reduce((s, x) => s + Number(x.durationMs || 0), 0) / timed.length)
+      : 0;
+    return {errors, warns, cached, total: streamLogs.length, avgMs};
+  }, [streamLogs]);
+
+  const handleExportDiagnosticJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      online: isOnline,
+      cacheTelemetry: apotekApi.getCacheTelemetryStats(),
+      offlineQueueCount: offlineCounts,
+      streamLogs: filteredStreamLogs,
+      serverAuditCount: auditRows.length,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `apotek_diagnostics_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Berkas diagnostik log berhasil diunduh.');
+  };
+
+  if (mode === 'pwaOfflineSync') {
+    return (
+      <div className="space-y-6">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Sinkronisasi Offline PWA &amp; Cache Lokal
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Pantau konektivitas endpoint GAS · kelola antrean transaksi offline · periksa Service Worker dan CacheStorage.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setActivePage('systemHealth')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  <span>Cek Integritas DB</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={pingBusy}
+                onClick={() => void handlePingGateway()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>{pingBusy ? 'Menguji...' : 'Uji Latensi GAS'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isSyncingOffline ||
+                  !isOnline ||
+                  offlineCounts.pending + offlineCounts.failed === 0
+                }
+                onClick={() => void syncOfflineQueue(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-4 py-2 text-xs font-bold text-white whitespace-nowrap shrink-0 hover:bg-cyan-800 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+                <span>
+                  {isSyncingOffline
+                    ? 'Menyinkronkan...'
+                    : `Sinkronkan Antrean (${offlineCounts.pending + offlineCounts.failed})`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-800">
+            <div className="bg-white p-4 dark:bg-slate-900">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Status Koneksi &amp; Gateway
+              </div>
+              <div className="mt-1.5 flex items-center gap-2 text-sm font-bold">
+                {isOnline ? (
+                  <>
+                    <Wifi className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-emerald-700 dark:text-emerald-400">Terhubung</span>
+                  </>
+                ) : (
+                  <>
+                    <WifiOff className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                    <span className="text-amber-700 dark:text-amber-400">Mode Offline</span>
+                  </>
+                )}
+              </div>
+              <div className="mt-1 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                {pingResult
+                  ? `Latensi ${pingResult.latencyMs} ms (${pingResult.mode})`
+                  : cacheStats.isGasHosted
+                    ? 'Mode GAS HtmlService'
+                    : 'Mode PWA Gateway'}
+              </div>
+            </div>
+
+            <div className="bg-white p-4 dark:bg-slate-900">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Antrean Transaksi Offline
+              </div>
+              <div className="mt-1.5 font-mono text-lg font-bold text-slate-900 tabular-nums dark:text-white">
+                {offlineCounts.pending + offlineCounts.failed} tertunda
+              </div>
+              <div className="mt-1 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                {offlineCounts.pending} pending · {offlineCounts.failed} gagal · {offlineCounts.synced} tersinkron
+              </div>
+            </div>
+
+            <div className="bg-white p-4 dark:bg-slate-900">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Service Worker &amp; CacheStorage
+              </div>
+              <div className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                {swInfo.registrations.length > 0 ? 'Terdaftar' : 'Belum Terdaftar'}
+              </div>
+              <div className="mt-1 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                {swInfo.cacheBuckets.length} bucket · {swInfo.controllerState}
+              </div>
+            </div>
+
+            <div className="bg-white p-4 dark:bg-slate-900">
+              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Memori &amp; Penyimpanan Lokal
+              </div>
+              <div className="mt-1.5 font-mono text-lg font-bold text-slate-900 tabular-nums dark:text-white">
+                {formatBytes(totalStorageBytes)}
+              </div>
+              <div className="mt-1 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                {storageKeys.length} kunci browser · {cacheStats.readCacheEntries} cache API
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Antrean Transaksi Offline */}
+        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Antrean Penjualan Offline ({offlineCounts.total})
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Transaksi kasir yang disimpan sementara saat koneksi terputus akan disinkronkan otomatis saat perangkat kembali online.
+              </p>
+            </div>
+            {offlineCounts.synced > 0 && (
+              <button
+                type="button"
+                onClick={clearSyncedOfflineQueue}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Bersihkan Tersinkron ({offlineCounts.synced})</span>
+              </button>
+            )}
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+            <table className="w-full min-w-[680px] text-left text-xs">
+              <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                <tr>
+                  <th className="px-4 py-2.5 font-semibold">Waktu Simpan</th>
+                  <th className="px-4 py-2.5 font-semibold">Pelanggan / Pembayaran</th>
+                  <th className="px-4 py-2.5 font-semibold text-right">Item</th>
+                  <th className="px-4 py-2.5 font-semibold text-right">Total</th>
+                  <th className="px-4 py-2.5 font-semibold">Status</th>
+                  <th className="px-4 py-2.5 font-semibold">Keterangan</th>
+                  <th className="px-4 py-2.5 font-semibold text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {offlineQueue.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                      Tidak ada transaksi di antrean offline. Seluruh transaksi sudah tersinkron dengan server.
+                    </td>
+                  </tr>
+                ) : (
+                  offlineQueue.map((item) => {
+                    const payload = (item.payload || {}) as {
+                      total?: number;
+                      customer?: string;
+                      metodePembayaran?: string;
+                      items?: Array<{harga?: number; qty?: number}>;
+                    };
+                    const payloadItems = Array.isArray(payload.items)
+                      ? payload.items
+                      : Array.isArray(item.receipt?.items)
+                        ? item.receipt.items
+                        : [];
+                    const total = Number(
+                      item.receipt?.total ??
+                        payload.total ??
+                        payloadItems.reduce(
+                          (s, it) => s + Number(it.harga || 0) * Number(it.qty || 0),
+                          0,
+                        ),
+                    );
+                    const customerLabel = String(item.receipt?.customer || payload.customer || 'Umum');
+                    const paymentLabel = String(
+                      item.receipt?.metodePembayaran || payload.metodePembayaran || 'TUNAI',
+                    );
+                    const isFailed = item.status === 'FAILED';
+                    const isSynced = item.status === 'SYNCED';
+                    return (
+                      <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                        <td className="px-4 py-2.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {formatDateTimeFull(item.createdAt)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {customerLabel}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {paymentLabel}
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                          {payloadItems.length}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums">
+                          Rp {total.toLocaleString('id-ID')}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`inline-flex items-center gap-1 font-mono text-[11px] font-bold ${
+                              isSynced
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : isFailed
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-amber-700 dark:text-amber-400'
+                            }`}
+                          >
+                            {isSynced ? (
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            ) : isFailed ? (
+                              <XCircle className="h-3.5 w-3.5" />
+                            ) : (
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            )}
+                            <span>{item.status}</span>
+                          </span>
+                        </td>
+                        <td className="max-w-xs truncate px-4 py-2.5 text-slate-500 dark:text-slate-400">
+                          {item.error || (isSynced ? 'Berhasil dikirim ke backend' : 'Menunggu koneksi')}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => removeOfflineQueueItem(item.id)}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Hapus</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Service Worker, CacheStorage & Storage Browser */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Service Worker &amp; Cache API
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleClearApiReadCache()}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Segarkan Cache API
+                </button>
+                <button
+                  type="button"
+                  disabled={swBusy}
+                  onClick={() => void handleUpdateServiceWorker()}
+                  className="rounded-lg border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 whitespace-nowrap shrink-0 hover:bg-cyan-50 disabled:opacity-50 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/30"
+                >
+                  {swBusy ? 'Memeriksa...' : 'Cek Update SW'}
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 divide-y divide-slate-100 text-xs dark:divide-slate-800">
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <span className="text-slate-500 dark:text-slate-400">Controller Tab Saat Ini</span>
+                <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                  {swInfo.controllerState}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <span className="text-slate-500 dark:text-slate-400">Endpoint Backend</span>
+                <span className="max-w-xs truncate font-mono text-slate-700 dark:text-slate-300">
+                  {cacheStats.endpoint}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <span className="text-slate-500 dark:text-slate-400">Cache Memori API / In-Flight</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {cacheStats.readCacheEntries} entri · {cacheStats.inflightReads} inflight
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <span className="text-slate-500 dark:text-slate-400">Bucket CacheStorage Offline</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {swInfo.cacheBuckets.length > 0
+                    ? swInfo.cacheBuckets.map((b) => `${b.name} (${b.entryCount})`).join(', ')
+                    : 'Belum ada bucket cache statis'}
+                </span>
+              </div>
+            </div>
+
+            {Object.keys(cacheStats.revisionDomains).length > 0 && (
+              <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
+                <div className="mb-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Token Revisi Sinkronisasi Data
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                  {Object.entries(cacheStats.revisionDomains).map(([domain, rev]) => (
+                    <div
+                      key={domain}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-800"
+                    >
+                      <span className="text-slate-500 dark:text-slate-400">{domain}</span>
+                      <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                        {rev}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HardDrive className="h-4 w-4 text-slate-500" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Penyimpanan Cache Browser ({storageKeys.length} kunci)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => void collectStorageAndSwInfo()}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Muat Ulang
+              </button>
+            </div>
+            <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold">Kunci Storage</th>
+                    <th className="px-3 py-2 font-semibold">Scope</th>
+                    <th className="px-3 py-2 font-semibold text-right">Ukuran</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {storageKeys.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="px-3 py-6 text-center text-slate-400">
+                        Belum ada data tersimpan di browser.
+                      </td>
+                    </tr>
+                  ) : (
+                    storageKeys.map((entry) => (
+                      <tr key={`${entry.storage}_${entry.key}`}>
+                        <td className="max-w-[220px] truncate px-3 py-2 font-mono text-slate-800 dark:text-slate-200">
+                          {entry.key}
+                        </td>
+                        <td className="px-3 py-2 text-slate-500 dark:text-slate-400">
+                          {entry.storage === 'localStorage' ? 'Lokal' : 'Sesi Tab'}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {formatBytes(entry.bytes)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  // ================= REAL-TIME LOG DIAGNOSTICS VIEW =================
+  return (
+    <div className="space-y-6">
+      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Diagnostik Log Real-Time
+              </h2>
+              {((logView === 'gateway' && liveStreamActive) ||
+                (logView === 'serverAudit' && auditPollSec > 0)) && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+                  <span>Streaming Aktif</span>
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Pantau lalu lintas gateway API GAS · cache hit lokal · kesalahan autentikasi · dan Audit Log server secara langsung.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setLogView('gateway')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition ${
+                  logView === 'gateway'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                Stream Gateway &amp; API ({streamLogs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogView('serverAudit')}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition ${
+                  logView === 'serverAudit'
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                Audit Log Server ({auditRows.length})
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportDiagnosticJson}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Ekspor JSON</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-4 dark:border-slate-800 dark:bg-slate-800">
+          <div className="bg-white p-3.5 dark:bg-slate-900">
+            <div className="text-xs text-slate-500 dark:text-slate-400">Total Event Sesi</div>
+            <div className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+              {streamStats.total}
+            </div>
+          </div>
+          <div className="bg-white p-3.5 dark:bg-slate-900">
+            <div className="text-xs text-slate-500 dark:text-slate-400">Error / Peringatan</div>
+            <div className="mt-1 font-mono text-lg font-bold tabular-nums text-rose-700 dark:text-rose-400">
+              {streamStats.errors} / {streamStats.warns}
+            </div>
+          </div>
+          <div className="bg-white p-3.5 dark:bg-slate-900">
+            <div className="text-xs text-slate-500 dark:text-slate-400">Cache Hit Lokal</div>
+            <div className="mt-1 font-mono text-lg font-bold tabular-nums text-cyan-700 dark:text-cyan-400">
+              {streamStats.cached}
+            </div>
+          </div>
+          <div className="bg-white p-3.5 dark:bg-slate-900">
+            <div className="text-xs text-slate-500 dark:text-slate-400">Rata-Rata Latensi API</div>
+            <div className="mt-1 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+              {streamStats.avgMs ? `${streamStats.avgMs} ms` : '—'}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {logView === 'gateway' ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={logQuery}
+                  onChange={(e) => setLogQuery(e.target.value)}
+                  placeholder="Filter metode, pesan, sumber..."
+                  className="w-60 rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                {(['ALL', 'ERROR', 'WARN', 'SUCCESS', 'INFO'] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setLevelFilter(lvl)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold whitespace-nowrap shrink-0 transition ${
+                      levelFilter === lvl
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {lvl === 'ALL' ? 'Semua' : lvl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={pingBusy}
+                onClick={() => void handlePingGateway()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>{pingBusy ? 'Menguji...' : 'Uji Ping Gateway'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!liveStreamActive) setStreamLogs(apotekApi.getDiagnosticLogs());
+                  setLiveStreamActive((prev) => !prev);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                {liveStreamActive ? (
+                  <>
+                    <Pause className="h-3.5 w-3.5" />
+                    <span>Jeda Stream</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" />
+                    <span>Lanjutkan Stream</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => apotekApi.clearDiagnosticLogs()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-rose-600 whitespace-nowrap shrink-0 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-400 dark:hover:bg-rose-950/30"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Bersihkan</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+            <table className="w-full min-w-[720px] text-left text-xs">
+              <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                <tr>
+                  <th className="px-3 py-2.5 font-semibold">Waktu</th>
+                  <th className="px-3 py-2.5 font-semibold">Level</th>
+                  <th className="px-3 py-2.5 font-semibold">Sumber</th>
+                  <th className="px-3 py-2.5 font-semibold">Metode</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">Durasi</th>
+                  <th className="px-3 py-2.5 font-semibold">Pesan Diagnostik</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredStreamLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                      Belum ada catatan aktivitas pada filter ini. Jalankan Uji Ping Gateway atau navigasikan modul untuk merekam log real-time.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredStreamLogs.map((entry) => (
+                    <tr key={entry.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="px-3 py-2 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {formatTimestampMs(entry.timestamp)}
+                      </td>
+                      <td className={`px-3 py-2 font-mono font-bold ${levelTextClass(entry.level)}`}>
+                        {entry.level}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-slate-600 dark:text-slate-300">
+                        {entry.source}
+                      </td>
+                      <td className="px-3 py-2 font-mono font-semibold text-slate-900 dark:text-white">
+                        {entry.method}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        {typeof entry.durationMs === 'number' ? `${entry.durationMs} ms` : '—'}
+                      </td>
+                      <td className="max-w-md truncate px-3 py-2 text-slate-700 dark:text-slate-200">
+                        {entry.message}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={auditQuery}
+                  onChange={(e) => setAuditQuery(e.target.value)}
+                  placeholder="Cari aksi, pengguna, modul..."
+                  className="w-60 rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Terakhir disegarkan: <span className="font-mono tabular-nums">{formatTimestampMs(auditLastUpdatedAt)}</span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={auditPollSec}
+                onChange={(e) => setAuditPollSec(Number(e.target.value) as 0 | 5 | 10 | 30)}
+                aria-label="Interval polling log server"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <option value={0}>Polling Manual</option>
+                <option value={5}>Auto-Poll 5 dtk</option>
+                <option value={10}>Auto-Poll 10 dtk</option>
+                <option value={30}>Auto-Poll 30 dtk</option>
+              </select>
+              <button
+                type="button"
+                disabled={auditLoading}
+                onClick={() => void fetchLiveAuditLogs(false)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-3.5 py-1.5 text-xs font-bold text-white whitespace-nowrap shrink-0 hover:bg-cyan-800 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${auditLoading ? 'animate-spin' : ''}`} />
+                <span>{auditLoading ? 'Memuat...' : 'Muat Ulang'}</span>
+              </button>
+            </div>
+          </div>
+
+          {auditError && (
+            <div className="mt-4 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              <span>{auditError}</span>
+            </div>
+          )}
+
+          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+            <table className="w-full min-w-[700px] text-left text-xs">
+              <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
+                <tr>
+                  <th className="px-3 py-2.5 font-semibold">Waktu</th>
+                  <th className="px-3 py-2.5 font-semibold">Pengguna</th>
+                  <th className="px-3 py-2.5 font-semibold">Aksi</th>
+                  <th className="px-3 py-2.5 font-semibold">Modul</th>
+                  <th className="px-3 py-2.5 font-semibold">Detail Aktivitas</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {auditLoading && auditRows.length === 0 ? (
+                  Array.from({length: 5}).map((_, idx) => (
+                    <tr key={idx}>
+                      <td colSpan={5} className="px-3 py-2.5">
+                        <div className="skeleton-shimmer h-5 rounded" />
+                      </td>
+                    </tr>
+                  ))
+                ) : filteredAuditRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                      Belum ada entri Audit Log server yang cocok.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAuditRows.slice(0, 100).map((row, idx) => (
+                    <tr key={String(row.ID || idx)} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="px-3 py-2 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {formatDateTimeFull(String(row.Waktu || ''))}
+                      </td>
+                      <td className="px-3 py-2 font-semibold text-slate-900 dark:text-white">
+                        {String(row.Nama || row.Username || '—')}
+                      </td>
+                      <td className="px-3 py-2 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
+                        {String(row.Aksi || '—')}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-slate-600 dark:text-slate-300">
+                        {String(row.Modul || '—')}
+                      </td>
+                      <td className="max-w-md truncate px-3 py-2 text-slate-700 dark:text-slate-200">
+                        {String(row.Detail || '—')}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};

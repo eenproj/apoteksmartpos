@@ -29,6 +29,8 @@ export type AppPageId =
   | 'systemHealthDashboard'
   | 'systemHealth'
   | 'dataIntegrity'
+  | 'pwaOfflineSync'
+  | 'realtimeLogs'
   | 'dataArchiving';
 
 export interface UserSession {

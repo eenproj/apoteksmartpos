@@ -17,6 +17,29 @@ const TAB_SESSION_STORAGE_KEY = 'apotek_tab_session_v1';
 const TAB_SESSION_PREF_KEY = 'apotek_tab_session_pref_v1';
 const PREWARM_COOLDOWN_MS = 120_000;
 const IDLE_SESSION_EXPIRY_MS = 15 * 60 * 1000;
+const MAX_DIAGNOSTIC_LOGS = 250;
+
+export interface ApiDiagnosticLogEntry {
+  id: string;
+  timestamp: number;
+  source: 'API' | 'CACHE' | 'AUTH' | 'GATEWAY' | 'WARMUP';
+  level: 'INFO' | 'SUCCESS' | 'WARN' | 'ERROR';
+  method: string;
+  requestId?: string;
+  durationMs?: number;
+  attempts?: number;
+  message: string;
+  detail?: string;
+}
+
+export interface CacheTelemetryStats {
+  readCacheEntries: number;
+  inflightReads: number;
+  pendingGatewayRequests: number;
+  revisionDomains: Record<string, string>;
+  endpoint: string;
+  isGasHosted: boolean;
+}
 
 export interface TabSessionSnapshot {
   endpoint: string;
@@ -462,6 +485,8 @@ class ApotekSecureClient {
   private listenerAttached = false;
   private lastPrewarmAt = 0;
   private lastPrewarmEndpoint = '';
+  private diagnosticLogs: ApiDiagnosticLogEntry[] = [];
+  private logListeners = new Set<(logs: ApiDiagnosticLogEntry[]) => void>();
   private tabMeta: {
     features?: string[];
     profileComplete?: boolean;
@@ -471,6 +496,151 @@ class ApotekSecureClient {
 
   constructor() {
     this.ensureMessageListener();
+  }
+
+  private emitDiagnosticLog(entry: Omit<ApiDiagnosticLogEntry, 'id' | 'timestamp'>): void {
+    const full: ApiDiagnosticLogEntry = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: Date.now(),
+      ...entry,
+    };
+    this.diagnosticLogs = [full, ...this.diagnosticLogs].slice(0, MAX_DIAGNOSTIC_LOGS);
+    this.logListeners.forEach((listener) => {
+      try {
+        listener(this.diagnosticLogs);
+      } catch {
+        // Ignore subscriber errors
+      }
+    });
+  }
+
+  public getDiagnosticLogs(): ApiDiagnosticLogEntry[] {
+    return this.diagnosticLogs;
+  }
+
+  public clearDiagnosticLogs(): void {
+    this.diagnosticLogs = [];
+    this.logListeners.forEach((listener) => {
+      try {
+        listener(this.diagnosticLogs);
+      } catch {
+        // Ignore subscriber errors
+      }
+    });
+  }
+
+  public subscribeDiagnosticLogs(listener: (logs: ApiDiagnosticLogEntry[]) => void): () => void {
+    this.logListeners.add(listener);
+    listener(this.diagnosticLogs);
+    return () => {
+      this.logListeners.delete(listener);
+    };
+  }
+
+  public getCacheTelemetryStats(): CacheTelemetryStats {
+    return {
+      readCacheEntries: this.readCache.size,
+      inflightReads: this.inflightReads.size,
+      pendingGatewayRequests: this.pending.size,
+      revisionDomains: {...this.currentRevision},
+      endpoint: this.endpoint,
+      isGasHosted: this.isGasHosted(),
+    };
+  }
+
+  public async pingGatewayLatency(): Promise<{
+    ok: boolean;
+    latencyMs: number;
+    mode: 'GAS' | 'FETCH';
+    checkedAt: number;
+    message: string;
+  }> {
+    const started = performance.now();
+    if (this.isGasHosted() && window.google?.script?.run) {
+      try {
+        await this.rawPost('getDataRevision', [this.auth.accessToken]);
+        const latencyMs = Math.max(1, Math.round(performance.now() - started));
+        this.emitDiagnosticLog({
+          source: 'WARMUP',
+          level: 'SUCCESS',
+          method: 'pingGatewayLatency',
+          durationMs: latencyMs,
+          message: `Ping GAS runtime berhasil dalam ${latencyMs} ms`,
+        });
+        return {
+          ok: true,
+          latencyMs,
+          mode: 'GAS',
+          checkedAt: Date.now(),
+          message: 'Koneksi langsung Google Apps Script aktif.',
+        };
+      } catch (err) {
+        const latencyMs = Math.max(1, Math.round(performance.now() - started));
+        const message = err instanceof Error ? err.message : 'Ping GAS gagal.';
+        this.emitDiagnosticLog({
+          source: 'WARMUP',
+          level: 'ERROR',
+          method: 'pingGatewayLatency',
+          durationMs: latencyMs,
+          message,
+        });
+        return {ok: false, latencyMs, mode: 'GAS', checkedAt: Date.now(), message};
+      }
+    }
+    if (!isValidGasEndpoint(this.endpoint)) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        mode: 'FETCH',
+        checkedAt: Date.now(),
+        message: 'Endpoint GAS belum valid.',
+      };
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        mode: 'FETCH',
+        checkedAt: Date.now(),
+        message: 'Perangkat dalam mode offline.',
+      };
+    }
+    try {
+      const separator = this.endpoint.includes('?') ? '&' : '?';
+      const url = `${this.endpoint}${separator}pwaWarmup=1&_t=${Date.now()}`;
+      await fetch(url, {
+        method: 'GET',
+        mode: 'no-cors',
+        cache: 'no-store',
+        credentials: 'omit',
+      });
+      const latencyMs = Math.max(1, Math.round(performance.now() - started));
+      this.emitDiagnosticLog({
+        source: 'WARMUP',
+        level: 'SUCCESS',
+        method: 'pwaWarmup',
+        durationMs: latencyMs,
+        message: `Warmup gateway /exec merespons (${latencyMs} ms)`,
+      });
+      return {
+        ok: true,
+        latencyMs,
+        mode: 'FETCH',
+        checkedAt: Date.now(),
+        message: 'Endpoint Google Apps Script merespons ping warmup.',
+      };
+    } catch (err) {
+      const latencyMs = Math.max(1, Math.round(performance.now() - started));
+      const message = err instanceof Error ? err.message : 'Gagal menghubungi endpoint GAS.';
+      this.emitDiagnosticLog({
+        source: 'WARMUP',
+        level: 'ERROR',
+        method: 'pwaWarmup',
+        durationMs: latencyMs,
+        message,
+      });
+      return {ok: false, latencyMs, mode: 'FETCH', checkedAt: Date.now(), message};
+    }
   }
 
   public isTabSessionEnabled(): boolean {
@@ -652,6 +822,12 @@ class ApotekSecureClient {
     });
     if (changed.length > 0) {
       this.invalidateCache(changed);
+      this.emitDiagnosticLog({
+        source: 'CACHE',
+        level: 'WARN',
+        method: 'syncRevision',
+        message: `Revisi berubah pada domain: ${changed.join(', ')} (cache disegarkan)`,
+      });
     }
     return changed;
   }
@@ -1036,6 +1212,34 @@ class ApotekSecureClient {
     });
   }
 
+  private rawPostTracked<T = unknown>(method: string, args: unknown[], requestIdOverride?: string): Promise<T> {
+    const startedAt = performance.now();
+    return this.rawPost<T>(method, args, requestIdOverride).then(
+      (res) => {
+        const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
+        this.emitDiagnosticLog({
+          source: 'GATEWAY',
+          level: 'SUCCESS',
+          method,
+          durationMs,
+          message: `${method} selesai (${durationMs} ms)`,
+        });
+        return res;
+      },
+      (err) => {
+        const durationMs = Math.max(1, Math.round(performance.now() - startedAt));
+        this.emitDiagnosticLog({
+          source: 'GATEWAY',
+          level: 'ERROR',
+          method,
+          durationMs,
+          message: err instanceof Error ? err.message : `${method} gagal.`,
+        });
+        throw err;
+      },
+    );
+  }
+
   private applyAuthResponse(payload: unknown): AuthLoginResponse {
     const r = payload as {
       ok?: boolean;
@@ -1112,8 +1316,14 @@ class ApotekSecureClient {
     const token = this.auth.refreshToken;
     this.refreshPromise = (async () => {
       try {
-        const res = await this.rawPost('pwaRefreshV12', [token]);
+        const res = await this.rawPostTracked('pwaRefreshV12', [token]);
         this.applyAuthResponse(res);
+        this.emitDiagnosticLog({
+          source: 'AUTH',
+          level: 'SUCCESS',
+          method: 'pwaRefreshV12',
+          message: 'Token sesi PWA berhasil diperbarui.',
+        });
         return this.auth.accessToken;
       } catch (err) {
         this.clearTabSession();
@@ -1136,8 +1346,15 @@ class ApotekSecureClient {
     const args: unknown[] = options
       ? [cleanEmail, cleanPass, options]
       : [cleanEmail, cleanPass];
-    const res = await this.rawPost('pwaLoginV12', args);
-    return this.applyAuthResponse(res);
+    const res = await this.rawPostTracked('pwaLoginV12', args);
+    const applied = this.applyAuthResponse(res);
+    this.emitDiagnosticLog({
+      source: 'AUTH',
+      level: 'SUCCESS',
+      method: 'pwaLoginV12',
+      message: `Login berhasil sebagai ${applied.user?.email || cleanEmail}`,
+    });
+    return applied;
   }
 
   public async logout(): Promise<void> {
@@ -1154,7 +1371,7 @@ class ApotekSecureClient {
     };
     try {
       if (access || refresh) {
-        await this.rawPost('pwaLogoutV12', [access, refresh]);
+        await this.rawPostTracked('pwaLogoutV12', [access, refresh]);
       }
     } catch {
       // Local memory state is already cleared
@@ -1167,7 +1384,7 @@ class ApotekSecureClient {
     options?: {bypassCache?: boolean},
   ): Promise<T> {
     if (PUBLIC_AUTH_METHODS.has(method)) {
-      return this.rawPost<T>(method, args);
+      return this.rawPostTracked<T>(method, args);
     }
 
     const isRead = READ_METHODS.has(method);
@@ -1179,6 +1396,13 @@ class ApotekSecureClient {
     } else if (isRead && policy) {
       const cached = this.getValidCachedRead<T>(cacheKey, policy);
       if (cached !== undefined) {
+        this.emitDiagnosticLog({
+          source: 'CACHE',
+          level: 'INFO',
+          method,
+          durationMs: 0,
+          message: `${method} dilayani dari cache memori lokal`,
+        });
         return Promise.resolve(cached);
       }
     }
@@ -1191,8 +1415,8 @@ class ApotekSecureClient {
       const accessToken = await this.ensureAccessToken();
       const result =
         method === 'validateSession'
-          ? await this.rawPost<T>('validateSession', [accessToken])
-          : await this.rawPost<T>(method, [accessToken, ...args]);
+          ? await this.rawPostTracked<T>('validateSession', [accessToken])
+          : await this.rawPostTracked<T>(method, [accessToken, ...args]);
 
       if (isRead) {
         if (method === 'getDataRevision' && result && typeof result === 'object') {

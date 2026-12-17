@@ -56,6 +56,7 @@ interface NavGroup {
   id: string;
   label: string;
   ownerOnly?: boolean;
+  adminOnly?: boolean;
   items: Array<{
     id: AppPageId;
     label: string;
@@ -132,11 +133,13 @@ const NAV_GROUPS: NavGroup[] = [
   {
     id: 'ownerHealth',
     label: 'System Health Center',
-    ownerOnly: true,
+    adminOnly: true,
     items: [
       {id: 'systemHealthDashboard', label: 'Health & Integritas', icon: ShieldCheck, ownerOnly: true},
       {id: 'systemHealth', label: 'System Health', icon: HeartPulse, ownerOnly: true},
       {id: 'dataIntegrity', label: 'Data Integrity Engine', icon: ShieldAlert, ownerOnly: true},
+      {id: 'pwaOfflineSync', label: 'Sinkronisasi Offline PWA', icon: RefreshCw, adminOnly: true},
+      {id: 'realtimeLogs', label: 'Diagnostik Log Real-Time', icon: Activity, adminOnly: true},
       {id: 'dataArchiving', label: 'Arsip & Retensi Data', icon: Archive, ownerOnly: true},
     ],
   },
@@ -173,6 +176,8 @@ const PAGE_LABELS: Record<AppPageId, string> = {
   systemHealthDashboard: 'Dashboard Health & Integritas',
   systemHealth: 'System Health Monitor',
   dataIntegrity: 'Integrity Diagnosis & Repair Engine',
+  pwaOfflineSync: 'Sinkronisasi Offline PWA',
+  realtimeLogs: 'Diagnostik Log Real-Time',
   dataArchiving: 'Arsip & Retensi Data',
 };
 
@@ -218,7 +223,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
     master: false,
     laporan: false,
     ownerLicensing: false,
-    ownerHealth: false,
+    ownerHealth: true,
   });
 
   useEffect(() => {
@@ -238,13 +243,13 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
 
   const visibleGroups = useMemo(() => {
-    return NAV_GROUPS.filter((g) => !g.ownerOnly || isOwner)
+    return NAV_GROUPS.filter((g) => (!g.ownerOnly || isOwner) && (!g.adminOnly || isAdmin))
       .map((g) => ({
         ...g,
         items: g.items.filter((item) => {
           if (item.ownerOnly && !isOwner) return false;
           if (item.adminOnly && !isAdmin) return false;
-          if (item.ownerOnly || item.id === 'hostingModular') return isAdmin;
+          if (item.ownerOnly || item.adminOnly || item.id === 'hostingModular') return isAdmin;
           if (item.id === 'panduan') return true;
           if (!profileComplete && item.id !== 'profilApotek') return false;
           if (item.id === 'kasir') {

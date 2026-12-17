@@ -81,7 +81,7 @@ const OWNER_PAGES = new Set<AppPageId>([
   'dataArchiving',
 ]);
 
-const ADMIN_ONLY_PAGES = new Set<AppPageId>(['hostingModular']);
+const ADMIN_ONLY_PAGES = new Set<AppPageId>(['hostingModular', 'pwaOfflineSync', 'realtimeLogs']);
 
 const ApotekWorkspace: React.FC = () => {
   const {
@@ -194,6 +194,8 @@ const ApotekWorkspace: React.FC = () => {
       case 'systemHealthDashboard':
       case 'systemHealth':
       case 'dataIntegrity':
+      case 'pwaOfflineSync':
+      case 'realtimeLogs':
       case 'dataArchiving':
         return <SystemHealthCenterPage mode={activePage} />;
       case 'hostingModular':
