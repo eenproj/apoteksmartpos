@@ -6527,9 +6527,12 @@ function getTenantModuleAccess(token, tenantCode){
   const policy=resolveTenantModulePolicy_(code);
   return {
     tenant:{tenantId:tenant.tenantId,code:tenant.code,name:tenant.name,status:tenant.status},
+    tenantCode:tenant.code,
+    tenantName:tenant.name,
     mode:policy.mode,
     presetId:policy.presetId,
     allowedFeatures:policy.allowedFeatures,
+    features:ACCESS_FEATURES,
     catalog:ACCESS_FEATURES,
     updatedAt:policy.updatedAt,
     updatedBy:policy.updatedBy

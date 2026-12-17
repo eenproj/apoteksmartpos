@@ -196,6 +196,48 @@ const TENANT_MODULE_PRESETS: Array<{id: string; label: string; keys: string[]}> 
   },
 ];
 
+const DEFAULT_TENANT_FEATURE_CATALOG: Record<string, string> = {
+  dashboard: 'Dashboard',
+  produk: 'Master Produk',
+  kategori: 'Master Kategori',
+  satuan: 'Master Satuan',
+  rak: 'Master Rak',
+  supplier: 'Master Supplier',
+  users: 'Manajemen Pengguna',
+  rencana: 'Rencana Pembelian',
+  pesanan: 'Pesanan Pembelian',
+  pembelian: 'Faktur Pembelian',
+  returBeli: 'Retur Pembelian',
+  kasir: 'Menu Kasir (Transaksi)',
+  kasirRecent: 'Kasir — Kartu Transaksi Terbaru (Lihat Saja)',
+  kasirRecentActions: 'Aksi Detail & Cetak Ulang — Kartu Transaksi Terbaru',
+  salesDetailAction: 'Tombol Detail — Daftar Penjualan',
+  salesKebabAction: 'Menu Kebab — Daftar Penjualan',
+  kasirSaleNotify: 'Notifikasi Penjualan Real-time (Gudang)',
+  penjualan: 'Daftar Penjualan',
+  returJual: 'Retur Penjualan',
+  stok: 'Daftar Produk',
+  opname: 'Stok Opname',
+  stokKebabAction: 'Menu Kebab — Daftar Produk/Stok',
+  kartuStok: 'Buku Kartu Stok Mutasi Obat',
+  kartuStokKebabAction: 'Menu Kebab — Buku Kartu Stok Mutasi Obat',
+  laporan: 'Laporan & Kartu Stok',
+  reportKartuStok: 'Laporan Kartu Stok',
+  reportLabaRugi: 'Laporan Keuangan (Laba-Rugi)',
+  reportPembelian: 'Laporan Pembelian',
+  reportPenjualan: 'Laporan Penjualan',
+  reportPersediaan: 'Laporan Persediaan',
+  reportStokNegatif: 'Laporan Stok Negatif',
+  reportStokKadaluarsa: 'Laporan Stok Kadaluarsa',
+  reportRetur: 'Laporan Retur',
+  reportPriceHistory: 'Laporan Riwayat Harga (Price History Report)',
+  profilApotek: 'Profil Apotek',
+  pengaturan: 'Pajak & Diskon',
+  backupRestore: 'Backup & Restore',
+  printerStruk: 'Printer & Struk',
+  auditLog: 'Aktivitas Log',
+};
+
 function formatShortDate(raw?: string): string {
   if (!raw) return '-';
   const s = String(raw).trim();
@@ -494,16 +536,40 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
     setModSearch('');
     setModData(null);
     try {
-      const res = await apotekApi.call<TenantModuleAccessResponse>('getTenantModuleAccess', tenant.code);
-      const allKeys = Object.keys(res?.features || {});
-      const nextMode = String(res?.mode || 'ALL').toUpperCase() === 'CUSTOM' ? 'CUSTOM' : 'ALL';
+      const raw = await apotekApi.call<Record<string, unknown>>('getTenantModuleAccess', tenant.code);
+      const rawTenant =
+        raw?.tenant && typeof raw.tenant === 'object'
+          ? (raw.tenant as Record<string, unknown>)
+          : null;
+      const candidateFeatures =
+        raw?.features && typeof raw.features === 'object'
+          ? (raw.features as Record<string, string>)
+          : raw?.catalog && typeof raw.catalog === 'object'
+            ? (raw.catalog as Record<string, string>)
+            : null;
+      const featureMap =
+        candidateFeatures && Object.keys(candidateFeatures).length > 0
+          ? candidateFeatures
+          : DEFAULT_TENANT_FEATURE_CATALOG;
+      const allKeys = Object.keys(featureMap);
+      const nextMode = String(raw?.mode || 'ALL').toUpperCase() === 'CUSTOM' ? 'CUSTOM' : 'ALL';
+      const normalized: TenantModuleAccessResponse = {
+        tenantCode: String(raw?.tenantCode || rawTenant?.code || tenant.code),
+        tenantName: String(raw?.tenantName || rawTenant?.name || tenant.name || ''),
+        mode: nextMode,
+        presetId: String(raw?.presetId || ''),
+        allowedFeatures: Array.isArray(raw?.allowedFeatures)
+          ? raw.allowedFeatures.map((x) => String(x))
+          : allKeys,
+        features: featureMap,
+        updatedAt: raw?.updatedAt ? String(raw.updatedAt) : undefined,
+        updatedBy: raw?.updatedBy ? String(raw.updatedBy) : undefined,
+      };
       const initialAllowed =
-        nextMode === 'CUSTOM'
-          ? new Set(Array.isArray(res?.allowedFeatures) ? res.allowedFeatures : ['dashboard'])
-          : new Set(allKeys);
-      setModData(res);
+        nextMode === 'CUSTOM' ? new Set(normalized.allowedFeatures) : new Set(allKeys);
+      setModData(normalized);
       setModMode(nextMode);
-      setModPresetId(String(res?.presetId || ''));
+      setModPresetId(normalized.presetId || '');
       setModAllowedSet(initialAllowed);
     } catch (err) {
       setModError(err instanceof Error ? err.message : 'Gagal memuat hak akses modul Tenant.');
@@ -1371,14 +1437,15 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
               </div>
             ) : (
               (() => {
-                const featureEntries = Object.entries(modData.features || {});
+                const featureMap = modData.features || DEFAULT_TENANT_FEATURE_CATALOG;
+                const featureEntries = Object.entries(featureMap);
                 const allKeys = featureEntries.map(([k]) => k);
                 const knownCategoryKeys = new Set(TENANT_MODULE_CATEGORIES.flatMap((c) => c.keys));
                 const extraKeys = allKeys.filter((k) => !knownCategoryKeys.has(k));
                 const groups = [
                   ...TENANT_MODULE_CATEGORIES.map((g) => ({
                     ...g,
-                    keys: g.keys.filter((k) => Boolean(modData.features[k])),
+                    keys: g.keys.filter((k) => Boolean(featureMap[k])),
                   })),
                   ...(extraKeys.length > 0
                     ? [{id: 'lainnya', label: 'Fitur Tambahan', keys: extraKeys}]
@@ -1510,7 +1577,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                                 </span>
                               </div>
                               <p className="mt-1.5 text-[11px] text-slate-500">
-                                {grp.keys.map((k) => modData.features[k]).join(', ')}
+                                {grp.keys.map((k) => featureMap[k] || k).join(', ')}
                               </p>
                             </div>
                           ))}
@@ -1522,7 +1589,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                               if (!q) return true;
                               return (
                                 k.toLowerCase().includes(q) ||
-                                String(modData.features[k] || '').toLowerCase().includes(q)
+                                String(featureMap[k] || '').toLowerCase().includes(q)
                               );
                             });
                             if (visibleKeys.length === 0) return null;
@@ -1570,7 +1637,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                                         />
                                         <span className="min-w-0 flex-1">
                                           <span className="font-medium text-slate-800 dark:text-slate-200">
-                                            {modData.features[featKey] || featKey}
+                                            {featureMap[featKey] || featKey}
                                           </span>{' '}
                                           <span className="font-mono text-[10px] text-slate-400">
                                             ({featKey})
