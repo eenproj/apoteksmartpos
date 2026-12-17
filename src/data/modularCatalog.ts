@@ -14,11 +14,25 @@ export const MODULAR_FILES: ModularFileItem[] = [
   {
     id: 'code-gs',
     filename: 'Code.gs',
-    gasName: 'Code.gs',
+    gasName: 'Code.gs (Modular)',
     category: 'gas-entry',
     path: './gas-modular/Code.gs',
-    summary: 'Entry point Google Apps Script: include(filename) dan doGet(e) dengan respons instan ?pwaWarmup=1 untuk pemanasan koneksi login.',
+    summary: 'Entry point modular HTML Google Apps Script: include(filename) dan doGet(e) dengan respons instan ?pwaWarmup=1.',
     exportsOrIds: ['include(filename)', 'doGet(e)', 'pwaWarmup=1'],
+  },
+  {
+    id: 'code-backend-optimized-gs',
+    filename: 'Code.gs',
+    gasName: 'Code.gs (Backend Lengkap)',
+    category: 'gas-entry',
+    path: './gas-modular/Code_Backend_Optimized.gs',
+    summary: 'File Code.gs backend lengkap (14.581 baris) siap menggantikan Code.gs lama di GAS: sudah terintegrasi warmup ?pwaWarmup=1, CacheService user/RBAC, invalidasi otomatis, dan login 1-roundtrip dengan fast dashboard bundle.',
+    exportsOrIds: [
+      'doGet(e) + pwaWarmup=1',
+      'login() + CacheService User/RBAC',
+      'bumpUserAuthRev_()',
+      'pwaLoginV12_() + FastBundle',
+    ],
   },
   {
     id: 'login-fast-opt-gs',
