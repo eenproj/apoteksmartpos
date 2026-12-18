@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  Filter,
   Plus,
   Printer,
   RotateCcw,
@@ -613,9 +614,9 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
       )}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="relative">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-3">
+          <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
+            <div className="relative w-full">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="search"
@@ -629,31 +630,67 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                 className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
               />
             </div>
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-            />
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-            />
-            {mode === 'sales' && (
-              <select
-                value={jenisFilter}
-                onChange={(e) => setJenisFilter(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+
+            <div className="grid grid-cols-2 gap-2.5 sm:contents">
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                aria-label="Tanggal Mulai"
+                className="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+              />
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                aria-label="Tanggal Akhir"
+                className="w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+
+            <div className="flex items-stretch gap-2 sm:contents">
+              {mode === 'sales' ? (
+                <select
+                  value={jenisFilter}
+                  onChange={(e) => setJenisFilter(e.target.value)}
+                  aria-label="Jenis Transaksi"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800 sm:w-full"
+                >
+                  <option value="">Semua Jenis Transaksi</option>
+                  <option value="Resep">Resep</option>
+                  <option value="Tanpa Resep">Tanpa Resep</option>
+                </select>
+              ) : (
+                <div className="flex-1 sm:hidden" />
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setFromDate('');
+                  setToDate('');
+                  setJenisFilter('');
+                }}
+                title="Reset"
+                aria-label="Reset"
+                className="inline-flex min-h-[34px] min-w-[36px] shrink-0 items-center justify-center rounded-xl border border-slate-300 px-2.5 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 sm:hidden"
               >
-                <option value="">Semua Jenis Transaksi</option>
-                <option value="Resep">Resep</option>
-                <option value="Tanpa Resep">Tanpa Resep</option>
-              </select>
-            )}
+                <RotateCcw className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadData(1)}
+                title="Terapkan Filter"
+                aria-label="Terapkan Filter"
+                className="inline-flex min-h-[34px] min-w-[36px] shrink-0 items-center justify-center rounded-xl bg-slate-900 px-2.5 text-white hover:bg-slate-800 dark:bg-cyan-700 dark:hover:bg-cyan-600 sm:hidden"
+              >
+                <Filter className="h-4 w-4" />
+              </button>
+            </div>
           </div>
-          <div className="flex gap-2">
+
+          <div className="hidden gap-2 sm:flex">
             <button
               type="button"
               onClick={() => {
@@ -662,14 +699,14 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                 setToDate('');
                 setJenisFilter('');
               }}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+              className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               Reset
             </button>
             <button
               type="button"
               onClick={() => void loadData(1)}
-              className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-cyan-700"
+              className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-cyan-700 dark:hover:bg-cyan-600"
             >
               Terapkan Filter
             </button>
