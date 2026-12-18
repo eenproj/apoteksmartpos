@@ -133,14 +133,13 @@ const NAV_GROUPS: NavGroup[] = [
   {
     id: 'ownerHealth',
     label: 'System Health Center',
-    adminOnly: true,
     items: [
-      {id: 'systemHealthDashboard', label: 'Health & Integritas', icon: ShieldCheck, ownerOnly: true},
-      {id: 'systemHealth', label: 'System Health', icon: HeartPulse, ownerOnly: true},
-      {id: 'dataIntegrity', label: 'Data Integrity Engine', icon: ShieldAlert, ownerOnly: true},
-      {id: 'pwaOfflineSync', label: 'Sinkronisasi Offline PWA', icon: RefreshCw, adminOnly: true},
-      {id: 'realtimeLogs', label: 'Diagnostik Log Real-Time', icon: Activity, adminOnly: true},
-      {id: 'dataArchiving', label: 'Arsip & Retensi Data', icon: Archive, ownerOnly: true},
+      {id: 'systemHealthDashboard', label: 'Health & Integritas', icon: ShieldCheck},
+      {id: 'systemHealth', label: 'System Health', icon: HeartPulse},
+      {id: 'dataIntegrity', label: 'Data Integrity Engine', icon: ShieldAlert},
+      {id: 'pwaOfflineSync', label: 'Sinkronisasi Offline PWA', icon: RefreshCw},
+      {id: 'realtimeLogs', label: 'Diagnostik Log Real-Time', icon: Activity},
+      {id: 'dataArchiving', label: 'Arsip & Retensi Data', icon: Archive},
     ],
   },
 ];
@@ -250,7 +249,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
           if (item.ownerOnly) return isOwner;
           if (item.adminOnly) return isAdmin;
           if (item.id === 'panduan') return true;
-          if (!profileComplete && item.id !== 'profilApotek') return false;
+          if (!profileComplete && !isOwner && item.id !== 'profilApotek') return false;
           if (item.id === 'kasir') {
             return hasFeature('kasir') || hasFeature('kasirRecent');
           }
@@ -280,7 +279,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   };
 
   const navigateTo = (id: AppPageId) => {
-    if (!profileComplete && id !== 'profilApotek' && id !== 'panduan') {
+    if (!profileComplete && !isOwner && id !== 'profilApotek' && id !== 'panduan') {
       showToast('Lengkapi Profil Apotek terlebih dahulu sebelum membuka modul lain.', 'warning');
       setActivePage('profilApotek');
     } else {

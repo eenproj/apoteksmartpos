@@ -1606,14 +1606,18 @@ function validateBackupDryRun(token, backup) {
 /** Baca ulang file backup dari Drive lalu validasi isi, checksum, dan metadata. */
 function validateBackupFile(token, fileId) {
   const session=requireSession_(token);
-  if(String(session.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat memvalidasi file backup.');
+  requireFeatureAccess_(session,['backupRestore','dataIntegrity','dataIntegrityRecovery'],'Anda tidak memiliki hak akses validasi file backup.');
+  const isOwner=!!(session.isLicenseOwner||isLicenseOwner_(session));
   const props=PropertiesService.getScriptProperties();
-  const id=String(fileId||props.getProperty('APOTEK_BACKUP_LAST_FILE_ID')||'').trim();
+  const id=String(fileId||tenantPropGet_('APOTEK_BACKUP_LAST_FILE_ID')||(isOwner?props.getProperty('APOTEK_BACKUP_LAST_FILE_ID'):'')||'').trim();
   if(!id) throw new Error('Belum ada ID backup terakhir. Jalankan Backup Sekarang ke Drive terlebih dahulu.');
   const file=DriveApp.getFileById(id);
   if(file.isTrashed()) throw new Error('File backup berada di Trash Google Drive.');
   const raw=file.getBlob().getDataAsString('UTF-8');
   let backup;try{backup=JSON.parse(raw);}catch(e){throw new Error('Isi file backup bukan JSON valid: '+String(e&&e.message||e));}
+  if(!isOwner && String(backup.spreadsheetId||'')!==String(db_().getId()||'')){
+    throw new Error('File backup bukan milik database tenant aktif Anda.');
+  }
   const v=validateBackupPayload_(backup);
   return {ok:true,fileId:id,name:file.getName(),size:file.getSize(),createdAt:file.getDateCreated().toISOString(),
     checksumValid:v.checksumValid,checksum:backup.checksum||'',counts:v.counts,plan:v.plan,totalCells:v.totalCells,totalRows:v.totalRows,
@@ -1783,13 +1787,14 @@ function verifyRestoredSheet_(sheet, columns, rows, label) {
 
 function importFullBackup(token, backup) {
   const s=requireSession_(token);
-  if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat memulihkan cadangan.');
+  requireFeatureAccess_(s,'backupRestore','Anda tidak memiliki hak akses Backup & Restore.');
+  requireFeatureAccess_(s,'backupRestoreImport','Anda tidak memiliki hak akses Restore Timpa Database dari File JSON.');
   return importFullBackupForSession_(s,backup,db_().getId());
 }
 
 /** Restore internal pada konteks tenant yang telah diverifikasi; tidak memanggil requireSession_ lagi. */
 function importFullBackupForSession_(s, backup, expectedSpreadsheetId) {
-  if(!s||String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Sesi ADMIN tidak valid untuk pemulihan.');
+  if(!s||!hasFeatureAccess_(s,'backupRestoreImport'))throw new Error('Sesi tidak memiliki hak akses Restore Timpa Database untuk pemulihan.');
   const targetSpreadsheetId=String(db_().getId()||'');
   if(!backup||!backup.spreadsheetId||String(backup.spreadsheetId)!==targetSpreadsheetId)
     throw new Error('Spreadsheet ID backup tidak cocok dengan database tenant aktif. Restore lintas tenant ditolak.');
@@ -3417,6 +3422,7 @@ function parseInventoryControlConfig_(override){
 function saveInventoryControlConfig(token, data){
   const s=requireSession_(token);
   requireFeatureAccess_(s,['stok','rencana','produk'],'Anda tidak memiliki izin mengubah parameter kontrol persediaan.');
+  requireFeatureAccess_(s,['stokKontrolPersediaan','rencana'],'Anda tidak memiliki hak akses Tab Kontrol Persediaan (ABC/ROP/Safety Stock).');
   const current=parseInventoryControlConfig_();
   const next=sanitizeInventoryControlConfig_(data||{},current);
   next.updatedAt=now_();
@@ -3454,6 +3460,7 @@ function writeInventoryControlCache_(cache, key, payload){
 function getInventoryControlAnalysis(token, options){
   const s=requireSession_(token);
   requireFeatureAccess_(s,['stok','rencana','produk'],'Anda tidak memiliki hak akses Kontrol Persediaan.');
+  requireFeatureAccess_(s,['stokKontrolPersediaan','rencana'],'Anda tidak memiliki hak akses Tab Kontrol Persediaan (ABC/ROP/Safety Stock).');
   const opts=(options&&typeof options==='object')?options:{};
   const hasOverride=Boolean(opts.configOverride&&typeof opts.configOverride==='object');
   const config=parseInventoryControlConfig_(hasOverride?opts.configOverride:null);
@@ -4617,15 +4624,20 @@ function dashboard_(s, snapshot) {
   let defaultChart = null;
   try { defaultChart = dashboardChartPayload_('monthly', 0); } catch (e) {}
 
+  const allowFinanceSummary=hasFeatureAccess_(s,'dashboardFinanceSummary');
   return {
     cards: {
-      totalSales: agg.totalSales, totalSalesCurrentWeek:agg.totalSalesCurrentWeek,
-      totalSalesPreviousWeek:agg.totalSalesPreviousWeek, totalPurch: agg.totalPurch,
-      totalReturSales: agg.totalReturSales, totalReturPurch: agg.totalReturPurch,
-      totalJenis, totalProduk: totalStock, profit: agg.profit,
+      totalSales: allowFinanceSummary ? agg.totalSales : 0,
+      totalSalesCurrentWeek: allowFinanceSummary ? agg.totalSalesCurrentWeek : 0,
+      totalSalesPreviousWeek: allowFinanceSummary ? agg.totalSalesPreviousWeek : 0,
+      totalPurch: allowFinanceSummary ? agg.totalPurch : 0,
+      totalReturSales: allowFinanceSummary ? agg.totalReturSales : 0,
+      totalReturPurch: allowFinanceSummary ? agg.totalReturPurch : 0,
+      totalJenis, totalProduk: totalStock,
+      profit: allowFinanceSummary ? agg.profit : 0,
       negative, near, expired
     },
-    trend: agg.trend, topProducts, topCustomers, defaultChart
+    trend: allowFinanceSummary ? agg.trend : null, topProducts, topCustomers: allowFinanceSummary ? topCustomers : [], defaultChart
   };
 }
 
@@ -5994,6 +6006,7 @@ function getMyLicenseInfo(token){
   const session=requireSession_(token);
   if(String(session.role||'').toUpperCase()!=='ADMIN'||isLicenseOwner_(session))
     throw new Error('Informasi ini hanya tersedia untuk Admin non-pemilik skrip.');
+  requireFeatureAccess_(session,['usersRbacManage','users'],'Anda tidak memiliki hak akses Manajemen Pengguna & Lisensi Delegasi.');
   const email=normalizeLicenseEmail_(session.email);
   const registry=centralLicenseSnapshot_();
   const matches=registry.byEmail.get(email)||[];
@@ -6063,6 +6076,7 @@ function listMyDelegatedUsers(token){
   const session=requireSession_(token);
   if(String(session.role||'').toUpperCase()!=='ADMIN'||isLicenseOwner_(session))
     throw new Error('Fitur ini hanya untuk Admin pengguna non-pemilik skrip.');
+  requireFeatureAccess_(session,'usersRbacManage','Anda tidak memiliki hak akses delegasi pengguna.');
 
   // Satu pembacaan registry pusat dan satu pembacaan USERS tenant.
   const registry=centralLicenseSnapshot_();
@@ -6101,6 +6115,7 @@ function listMyDelegatedUsers(token){
 function setDelegatedLicenseStatus(token,id,status){
   const s=requireSession_(token);
   if(String(s.role||'').toUpperCase()!=='ADMIN'||isLicenseOwner_(s))throw new Error('Akses ditolak.');
+  requireFeatureAccess_(s,'usersRbacManage','Anda tidak memiliki hak akses mengelola status delegasi pengguna.');
   id=String(id||'').trim();
   status=String(status||'').toUpperCase();
   if(!id)throw new Error('ID lisensi tidak valid.');
@@ -6258,9 +6273,30 @@ function checkPermission_(s,p){if(!permissions_(s.role,s.tenantCode,!!(s.isLicen
 
 /* ===================== MANAJEMEN AKSES FITUR ===================== */
 const ACCESS_FEATURES = {
-  dashboard:'Dashboard', produk:'Master Produk', kategori:'Master Kategori', satuan:'Master Satuan', rak:'Master Rak', supplier:'Master Supplier',
-  users:'Manajemen Pengguna', rencana:'Rencana Pembelian', pesanan:'Pesanan Pembelian', pembelian:'Faktur Pembelian', returBeli:'Retur Pembelian',
-  kasir:'Menu Kasir (Transaksi)', kasirRecent:'Kasir — Kartu Transaksi Terbaru (Lihat Saja)', kasirRecentActions:'Aksi Detail & Cetak Ulang — Kartu Transaksi Terbaru', salesDetailAction:'Tombol Detail — Daftar Penjualan', salesKebabAction:'Menu Kebab — Daftar Penjualan', kasirSaleNotify:'Notifikasi Penjualan Real-time (Gudang)', penjualan:'Daftar Penjualan', returJual:'Retur Penjualan', stok:'Daftar Produk', opname:'Stok Opname', stokKebabAction:'Menu Kebab — Daftar Produk/Stok', kartuStok:'Buku Kartu Stok Mutasi Obat', kartuStokKebabAction:'Menu Kebab — Buku Kartu Stok Mutasi Obat',
+  dashboard:'Dashboard',
+  dashboardFilterRentang:'Dashboard — Filter Rentang Tanggal Cepat',
+  dashboardFinanceSummary:'Dashboard — Ringkasan Omzet, Pembelian & Laba',
+  produk:'Master Produk',
+  produkImportExport:'Master Produk — Template, Impor Excel & Ekspor CSV/XLSX',
+  kategori:'Master Kategori', satuan:'Master Satuan', rak:'Master Rak', supplier:'Master Supplier',
+  users:'Manajemen Pengguna',
+  usersRbacManage:'Pengguna — Pengaturan Hak Akses Peran (RBAC) & Delegasi',
+  rencana:'Rencana Pembelian', pesanan:'Pesanan Pembelian', pembelian:'Faktur Pembelian', returBeli:'Retur Pembelian',
+  kasir:'Menu Kasir (Transaksi)',
+  kasirDiskonManual:'Kasir — Ubah Diskon & Pajak Transaksi',
+  kasirRecent:'Kasir — Kartu Transaksi Terbaru (Lihat Saja)',
+  kasirRecentActions:'Aksi Detail & Cetak Ulang — Kartu Transaksi Terbaru',
+  salesDetailAction:'Tombol Detail — Daftar Penjualan',
+  salesKebabAction:'Menu Kebab — Daftar Penjualan',
+  kasirSaleNotify:'Notifikasi Penjualan Real-time (Gudang)',
+  penjualan:'Daftar Penjualan', returJual:'Retur Penjualan',
+  stok:'Daftar Produk',
+  stokKontrolPersediaan:'Persediaan — Tab Kontrol Persediaan (ABC/ROP/Safety Stock)',
+  stokMutasiRingkas:'Persediaan — Tab Ringkasan Mutasi Harian/Bulanan',
+  opname:'Stok Opname',
+  stokKebabAction:'Menu Kebab — Daftar Produk/Stok',
+  kartuStok:'Buku Kartu Stok Mutasi Obat',
+  kartuStokKebabAction:'Menu Kebab — Buku Kartu Stok Mutasi Obat',
   laporan:'Laporan & Kartu Stok',
   reportKartuStok:'Laporan Kartu Stok',
   reportLabaRugi:'Laporan Keuangan (Laba-Rugi)',
@@ -6271,7 +6307,30 @@ const ACCESS_FEATURES = {
   reportStokKadaluarsa:'Laporan Stok Kadaluarsa',
   reportRetur:'Laporan Retur',
   reportPriceHistory:'Laporan Riwayat Harga (Price History Report)',
-  profilApotek:'Profil Apotek', pengaturan:'Pajak & Diskon', backupRestore:'Backup & Restore', printerStruk:'Printer & Struk', auditLog:'Aktivitas Log'
+  profilApotek:'Profil Apotek', pengaturan:'Pajak & Diskon',
+  backupRestore:'Backup & Restore',
+  backupRestoreImport:'Backup & Restore — Restore Timpa Database dari File JSON',
+  printerStruk:'Printer & Struk',
+  auditLog:'Aktivitas Log',
+  auditLogRetention:'Audit Log — Tab Retensi, Cadangan & Pemulihan',
+  systemHealthDashboard:'Health Center — Dashboard Ringkasan',
+  systemHealthRunFullScan:'Health Center — Jalankan Pemeriksaan Menyeluruh',
+  systemHealth:'Health Center — Monitor System Health DB',
+  systemHealthHistory:'Health Center — Riwayat Eksekusi System Health',
+  dataIntegrity:'Health Center — Data Integrity Engine',
+  dataIntegrityScan:'Integrity Engine — Tab 01 Integrity Scan',
+  dataIntegrityDiagnosis:'Integrity Engine — Tab 02 Diagnosis & Repair',
+  dataIntegrityStockRecon:'Integrity Engine — Tab 03 Rekonsiliasi Stok',
+  dataIntegrityRecovery:'Integrity Engine — Tab 04 Backup & Recovery Engine',
+  dataIntegrityPrevention:'Integrity Engine — Tab 05 Prevention & Stress Test',
+  pwaOfflineSync:'Health Center — Sinkronisasi Offline PWA',
+  pwaOfflineDiagnostics:'Offline PWA — Uji Koneksi, Service Worker & Cache API',
+  pwaOfflineQueueActions:'Offline PWA — Kelola & Sinkronkan Antrean Offline',
+  realtimeLogs:'Health Center — Diagnostik Log Real-Time',
+  realtimeLogsExport:'Log Real-Time — Ekspor Log Diagnostik (.json)',
+  dataArchiving:'Health Center — Arsip & Retensi Data',
+  dataArchivingSettings:'Arsip Data — Ubah Pengaturan Retensi & Jadwal',
+  dataArchivingExecute:'Arsip Data — Eksekusi Pengarsipan Manual'
 };
 function tenantModulesSheet_(){
   const ss=tenantRegistry_().ss;
@@ -6373,21 +6432,34 @@ function defaultFeatureAccess_(){
   const config={
     ADMIN:all,
     APOTEKER:[
-      'dashboard','kasir','kasirRecentActions','penjualan','salesDetailAction','salesKebabAction','returJual',
-      'stok','stokKebabAction','opname','kartuStok','kartuStokKebabAction',
+      'dashboard','dashboardFilterRentang','dashboardFinanceSummary',
+      'kasir','kasirDiskonManual','kasirRecentActions','penjualan','salesDetailAction','salesKebabAction','returJual',
+      'stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas','opname','kartuStok','kartuStokKebabAction',
       'rencana','pesanan','pembelian','returBeli',
-      'produk','kategori','satuan','rak','supplier',
+      'produk','produkImportExport','kategori','satuan','rak','supplier',
       'laporan',...reportKeys,'profilApotek','printerStruk'
     ],
-    KASIR:['dashboard','kasir','penjualan','returJual','stok','stokKebabAction','kartuStok','kartuStokKebabAction','profilApotek','kasirRecentActions','salesDetailAction','salesKebabAction'],
-    PEMBELIAN:['dashboard','produk','kategori','satuan','rak','supplier','rencana','pesanan','pembelian','returBeli','stok','stokKebabAction','kartuStok','kartuStokKebabAction','profilApotek'],
-    GUDANG:['dashboard','produk','kategori','satuan','rak','supplier','stok','stokKebabAction','opname','kartuStok','kartuStokKebabAction','profilApotek','kasirRecent','kasirSaleNotify']
+    KASIR:[
+      'dashboard','dashboardFilterRentang','dashboardFinanceSummary',
+      'kasir','kasirDiskonManual','penjualan','returJual','stok','stokKebabAction','stokMutasiRingkas',
+      'kartuStok','kartuStokKebabAction','profilApotek','kasirRecentActions','salesDetailAction','salesKebabAction'
+    ],
+    PEMBELIAN:[
+      'dashboard','dashboardFilterRentang','dashboardFinanceSummary',
+      'produk','produkImportExport','kategori','satuan','rak','supplier','rencana','pesanan','pembelian','returBeli',
+      'stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas','kartuStok','kartuStokKebabAction','profilApotek'
+    ],
+    GUDANG:[
+      'dashboard','dashboardFinanceSummary',
+      'produk','produkImportExport','kategori','satuan','rak','supplier','stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas',
+      'opname','kartuStok','kartuStokKebabAction','profilApotek','kasirRecent','kasirSaleNotify'
+    ]
   };
   ['KASIR','PEMBELIAN','GUDANG'].forEach(role=>{if(config[role].includes('laporan'))reportKeys.forEach(k=>config[role].push(k));});
   return config;
 }
 function migrateFeatureAccessV2_(){
-  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='7')return;
+  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='8')return;
   let saved={};
   try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
   const defaults=defaultFeatureAccess_();
@@ -6419,8 +6491,24 @@ function migrateFeatureAccessV2_(){
   if(!Array.isArray(saved.KASIR))saved.KASIR=defaults.KASIR.slice();
   if(!Array.isArray(saved.PEMBELIAN))saved.PEMBELIAN=defaults.PEMBELIAN.slice();
   if(!Array.isArray(saved.GUDANG))saved.GUDANG=defaults.GUDANG.slice();
+  if(ver<8){
+    ['APOTEKER','KASIR','PEMBELIAN','GUDANG'].forEach(role=>{
+      const list=saved[role];
+      const ensure=k=>{if(!list.includes(k))list.push(k);};
+      if(list.includes('dashboard')){
+        ensure('dashboardFinanceSummary');
+        if(role!=='GUDANG')ensure('dashboardFilterRentang');
+      }
+      if(list.includes('kasir'))ensure('kasirDiskonManual');
+      if(list.includes('stok')||list.includes('kartuStok')){
+        ensure('stokMutasiRingkas');
+        if(role!=='KASIR')ensure('stokKontrolPersediaan');
+      }
+      if(list.includes('produk'))ensure('produkImportExport');
+    });
+  }
   setSetting_('ACCESS_FEATURES',JSON.stringify(saved));
-  setSetting_('ACCESS_FEATURES_VERSION','7');
+  setSetting_('ACCESS_FEATURES_VERSION','8');
 }
 function getRoleFeatureSet_(role){
   const r=String(role||'').toUpperCase();
@@ -6470,6 +6558,7 @@ function getMyFeatureAccess(token){
 function getFeatureAccess(token){
   const s=requireSession_(token);migrateFeatureAccessV2_();
   if(String(s.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat mengatur akses fitur.');
+  requireFeatureAccess_(s,['usersRbacManage','users'],'Anda tidak memiliki hak akses pengaturan RBAC.');
   const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
   const policy=resolveTenantModulePolicy_(s.tenantCode);
   const tenantAllowed=getTenantAllowedFeatureSet_(s.tenantCode,isOwner);
@@ -6497,6 +6586,7 @@ function getFeatureAccess(token){
 function saveFeatureAccess(token, config){
   const s=requireSession_(token);
   if(String(s.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat mengatur akses fitur.');
+  requireFeatureAccess_(s,'usersRbacManage','Anda tidak memiliki hak akses mengubah pengaturan RBAC peran.');
   const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
   const tenantAllowed=getTenantAllowedFeatureSet_(s.tenantCode,isOwner);
   let existing={};
@@ -6512,7 +6602,7 @@ function saveFeatureAccess(token, config){
     out[role]=Array.from(new Set(filteredIncoming.concat(preservedHidden)));
   });
   setSetting_('ACCESS_FEATURES',JSON.stringify(out));
-  setSetting_('ACCESS_FEATURES_VERSION','7');
+  setSetting_('ACCESS_FEATURES_VERSION','8');
   nextDataRevision_();
   log_(s,'UBAH_AKSES_FITUR','KONFIGURASI',JSON.stringify({roles:Object.keys(out).filter(r=>r!=='ADMIN').map(r=>({role:r,jumlahFitur:out[r].length}))}));
   return {ok:true,roles:out};
@@ -7008,7 +7098,8 @@ function getAuditLogs(token, limit) {
 const AUDIT_RETENTION_OPTIONS_ = [3,7,30,90,180,365,1095];
 function requireAuditAdmin_(token){
   const s=requireSession_(token);
-  if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat mengelola Audit Log.');
+  requireFeatureAccess_(s,'auditLog','Anda tidak memiliki hak akses Aktivitas Log.');
+  requireFeatureAccess_(s,'auditLogRetention','Anda tidak memiliki hak akses Tab Retensi, Cadangan & Pemulihan Audit Log.');
   return s;
 }
 function auditDateValue_(v){
@@ -7750,6 +7841,7 @@ function getStockCard(token,pid,from,to){
 function getStockMutationSummary(token, periodMode, refDate, pid) {
   const s = requireSession_(token);
   requireFeatureAccess_(s, ['kartuStok', 'stok', 'reportKartuStok'], 'Akses ringkasan mutasi stok ditolak.');
+  requireFeatureAccess_(s, ['stokMutasiRingkas', 'kartuStok', 'reportKartuStok'], 'Akses Tab Ringkasan Mutasi Stok ditolak.');
   const mode = String(periodMode || 'daily').toLowerCase() === 'monthly' ? 'monthly' : 'daily';
   const tz = Session.getScriptTimeZone() || 'Asia/Jakarta';
   const todayIso = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
@@ -9110,14 +9202,16 @@ function recoverStaleTransactionFromWal(token,tenantCode,journalId){
 }
 
 function getTransactionWalReport(token,tenantCode,limit){
- const ctx=integrityOwnerContext_(token,tenantCode),p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
+ const ctx=integrityScopedContext_(token,tenantCode,['dataIntegrity','dataIntegrityDiagnosis','dataIntegrityRecovery','systemHealth']);
+ const p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
  try{activateTenant_(ctx.tenant);const sh=transactionWalSheets_().index,last=sh.getLastRow();if(last<2)return {tenantCode:ctx.tenant.code,total:0,prepared:0,committed:0,recoveryRequired:0,rolledBack:0,rows:[]};
   const vals=sh.getRange(2,1,last-1,TX_WAL_INDEX_HEADERS_.length).getValues(),rows=vals.slice(-Math.min(300,Math.max(1,Number(limit)||100))).reverse().map(r=>({journalId:r[0],tenantCode:r[1],createdAt:r[2],updatedAt:r[3],jenis:r[4],referensi:r[5],idempotencyKey:r[6],spreadsheetId:r[7],snapshotHash:r[8],chunkCount:r[9],status:r[10],summary:r[11]}));
   return {tenantCode:ctx.tenant.code,total:vals.length,prepared:vals.filter(r=>r[10]==='PREPARED').length,committed:vals.filter(r=>r[10]==='COMMITTED').length,recoveryRequired:vals.filter(r=>r[10]==='RECOVERY_REQUIRED').length,rolledBack:vals.filter(r=>r[10]==='ROLLED_BACK').length,rows};
  }finally{if(p){_ACTIVE_TENANT=p;_DB_CONNECTION=pdb;_SETTINGS_LOOKUP=ps;}else activateDefaultTenantForMaintenance_();}
 }
 function verifyTransactionWalSnapshot(token,tenantCode,journalId){
- const ctx=integrityOwnerContext_(token,tenantCode),p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
+ const ctx=integrityScopedContext_(token,tenantCode,['dataIntegrity','dataIntegrityDiagnosis','dataIntegrityRecovery','systemHealth']);
+ const p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
  try{activateTenant_(ctx.tenant);const read=transactionWalRead_(String(journalId||''));if(read.snapshot.tenantCode!==ctx.tenant.code||read.snapshot.spreadsheetId!==db_().getId())throw new Error('Tenant atau Spreadsheet snapshot WAL tidak cocok.');
   return {ok:true,journalId:String(journalId),tenantCode:ctx.tenant.code,hash:read.hash,schemaVersion:read.snapshot.schemaVersion,summary:read.snapshot.summary,sheets:read.snapshot.sheets.map(s=>({name:s.name,lastRow:s.lastRow,lastColumn:s.lastColumn,capturedRows:s.rows.length,captureMode:s.captureMode}))};
  }finally{if(p){_ACTIVE_TENANT=p;_DB_CONNECTION=pdb;_SETTINGS_LOOKUP=ps;}else activateDefaultTenantForMaintenance_();}
@@ -9376,7 +9470,7 @@ function postTransactionIntegrityValidation_(kind,reference,result,journalId){
  return out;
 }
 function getPostTransactionIntegrityReport(token,limit){
- const s=requireSession_(token);if(!['ADMIN','PEMILIK'].includes(String(s.role||'').toUpperCase()))throw new Error('Hanya Admin yang dapat melihat hasil validasi pascatransaksi.');
+ const s=requireSession_(token);requireFeatureAccess_(s,['dataIntegrity','dataIntegrityDiagnosis','dataIntegrityStockRecon','systemHealth'],'Anda tidak memiliki hak akses melihat hasil validasi pascatransaksi.');
  const sh=db_().getSheetByName('POST_TX_INTEGRITY_LOG');if(!sh||sh.getLastRow()<2)return {total:0,pass:0,fail:0,rows:[]};
  const vals=sh.getRange(2,1,sh.getLastRow()-1,POST_TX_INTEGRITY_HEADERS_.length).getValues(),rows=vals.map(r=>({id:r[0],timestamp:r[1],tenantCode:r[2],jenis:r[3],referensi:r[4],status:r[5],checkedItems:r[6],findings:r[7],durationMs:r[8],details:r[9]})).reverse();
  return {total:rows.length,pass:rows.filter(x=>x.status==='PASS').length,fail:rows.filter(x=>x.status==='FAIL').length,rows:rows.slice(0,Math.max(1,Math.min(200,Number(limit)||30)))};
@@ -9471,8 +9565,7 @@ function txFail_(id,error){
 }
 function getTransactionIntegrityReport(token,limit){
   const s=requireSession_(token);
-  if(!['ADMIN','PEMILIK'].includes(String(s.role||'').toUpperCase()))
-    throw new Error('Hanya Admin yang dapat melihat rekonsiliasi transaksi.');
+  requireFeatureAccess_(s,['dataIntegrity','dataIntegrityScan','dataIntegrityDiagnosis','dataIntegrityStockRecon','systemHealth'],'Anda tidak memiliki hak akses rekonsiliasi transaksi.');
   const sh=txJournalSheet_(),last=sh.getLastRow();
   if(last<2)return {total:0,committed:0,partial:[],recent:[]};
   // Satu pembacaan array; hitung status sekaligus tanpa filter berulang.
@@ -9491,8 +9584,7 @@ function getTransactionIntegrityReport(token,limit){
 }
 function reconcileTransactionIntegrity(token,offset,pageSize){
   const s=requireSession_(token);
-  if(!['ADMIN','PEMILIK'].includes(String(s.role||'').toUpperCase()))
-    throw new Error('Hanya Admin yang dapat menjalankan rekonsiliasi.');
+  requireFeatureAccess_(s,['dataIntegrity','dataIntegrityScan','dataIntegrityDiagnosis','dataIntegrityStockRecon','systemHealth'],'Anda tidak memiliki hak akses menjalankan rekonsiliasi.');
   const report=getTransactionIntegrityReport(token,0),checks=[];
   const start=Math.max(0,Math.floor(Number(offset)||0));
   const size=Math.max(1,Math.min(250,Math.floor(Number(pageSize)||100)));
@@ -9622,9 +9714,7 @@ function runAutomaticBackupNow(token){const s=requireSession_(token);if(String(s
 function getBackupStatus(token){const s=requireSession_(token);requireFeatureAccess_(s,'backupRestore','Anda tidak memiliki hak akses status backup.');let folderName='';try{folderName=getApotekStorageFolder_().getName();}catch(e){}return {lastSuccess:tenantPropGet_('APOTEK_BACKUP_LAST_OK')||'',lastError:tenantPropGet_('APOTEK_BACKUP_LAST_ERROR')||'',lastDurationMs:Number(tenantPropGet_('APOTEK_BACKUP_LAST_DURATION_MS')||0),folderConfigured:!!tenantPropGet_(APP.DB_FOLDER_PROP),folderName:folderName,scheduled:ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='scheduledAutoBackup'),tenantCode:_ACTIVE_TENANT&&_ACTIVE_TENANT.code||''};}
 function runTahap4DReadOnlyStressTest(token, iterations) {
   const session = requireSession_(token);
-  if (String(session.role || '').toUpperCase() !== 'ADMIN') {
-    throw new Error('Hanya ADMIN yang dapat menjalankan Read-only Stress Test.');
-  }
+  requireFeatureAccess_(session,['systemHealthDashboard','systemHealthRunFullScan','systemHealth','dataIntegrity','dataIntegrityPrevention'],'Anda tidak memiliki hak akses Read-only Stress Test.');
 
   const requested = Number(iterations);
   const totalIterations = Math.max(1, Math.min(10,
@@ -9757,13 +9847,15 @@ function runTahap4DReadOnlyStressTest(token, iterations) {
 }
 
 function getSpreadsheetHealth(token){
- const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat melihat kapasitas database.');
+ const s=requireSession_(token);
+ requireFeatureAccess_(s,['systemHealthDashboard','systemHealth','dataIntegrity','dataIntegrityPrevention'],'Anda tidak memiliki hak akses melihat kapasitas database.');
  const ss=db_(),file=DriveApp.getFileById(ss.getId()),sheets=ss.getSheets().map(sh=>({name:sh.getName(),rows:sh.getLastRow(),columns:sh.getLastColumn(),cells:sh.getLastRow()*sh.getLastColumn()}));
  const totalRows=sheets.reduce((n,x)=>n+x.rows,0),totalCells=sheets.reduce((n,x)=>n+x.cells,0),bytes=file.getSize();
  return {spreadsheetId:ss.getId(),name:ss.getName(),sizeBytes:bytes,sizeMB:Math.round(bytes/1048576*100)/100,totalRows,totalCells,sheets,limits:{spreadsheetCells:10000000,appsScriptExecutionSeconds:360,triggerCount:ScriptApp.getProjectTriggers().length,notes:'Batas kuota harian layanan bergantung jenis akun Google dan tidak dapat dibaca langsung melalui Apps Script.'},cellUsagePct:Math.round(totalCells/10000000*10000)/100,alerts:[...(totalCells>8000000?['Jumlah sel mendekati batas Spreadsheet 10 juta.']:[]),...(bytes>80*1024*1024?['Ukuran file Spreadsheet besar; evaluasi arsip transaksi lama.']:[])]};
 }
 function getBatchStockIntegrity(token){
- const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat menjalankan pemeriksaan integritas stok.');
+ const s=requireSession_(token);
+ requireFeatureAccess_(s,['systemHealthDashboard','systemHealth','dataIntegrity','dataIntegrityScan','dataIntegrityStockRecon'],'Anda tidak memiliki hak akses pemeriksaan integritas stok.');
  const batches=rows_(APP.SHEETS.BATCH),cards=rows_(APP.SHEETS.KARTU_STOK),batchMap={},cardMap={};
  batches.forEach(b=>{const k=String(b.ProdukID||'')+'|'+String(b.NoBatch||'');batchMap[k]=(batchMap[k]||0)+num_(b.Qty);});
  cards.forEach(c=>{const k=String(c.ProdukID||'')+'|'+String(c.NoBatch||'');cardMap[k]=(cardMap[k]||0)+num_(c.QtyMasuk)-num_(c.QtyKeluar);});
@@ -9818,8 +9910,11 @@ function _ucPerfOriginal_saveSale(token, data) {
   const items = Array.isArray(data.items) ? data.items : [];
   if (!items.length) throw new Error('Minimal satu produk.');
 
-  const taxPct = Math.max(0, Math.min(100, data.taxPercent !== undefined ? num_(data.taxPercent) : num_(getSetting_('TAX_PERCENT'))));
-  const discPct = Math.max(0, Math.min(100, data.discountPercent !== undefined ? num_(data.discountPercent) : num_(getSetting_('DEFAULT_DISCOUNT'))));
+  const canManualDisc=hasFeatureAccess_(s,'kasirDiskonManual');
+  const defaultTaxPct=Math.max(0,Math.min(100,num_(getSetting_('TAX_PERCENT'))));
+  const defaultDiscPct=Math.max(0,Math.min(100,num_(getSetting_('DEFAULT_DISCOUNT'))));
+  const taxPct=canManualDisc?Math.max(0,Math.min(100,data.taxPercent!==undefined?num_(data.taxPercent):defaultTaxPct)):defaultTaxPct;
+  const discPct=canManualDisc?Math.max(0,Math.min(100,data.discountPercent!==undefined?num_(data.discountPercent):defaultDiscPct)):defaultDiscPct;
   const customer = String(data.customer || 'Umum').trim() || 'Umum';
   const paymentRaw = String(data.metodePembayaran || 'Cash').trim().toLowerCase();
   const metodePembayaran = paymentRaw === 'transfer' ? 'Transfer' :
@@ -10839,7 +10934,9 @@ function importCell_(record,keys){
 
 /** Pemeriksaan awal impor tanpa mengubah database. */
 function previewProductTemplateImport(token,records){
-  const s=requireSession_(token);requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
+  requireFeatureAccess_(s,'produkImportExport','Anda tidak memiliki hak akses Impor/Ekspor Master Produk.');
   if(!Array.isArray(records)||!records.length)throw new Error('Data Excel kosong.');
   const masters={
     kategori:rows_(APP.SHEETS.KATEGORI).filter(x=>String(x.Status||'AKTIF').toUpperCase()!=='NONAKTIF'),
@@ -10863,7 +10960,9 @@ function previewProductTemplateImport(token,records){
 
 /** Membuat template Excel dengan contoh yang diambil dari master aktif; tidak mengarang master baru. */
 function downloadProductTemplate(token){
-  const s=requireSession_(token); requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
+  requireFeatureAccess_(s,'produkImportExport','Anda tidak memiliki hak akses Impor/Ekspor Master Produk.');
   const headers=['KodeProduk','Barcode','NamaProduk','Kategori','Satuan','JenisObat','HargaBeli','HargaJual','SifatHarga','StokMinimal','Rak','Status'];
   const categories=listMaster_(APP.SHEETS.KATEGORI),units=listMaster_(APP.SHEETS.SATUAN),racks=listMaster_(APP.SHEETS.RAK);
   const sample=[['OBT001','899000000001','Contoh Paracetamol 500 mg',categories[0]?.Nama||'',units[0]?.Nama||'','Bebas',1500,2500,'FLEKSIBEL',10,racks[0]?.Nama||'','AKTIF']];
@@ -10890,7 +10989,9 @@ function downloadProductTemplate(token){
 
 /** Impor produk; master baru hanya dibuat bila pengguna menyetujui createMissingMasters. */
 function uploadProductTemplate(token,records,options){
-  const s=requireSession_(token);requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,'produk','Anda tidak memiliki hak akses Master Produk.');
+  requireFeatureAccess_(s,'produkImportExport','Anda tidak memiliki hak akses Impor/Ekspor Master Produk.');
   if(!Array.isArray(records)||!records.length)throw new Error('Data Excel kosong.');
   options=options||{};
   const createMissing=options.createMissingMasters===true;
@@ -11024,7 +11125,8 @@ function getDataArchiveStatusForActiveTenant_(){
   return {enabled:archiveProp_('ENABLED')==='true',retentionDays:days,scheduled:ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='scheduledDataArchive'),lastRun:archiveProp_('LAST_RUN')||'',lastResult:archiveProp_('LAST_RESULT')||'',sources};
 }
 function getDataArchiveStatus(token){
-  const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat mengelola Data Archiving.');
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,'dataArchiving','Anda tidak memiliki hak akses Arsip & Retensi Data.');
   return getDataArchiveStatusForActiveTenant_();
 }
 function syncDataArchiveTrigger_(){
@@ -11052,14 +11154,18 @@ function saveDataArchiveSettingsForActiveTenant_(s,days,enabled){
   return getDataArchiveStatusForActiveTenant_();
 }
 function saveDataArchiveSettings(token, days, enabled){
-  const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat mengubah pengaturan arsip.');
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,'dataArchiving','Anda tidak memiliki hak akses Arsip & Retensi Data.');
+  requireFeatureAccess_(s,'dataArchivingSettings','Anda tidak memiliki hak akses mengubah pengaturan retensi arsip.');
   return saveDataArchiveSettingsForActiveTenant_(s,days,enabled);
 }
 function scheduledDataArchive(){
   const out=[];activeTenants_().forEach(t=>{activateTenant_(t);if(archiveProp_('ENABLED')!=='true'){out.push({tenantCode:t.code,ok:true,skipped:true});return;}try{out.push({tenantCode:t.code,...processDataArchive_('SCHEDULER')});}catch(e){out.push({tenantCode:t.code,ok:false,error:String(e&&e.message||e)});}});return {ok:out.every(x=>x.ok!==false),results:out};
 }
 function runDataArchiveNow(token){
-  const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat menjalankan pengarsipan.');
+  const s=requireSession_(token);
+  requireFeatureAccess_(s,'dataArchiving','Anda tidak memiliki hak akses Arsip & Retensi Data.');
+  requireFeatureAccess_(s,'dataArchivingExecute','Anda tidak memiliki hak akses menjalankan pengarsipan manual.');
   const result=processDataArchive_('MANUAL');
   log_(s,'DATA_ARCHIVING_MANUAL','BACKUP',JSON.stringify(result).slice(0,4500));
   return result;
@@ -11837,12 +11943,16 @@ function installPitrAutomation(token,retention){
 
 function getPitrStatus(token){
   const s=requireSession_(token);
-  if(String(s.role||'').toUpperCase()!=='ADMIN'||!isLicenseOwner_(s))
-    throw new Error('Hanya Admin Pemilik Skrip yang dapat melihat status PITR lintas tenant.');
+  const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
+  if(!isOwner){
+    requireFeatureAccess_(s,['dataIntegrity','dataIntegrityRecovery','systemHealth','systemHealthDashboard'],'Anda tidak memiliki hak akses melihat status PITR.');
+  }
   const triggers=ScriptApp.getProjectTriggers();
   const installed=triggers.some(t=>t.getHandlerFunction()===PITR_HANDLER_);
   const keep=Number(PropertiesService.getScriptProperties().getProperty('APOTEK_PITR_RETENTION')||PITR_RETENTION_DEFAULT_);
-  const tenants=activeTenants_().map(t=>{
+  const ownCode=String(s.tenantCode||'DEFAULT').trim().toUpperCase();
+  const targetTenants=isOwner?activeTenants_():activeTenants_().filter(t=>String(t.code||'').trim().toUpperCase()===ownCode);
+  const tenants=targetTenants.map(t=>{
     const prev=_ACTIVE_TENANT;let result;
     try{
       activateTenant_(t);
@@ -11964,7 +12074,7 @@ function flushDeferredRecoveryAudit_(){
  }catch(e){}
 }
 function getIntegrityRecoveryAudit(token,tenantCode,limit){
- const ctx=integrityOwnerContext_(token,tenantCode),p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
+ const ctx=integrityScopedContext_(token,tenantCode,['dataIntegrity','dataIntegrityRecovery','dataIntegrityDiagnosis','systemHealth']),p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
  try{activateTenant_(ctx.tenant);const sh=db_().getSheetByName(INTEGRITY_RECOVERY_AUDIT_SHEET_);
   if(!sh||sh.getLastRow()<2)return {tenantCode:ctx.tenant.code,total:0,rows:[]};
   const n=Math.min(300,Math.max(1,Number(limit)||100)),start=Math.max(2,sh.getLastRow()-n+1);
@@ -11973,7 +12083,7 @@ function getIntegrityRecoveryAudit(token,tenantCode,limit){
  }finally{if(p){_ACTIVE_TENANT=p;_DB_CONNECTION=pdb;_SETTINGS_LOOKUP=ps;}else activateDefaultTenantForMaintenance_();}
 }
 function getTransactionRecoveryQueue(token,tenantCode,limit){
- const ctx=integrityOwnerContext_(token,tenantCode),p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
+ const ctx=integrityScopedContext_(token,tenantCode,['dataIntegrity','dataIntegrityRecovery','dataIntegrityDiagnosis','dataIntegrityStockRecon','systemHealth']),p=_ACTIVE_TENANT,pdb=_DB_CONNECTION,ps=_SETTINGS_LOOKUP;
  try{activateTenant_(ctx.tenant);const sh=txJournalSheet_(),last=sh.getLastRow();if(last<2)return {tenantCode:ctx.tenant.code,total:0,rows:[]};
   const vals=sh.getRange(2,1,last-1,TX_JOURNAL_HEADERS_.length).getValues(),rows=[];
   vals.forEach(r=>{const status=String(r[5]||'').toUpperCase();if(status==='PARTIAL'||status==='PREPARED')rows.push({journalId:r[0],jenis:r[2],referensi:r[3],status,tahap:r[6],startedAt:r[7],finishedAt:r[8],actor:r[9],result:r[10],error:r[11],recoveryMode:'MANUAL_DIAGNOSIS_REQUIRED'});});
@@ -11999,6 +12109,25 @@ function integrityOwnerContext_(token, tenantCode) {
   const tenant = activeTenants_().find(t => String(t.code || '').toUpperCase() === String(tenantCode || '').trim().toUpperCase());
   if (!tenant) throw new Error('Tenant tidak ditemukan atau tidak aktif.');
   return {session:s, tenant:tenant};
+}
+function integrityScopedContext_(token, tenantCode, featureOrList) {
+  const s = requireSession_(token);
+  const isOwner = !!(s.isLicenseOwner || isLicenseOwner_(s));
+  const ownCode = String(s.tenantCode || 'DEFAULT').trim().toUpperCase();
+  const reqCode = String(tenantCode || '').trim().toUpperCase();
+  if (isOwner) {
+    const targetCode = reqCode || ownCode;
+    const tenant = activeTenants_().find(t => String(t.code || '').toUpperCase() === targetCode);
+    if (!tenant) throw new Error('Tenant tidak ditemukan atau tidak aktif.');
+    return {session: s, tenant: tenant, isOwner: true};
+  }
+  requireFeatureAccess_(s, featureOrList || 'dataIntegrity', 'Akses System Health Center belum diaktifkan untuk akun atau tenant Anda.');
+  if (reqCode && reqCode !== ownCode) {
+    throw new Error('Akses lintas tenant ditolak. Anda hanya dapat memeriksa tenant aktif Anda (' + ownCode + ').');
+  }
+  const tenant = activeTenants_().find(t => String(t.code || '').toUpperCase() === ownCode);
+  if (!tenant) throw new Error('Tenant aktif Anda (' + ownCode + ') tidak ditemukan.');
+  return {session: s, tenant: tenant, isOwner: false};
 }
 function integrityRepairLogSheet_() {
   const ss = db_();
@@ -12538,7 +12667,7 @@ function rollbackIntegrityRepairPlan(token,tenantCode,planId,confirmation,expect
 }
 
 function getIntegrityRepairHistory(token, tenantCode, limit) {
-  const ctx=integrityOwnerContext_(token,tenantCode),previous=_ACTIVE_TENANT,previousDb=_DB_CONNECTION,previousSettings=_SETTINGS_LOOKUP;
+  const ctx=integrityScopedContext_(token,tenantCode,['dataIntegrity','dataIntegrityDiagnosis','systemHealth']),previous=_ACTIVE_TENANT,previousDb=_DB_CONNECTION,previousSettings=_SETTINGS_LOOKUP;
   try {
     activateTenant_(ctx.tenant);
     const sh=db_().getSheetByName('INTEGRITY_REPAIR_LOG');
@@ -12721,10 +12850,41 @@ function getIntegrityRootCauseAnalysis(token,tenantCode){
 
 /* Scoped dispatcher for Integrity Diagnosis & Repair Engine. Every tenant operation switches context and restores it in finally. */
 function runIntegrityEngineTenantAction(token,tenantCodes,action,payload){
- const owner=requireLicenseOwner_(token);if(String(owner.role||'').toUpperCase()!=='ADMIN'||!isLicenseOwner_(owner))throw new Error('Hanya Admin Pemilik Skrip yang dapat menjalankan Integrity Engine.');
- const allowed=['reconcile','batch','backupStatus','backupNow','backupValidate','backupDryRun','pitrStatus','pitrBaseline','spreadsheetHealth','stressTest','stockCore','stockTransactions','stockOrphans','stockRecoveryPreview','stockSafety','postTxReport','rootCause','repairRecommendations'];if(!allowed.includes(String(action)))throw new Error('Aksi Integrity Engine tidak diizinkan.');
- const active=activeTenants_(),requested=Array.isArray(tenantCodes)?tenantCodes.map(x=>String(x||'').trim().toUpperCase()).filter(Boolean):[],selected=requested.length?active.filter(t=>requested.includes(String(t.code||'').toUpperCase())):active;
- if(requested.length&&selected.length!==new Set(requested).size)throw new Error('Tenant tidak ditemukan atau tidak aktif.');if(!selected.length)throw new Error('Tidak ada tenant aktif yang dipilih.');
+ const session=requireSession_(token);
+ const isOwner=!!(session.isLicenseOwner||isLicenseOwner_(session));
+ const allowed=['reconcile','batch','backupStatus','backupNow','backupValidate','backupDryRun','pitrStatus','pitrBaseline','spreadsheetHealth','stressTest','stockCore','stockTransactions','stockOrphans','stockRecoveryPreview','stockSafety','postTxReport','rootCause','repairRecommendations'];
+ if(!allowed.includes(String(action)))throw new Error('Aksi Integrity Engine tidak diizinkan.');
+ const ownerOnlyActions=['backupNow','pitrBaseline','stockSafety'];
+ if(!isOwner){
+   requireFeatureAccess_(session,'dataIntegrity','Anda tidak memiliki hak akses Data Integrity Engine.');
+   if(ownerOnlyActions.includes(String(action)))throw new Error('Aksi ini hanya tersedia untuk Admin Pemilik Skrip.');
+   const subGateMap={
+     reconcile:['dataIntegrityScan','dataIntegrityDiagnosis','dataIntegrityStockRecon'],
+     batch:['dataIntegrityScan','dataIntegrityStockRecon'],
+     postTxReport:['dataIntegrityDiagnosis','dataIntegrityStockRecon'],
+     rootCause:['dataIntegrityDiagnosis'],
+     repairRecommendations:['dataIntegrityDiagnosis'],
+     stockCore:['dataIntegrityStockRecon'],
+     stockTransactions:['dataIntegrityStockRecon'],
+     stockOrphans:['dataIntegrityStockRecon'],
+     stockRecoveryPreview:['dataIntegrityStockRecon'],
+     backupStatus:['dataIntegrityRecovery'],
+     backupValidate:['dataIntegrityRecovery'],
+     backupDryRun:['dataIntegrityRecovery'],
+     pitrStatus:['dataIntegrityRecovery'],
+     spreadsheetHealth:['dataIntegrityPrevention','systemHealth'],
+     stressTest:['dataIntegrityPrevention','systemHealth']
+   };
+   const gate=subGateMap[String(action)];
+   if(gate)requireFeatureAccess_(session,gate,'Sub-fitur Data Integrity Engine untuk aksi ini tidak aktif.');
+ }
+ const active=activeTenants_();
+ const ownCode=String(session.tenantCode||'DEFAULT').trim().toUpperCase();
+ const requested=Array.isArray(tenantCodes)?tenantCodes.map(x=>String(x||'').trim().toUpperCase()).filter(Boolean):[];
+ if(!isOwner && requested.some(c=>c!==ownCode))throw new Error('Akses lintas tenant ditolak. Anda hanya dapat memeriksa tenant Anda ('+ownCode+').');
+ const effectiveRequested=isOwner?requested:[ownCode];
+ const selected=effectiveRequested.length?active.filter(t=>effectiveRequested.includes(String(t.code||'').toUpperCase())):active;
+ if(effectiveRequested.length&&selected.length!==new Set(effectiveRequested).size)throw new Error('Tenant tidak ditemukan atau tidak aktif.');if(!selected.length)throw new Error('Tidak ada tenant aktif yang dipilih.');
  const previous=_ACTIVE_TENANT,previousDb=_DB_CONNECTION,previousSettings=_SETTINGS_LOOKUP,results=[];
  try{selected.forEach(t=>{let data=null,error='';try{activateTenant_(t);switch(action){
  case 'reconcile':{let offset=0,checks=[],hasMore=true,total=0;while(hasMore){const r=reconcileTransactionIntegrity(token,offset,100);if(!r||!Array.isArray(r.checks))throw new Error('Respons rekonsiliasi tidak valid.');checks.push(...r.checks);total=Number(r.totalPartial)||0;offset+=Number(r.checked)||0;hasMore=!!r.hasMore;if(hasMore&&(!r.checked||r.checked<=0))throw new Error('Pagination tidak mengalami kemajuan.');}data={checked:checks.length,totalPartial:total,issueCount:checks.length,checks:checks.slice(0,500)};break;}
@@ -12751,13 +12911,18 @@ function runIntegrityEngineTenantAction(token,tenantCodes,action,payload){
 }
 
 function runDataIntegrityCenter(token,tenantCodes){
-  const ownerSession=requireLicenseOwner_(token);
-  if(String(ownerSession.role||'').toUpperCase()!=='ADMIN' || !isLicenseOwner_(ownerSession))
-    throw new Error('Akses Integritas Data hanya untuk Owner/Admin Pemilik Skrip.');
+  const ownerSession=requireSession_(token);
+  const isOwner=!!(ownerSession.isLicenseOwner||isLicenseOwner_(ownerSession));
+  if(!isOwner){
+    requireFeatureAccess_(ownerSession,['dataIntegrity','dataIntegrityScan','systemHealthDashboard','systemHealthRunFullScan'],'Akses Integritas Data tidak aktif untuk akun/tenant Anda.');
+  }
   const started=Date.now(),all=activeTenants_();
+  const ownCode=String(ownerSession.tenantCode||'DEFAULT').trim().toUpperCase();
   const requested=Array.isArray(tenantCodes)?tenantCodes.map(x=>String(x||'').trim().toUpperCase()).filter(Boolean):[];
-  const selected=requested.length?all.filter(t=>requested.includes(String(t.code||'').toUpperCase())):all;
-  if(requested.length&&selected.length!==new Set(requested).size)throw new Error('Satu atau lebih toko/apotek tidak ditemukan atau tidak aktif.');
+  if(!isOwner && requested.some(c=>c!==ownCode))throw new Error('Akses lintas tenant ditolak. Anda hanya dapat memeriksa tenant Anda ('+ownCode+').');
+  const effectiveRequested=isOwner?requested:[ownCode];
+  const selected=effectiveRequested.length?all.filter(t=>effectiveRequested.includes(String(t.code||'').toUpperCase())):all;
+  if(effectiveRequested.length&&selected.length!==new Set(effectiveRequested).size)throw new Error('Satu atau lebih toko/apotek tidak ditemukan atau tidak aktif.');
   if(!selected.length)throw new Error('Tidak ada toko/apotek aktif yang dapat diperiksa.');
   const previous=_ACTIVE_TENANT,previousDb=_DB_CONNECTION,previousSettings=_SETTINGS_LOOKUP;
   const results=[];
@@ -12822,7 +12987,10 @@ function runDataIntegrityCenter(token,tenantCodes){
   }finally{if(previous){_ACTIVE_TENANT=previous;_DB_CONNECTION=previousDb;_SETTINGS_LOOKUP=previousSettings;}else{_ACTIVE_TENANT=null;_DB_CONNECTION=null;_SETTINGS_LOOKUP=null;}}
   const counts={PASS:0,WARNING:0,FAIL:0};results.forEach(r=>counts[r.status]=(counts[r.status]||0)+1);
   const execution={executionId:Utilities.getUuid(),startedAt:new Date(started).toISOString(),finishedAt:new Date().toISOString(),durationMs:Date.now()-started,tenantCount:results.length,counts,status:counts.FAIL?'FAIL':counts.WARNING?'WARNING':'PASS',results,readOnly:true};
-  try{activateDefaultTenantForMaintenance_();appendAuditFast_(ownerSession,'DATA_INTEGRITY_CROSS_TENANT_RUN','DATA_INTEGRITY',JSON.stringify({executionId:execution.executionId,status:execution.status,tenantCount:execution.tenantCount,counts,tenantCodes:results.map(x=>x.tenantCode),durationMs:execution.durationMs}));}catch(e){}
+  try{
+    if(isOwner)activateDefaultTenantForMaintenance_();else if(selected[0])activateTenant_(selected[0]);
+    appendAuditFast_(ownerSession,isOwner?'DATA_INTEGRITY_CROSS_TENANT_RUN':'DATA_INTEGRITY_TENANT_RUN','DATA_INTEGRITY',JSON.stringify({executionId:execution.executionId,status:execution.status,tenantCount:execution.tenantCount,counts,tenantCodes:results.map(x=>x.tenantCode),durationMs:execution.durationMs}));
+  }catch(e){}
   finally{if(previous){_ACTIVE_TENANT=previous;_DB_CONNECTION=previousDb;_SETTINGS_LOOKUP=previousSettings;}}
   return execution;
 }
@@ -12905,44 +13073,89 @@ function systemHealthTenantCheck_(tenant,token){
   return {...meta,status:systemHealthStatus_(checks),checks:checks};
 }
 function runSystemHealthCenter(token,tenantCodes){
-  const session=requireLicenseOwner_(token);
-  const started=Date.now(),all=activeTenants_(),requested=Array.isArray(tenantCodes)?tenantCodes.map(x=>String(x||'').trim().toUpperCase()).filter(Boolean):[];
-  const selected=requested.length?all.filter(t=>requested.includes(t.code)):all;
-  if(requested.length&&selected.length!==new Set(requested).size)throw new Error('Satu atau lebih tenant tidak ditemukan atau tidak aktif.');
+  const session=requireSession_(token);
+  const isOwner=!!(session.isLicenseOwner||isLicenseOwner_(session));
+  if(!isOwner){
+    requireFeatureAccess_(session,['systemHealthDashboard','systemHealth','systemHealthRunFullScan'],'Akses System Health Center tidak aktif untuk akun/tenant Anda.');
+  }
+  const started=Date.now(),all=activeTenants_();
+  const ownCode=String(session.tenantCode||'DEFAULT').trim().toUpperCase();
+  const requested=Array.isArray(tenantCodes)?tenantCodes.map(x=>String(x||'').trim().toUpperCase()).filter(Boolean):[];
+  if(!isOwner && requested.some(c=>c!==ownCode))throw new Error('Akses lintas tenant ditolak. Anda hanya dapat memeriksa tenant Anda ('+ownCode+').');
+  const effectiveRequested=isOwner?requested:[ownCode];
+  const selected=effectiveRequested.length?all.filter(t=>effectiveRequested.includes(t.code)):all;
+  if(effectiveRequested.length&&selected.length!==new Set(effectiveRequested).size)throw new Error('Satu atau lebih tenant tidak ditemukan atau tidak aktif.');
   if(!selected.length)throw new Error('Tidak ada tenant aktif yang dapat diperiksa.');
   const previous=_ACTIVE_TENANT,previousDb=_DB_CONNECTION,previousSettings=_SETTINGS_LOOKUP;
-  let registryAudit=null;try{registryAudit=auditLicenseRegistryIntegrity(token);}catch(e){registryAudit={ok:false,readOnly:true,message:String(e.message||e),summary:{totalFindings:1,critical:1},findings:[{code:'REGISTRY_AUDIT_FAILED',severity:'CRITICAL',message:String(e.message||e)}]};}
+  let registryAudit=null;
+  if(isOwner){
+    try{registryAudit=auditLicenseRegistryIntegrity(token);}catch(e){registryAudit={ok:false,readOnly:true,message:String(e.message||e),summary:{totalFindings:1,critical:1},findings:[{code:'REGISTRY_AUDIT_FAILED',severity:'CRITICAL',message:String(e.message||e)}]};}
+  }else{
+    registryAudit={ok:true,readOnly:true,skipped:true,auditVersion:'TENANT_SCOPED',message:'Pemeriksaan Central Registry hanya dijalankan oleh Pemilik Skrip.',summary:{totalFindings:0},findings:[]};
+  }
   const results=[];
   try{selected.forEach(t=>{const r=systemHealthTenantCheck_(t,token);results.push(r);});}
   finally{if(previous){_ACTIVE_TENANT=previous;_DB_CONNECTION=previousDb;_SETTINGS_LOOKUP=previousSettings;}else{_ACTIVE_TENANT=null;_DB_CONNECTION=null;_SETTINGS_LOOKUP=null;}}
   const regStatus=!registryAudit.ok?'FAIL':(registryAudit.summary&&registryAudit.summary.totalFindings>0?'WARNING':'PASS');
-  const registryCheck=systemHealthCheck_('Integritas Central License Registry',regStatus,registryAudit.message||((registryAudit.summary&&registryAudit.summary.totalFindings||0)+' temuan registry lisensi.'),{auditVersion:registryAudit.auditVersion||'',summary:registryAudit.summary||{},findings:(registryAudit.findings||[]).slice(0,100),readOnly:true});
-  results.forEach(r=>{r.checks.push(registryCheck);r.status=systemHealthStatus_(r.checks);});
+  if(isOwner){
+    const registryCheck=systemHealthCheck_('Integritas Central License Registry',regStatus,registryAudit.message||((registryAudit.summary&&registryAudit.summary.totalFindings||0)+' temuan registry lisensi.'),{auditVersion:registryAudit.auditVersion||'',summary:registryAudit.summary||{},findings:(registryAudit.findings||[]).slice(0,100),readOnly:true});
+    results.forEach(r=>{r.checks.push(registryCheck);r.status=systemHealthStatus_(r.checks);});
+  }
   const counts={PASS:0,WARNING:0,FAIL:0};results.forEach(r=>counts[r.status]=(counts[r.status]||0)+1);
-  const execution={executionId:Utilities.getUuid(),startedAt:new Date(started).toISOString(),finishedAt:new Date().toISOString(),durationMs:Date.now()-started,requestedTenantCodes:requested,tenantCount:results.length,counts:counts,status:counts.FAIL?'FAIL':counts.WARNING?'WARNING':'PASS',results:results,registryAudit:{status:regStatus,summary:registryAudit.summary||{},findings:(registryAudit.findings||[]).slice(0,100)}};
-  // Central history is stored in Script Properties and bounded to the last 50 executions.
+  const execution={executionId:Utilities.getUuid(),startedAt:new Date(started).toISOString(),finishedAt:new Date().toISOString(),durationMs:Date.now()-started,requestedTenantCodes:effectiveRequested,tenantCount:results.length,counts:counts,status:counts.FAIL?'FAIL':counts.WARNING?'WARNING':'PASS',results:results,registryAudit:{status:regStatus,summary:registryAudit.summary||{},findings:(registryAudit.findings||[]).slice(0,100)}};
+  // Central history is stored in Script Properties and bounded to the last 100 executions.
   const props=PropertiesService.getScriptProperties();let history=[];try{history=JSON.parse(props.getProperty(SYSTEM_HEALTH_HISTORY_KEY_)||'[]');if(!Array.isArray(history))history=[];}catch(e){history=[];}
   const compact={executionId:execution.executionId,startedAt:execution.startedAt,finishedAt:execution.finishedAt,durationMs:execution.durationMs,tenantCount:execution.tenantCount,counts:execution.counts,status:execution.status,tenantCodes:results.map(x=>x.tenantCode)};
   history.unshift(compact);history=history.slice(0,100);props.setProperty(SYSTEM_HEALTH_HISTORY_KEY_,JSON.stringify(history));
-  try{activateDefaultTenantForMaintenance_();appendAuditFast_(session,'SYSTEM_HEALTH_CROSS_TENANT_RUN','SYSTEM_HEALTH',JSON.stringify({executionId:execution.executionId,status:execution.status,tenantCount:execution.tenantCount,counts:counts,tenantCodes:compact.tenantCodes,durationMs:execution.durationMs}));}catch(e){}
+  try{
+    if(isOwner)activateDefaultTenantForMaintenance_();else if(selected[0])activateTenant_(selected[0]);
+    appendAuditFast_(session,isOwner?'SYSTEM_HEALTH_CROSS_TENANT_RUN':'SYSTEM_HEALTH_TENANT_RUN','SYSTEM_HEALTH',JSON.stringify({executionId:execution.executionId,status:execution.status,tenantCount:execution.tenantCount,counts:counts,tenantCodes:compact.tenantCodes,durationMs:execution.durationMs}));
+  }catch(e){}
   finally{if(previous){_ACTIVE_TENANT=previous;_DB_CONNECTION=previousDb;_SETTINGS_LOOKUP=previousSettings;}}
   return execution;
 }
 
-/* Dashboard snapshot terpusat milik Admin Pemilik Skrip. File disimpan di Drive akun pemilik skrip; Script Properties hanya menyimpan ID. */
+/* Dashboard snapshot terpusat milik Admin Pemilik Skrip, atau terisolasi per tenant di folder Drive tenant. */
 const SYSTEM_HEALTH_DASHBOARD_FILE_KEY_='APOTEK_SYSTEM_HEALTH_DASHBOARD_FILE_ID_V1';
+const TENANT_SHC_DASHBOARD_FILE_PROP_='APOTEK_TENANT_SHC_DASHBOARD_FILE_ID_V1';
 function saveSystemHealthDashboardSnapshot(token,payload){
-  requireLicenseOwner_(token);
+  const s=requireSession_(token);
+  const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
+  if(!isOwner){
+    requireFeatureAccess_(s,['systemHealthDashboard','systemHealthRunFullScan'],'Anda tidak memiliki hak akses menyimpan ringkasan System Health Center.');
+  }
   if(!payload||!payload.health||!payload.integrity)throw new Error('Snapshot pemeriksaan tidak lengkap.');
-  const data={version:1,savedAt:new Date().toISOString(),health:payload.health,integrity:payload.integrity};
-  const json=JSON.stringify(data),props=PropertiesService.getScriptProperties(),id=props.getProperty(SYSTEM_HEALTH_DASHBOARD_FILE_KEY_);
-  let file=null;
-  if(id){try{file=DriveApp.getFileById(id);file.setContent(json);}catch(e){file=null;}}
-  if(!file){file=DriveApp.createFile('APOTEK_SYSTEM_HEALTH_DASHBOARD_LATEST.json',json,MimeType.PLAIN_TEXT);props.setProperty(SYSTEM_HEALTH_DASHBOARD_FILE_KEY_,file.getId());}
+  const data={version:1,savedAt:new Date().toISOString(),tenantScope:isOwner?'OWNER_ALL':String(s.tenantCode||'DEFAULT').toUpperCase(),health:payload.health,integrity:payload.integrity};
+  const json=JSON.stringify(data);
+  if(isOwner){
+    const props=PropertiesService.getScriptProperties(),id=props.getProperty(SYSTEM_HEALTH_DASHBOARD_FILE_KEY_);
+    let file=null;
+    if(id){try{file=DriveApp.getFileById(id);file.setContent(json);}catch(e){file=null;}}
+    if(!file){file=DriveApp.createFile('APOTEK_SYSTEM_HEALTH_DASHBOARD_LATEST.json',json,MimeType.PLAIN_TEXT);props.setProperty(SYSTEM_HEALTH_DASHBOARD_FILE_KEY_,file.getId());}
+    return {ok:true,savedAt:data.savedAt};
+  }
+  const tFileId=tenantPropGet_(TENANT_SHC_DASHBOARD_FILE_PROP_);
+  let tFile=null;
+  if(tFileId){try{tFile=DriveApp.getFileById(tFileId);tFile.setContent(json);}catch(e){tFile=null;}}
+  if(!tFile){
+    const safeCode=String(s.tenantCode||'DEFAULT').toUpperCase().replace(/[^A-Z0-9_-]/g,'');
+    const name='APOTEK_SHC_DASHBOARD_'+safeCode+'.json';
+    try{tFile=getApotekStorageFolder_().createFile(name,json,MimeType.PLAIN_TEXT);}
+    catch(_){tFile=DriveApp.createFile(name,json,MimeType.PLAIN_TEXT);}
+    tenantPropSet_(TENANT_SHC_DASHBOARD_FILE_PROP_,tFile.getId());
+  }
   return {ok:true,savedAt:data.savedAt};
 }
 function getSystemHealthDashboardSnapshot(token){
-  requireLicenseOwner_(token);
+  const s=requireSession_(token);
+  const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
+  if(!isOwner){
+    requireFeatureAccess_(s,'systemHealthDashboard','Anda tidak memiliki hak akses Dashboard Ringkasan System Health.');
+    const tId=tenantPropGet_(TENANT_SHC_DASHBOARD_FILE_PROP_);
+    if(!tId)return {ok:true,snapshot:null};
+    try{const file=DriveApp.getFileById(tId),data=JSON.parse(file.getBlob().getDataAsString('UTF-8'));return {ok:true,snapshot:data};}
+    catch(e){return {ok:true,snapshot:null};}
+  }
   const id=PropertiesService.getScriptProperties().getProperty(SYSTEM_HEALTH_DASHBOARD_FILE_KEY_);
   if(!id)return {ok:true,snapshot:null};
   try{const file=DriveApp.getFileById(id),data=JSON.parse(file.getBlob().getDataAsString('UTF-8'));return {ok:true,snapshot:data};}
@@ -12950,8 +13163,17 @@ function getSystemHealthDashboardSnapshot(token){
 }
 
 function getSystemHealthHistory(token){
-  requireLicenseOwner_(token);let rows=[];try{rows=JSON.parse(PropertiesService.getScriptProperties().getProperty(SYSTEM_HEALTH_HISTORY_KEY_)||'[]');}catch(e){}
-  return {ok:true,history:Array.isArray(rows)?rows.slice(0,100):[]};
+  const s=requireSession_(token);
+  const isOwner=!!(s.isLicenseOwner||isLicenseOwner_(s));
+  if(!isOwner){
+    requireFeatureAccess_(s,['systemHealthHistory','systemHealth'],'Anda tidak memiliki hak akses Riwayat Eksekusi System Health.');
+  }
+  let rows=[];try{rows=JSON.parse(PropertiesService.getScriptProperties().getProperty(SYSTEM_HEALTH_HISTORY_KEY_)||'[]');}catch(e){}
+  const list=Array.isArray(rows)?rows:[];
+  if(isOwner)return {ok:true,history:list.slice(0,100)};
+  const ownCode=String(s.tenantCode||'DEFAULT').trim().toUpperCase();
+  const filtered=list.filter(r=>Array.isArray(r.tenantCodes)&&r.tenantCodes.length===1&&String(r.tenantCodes[0]||'').trim().toUpperCase()===ownCode);
+  return {ok:true,history:filtered.slice(0,100)};
 }
 
 

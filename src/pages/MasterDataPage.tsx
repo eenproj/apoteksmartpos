@@ -19,6 +19,11 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {BatchLabelPrintModal, type LabelPrintSeed} from '../components/BatchLabelPrintModal';
+import {
+  applyHierarchyToggle,
+  FEATURE_CATALOG_CATEGORIES,
+  FEATURE_PARENT_BY_CHILD,
+} from '../constants/featureCatalog';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {exportRowsToCsv, formatDateID, formatRupiah, todayInputDate} from '../services/security';
@@ -39,7 +44,10 @@ type RbacRoleKey = (typeof RBAC_ROLES)[number];
 const DEFAULT_ROLE_FEATURES: Record<RbacRoleKey, string[]> = {
   APOTEKER: [
     'dashboard',
+    'dashboardFilterRentang',
+    'dashboardFinanceSummary',
     'kasir',
+    'kasirDiskonManual',
     'kasirRecentActions',
     'penjualan',
     'salesDetailAction',
@@ -47,6 +55,8 @@ const DEFAULT_ROLE_FEATURES: Record<RbacRoleKey, string[]> = {
     'returJual',
     'stok',
     'stokKebabAction',
+    'stokKontrolPersediaan',
+    'stokMutasiRingkas',
     'opname',
     'kartuStok',
     'kartuStokKebabAction',
@@ -55,6 +65,7 @@ const DEFAULT_ROLE_FEATURES: Record<RbacRoleKey, string[]> = {
     'pembelian',
     'returBeli',
     'produk',
+    'produkImportExport',
     'kategori',
     'satuan',
     'rak',
@@ -74,11 +85,15 @@ const DEFAULT_ROLE_FEATURES: Record<RbacRoleKey, string[]> = {
   ],
   KASIR: [
     'dashboard',
+    'dashboardFilterRentang',
+    'dashboardFinanceSummary',
     'kasir',
+    'kasirDiskonManual',
     'penjualan',
     'returJual',
     'stok',
     'stokKebabAction',
+    'stokMutasiRingkas',
     'kartuStok',
     'kartuStokKebabAction',
     'profilApotek',
@@ -88,7 +103,10 @@ const DEFAULT_ROLE_FEATURES: Record<RbacRoleKey, string[]> = {
   ],
   PEMBELIAN: [
     'dashboard',
+    'dashboardFilterRentang',
+    'dashboardFinanceSummary',
     'produk',
+    'produkImportExport',
     'kategori',
     'satuan',
     'rak',
@@ -99,19 +117,25 @@ const DEFAULT_ROLE_FEATURES: Record<RbacRoleKey, string[]> = {
     'returBeli',
     'stok',
     'stokKebabAction',
+    'stokKontrolPersediaan',
+    'stokMutasiRingkas',
     'kartuStok',
     'kartuStokKebabAction',
     'profilApotek',
   ],
   GUDANG: [
     'dashboard',
+    'dashboardFinanceSummary',
     'produk',
+    'produkImportExport',
     'kategori',
     'satuan',
     'rak',
     'supplier',
     'stok',
     'stokKebabAction',
+    'stokKontrolPersediaan',
+    'stokMutasiRingkas',
     'opname',
     'kartuStok',
     'kartuStokKebabAction',
@@ -153,7 +177,10 @@ export const MasterDataPage: React.FC<{
   const {user, data, hasFeature, showToast, askConfirm, refreshBootstrap, refreshFeatureAccess} =
     useApotek();
   const isAdmin = String(user?.role || '').toUpperCase() === 'ADMIN';
-  const canManageUsers = isAdmin || hasFeature('users');
+  const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
+  const canManageUsers = isOwner || hasFeature('users');
+  const canManageRbac = isOwner || (isAdmin && hasFeature('usersRbacManage'));
+  const canImportExportProducts = isOwner || hasFeature('produkImportExport');
   const isNonOwnerAdmin = isAdmin && !user?.isLicenseOwner;
 
   // Produk paginated state
@@ -276,7 +303,7 @@ export const MasterDataPage: React.FC<{
         setUserPage(Number(res?.page || targetPage));
         setUserTotalPages(Math.max(1, Number(res?.totalPages || 1)));
 
-        if (isNonOwnerAdmin) {
+        if (isNonOwnerAdmin && canManageRbac) {
           void Promise.all([
             apotekApi.call<MyLicenseInfo>('getMyLicenseInfo').catch(() => null),
             apotekApi.call<LicenseRecord[]>('listMyDelegatedUsers').catch(() => []),
@@ -291,7 +318,7 @@ export const MasterDataPage: React.FC<{
         setLoading(false);
       }
     },
-    [mode, userSearch, isNonOwnerAdmin, showToast],
+    [mode, userSearch, isNonOwnerAdmin, canManageRbac, showToast],
   );
 
   useEffect(() => {
@@ -1015,10 +1042,9 @@ export const MasterDataPage: React.FC<{
 
   const toggleRbacFeature = (roleKey: RbacRoleKey, featKey: string) => {
     if (!rbacConfig) return;
-    const current = rbacConfig.roles[roleKey] || [];
-    const next = current.includes(featKey)
-      ? current.filter((x) => x !== featKey)
-      : [...current, featKey];
+    const availableKeys = new Set(Object.keys(rbacConfig.features || {}));
+    const currentSet = new Set(rbacConfig.roles[roleKey] || []);
+    const next = Array.from(applyHierarchyToggle(currentSet, featKey, availableKeys));
     setRbacConfig({
       ...rbacConfig,
       roles: {...rbacConfig.roles, [roleKey]: next},
@@ -1160,59 +1186,63 @@ export const MasterDataPage: React.FC<{
                     : 'Cetak Label QR/Barcode'}
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => void handleDownloadTemplate()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                <span>Template Excel</span>
-              </button>
-              <input
-                ref={importInputRef}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={(e) => void handleImportProductsFile(e)}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => importInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>Impor Excel</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportProductsXlsx}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Ekspor Excel</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  exportRowsToCsv(
-                    'master-produk.csv',
-                    ['Kode', 'Barcode', 'Nama', 'Harga Beli', 'Harga Jual', 'Stok Min', 'Status'],
-                    products.map((p) => [
-                      p.KodeProduk,
-                      p.Barcode || '',
-                      p.NamaProduk,
-                      p.HargaBeli,
-                      p.HargaJual,
-                      p.StokMinimal,
-                      p.Status || 'AKTIF',
-                    ]),
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>CSV</span>
-              </button>
+              {canImportExportProducts && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadTemplate()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    <span>Template Excel</span>
+                  </button>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={(e) => void handleImportProductsFile(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => importInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Impor Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportProductsXlsx}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Ekspor Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportRowsToCsv(
+                        'master-produk.csv',
+                        ['Kode', 'Barcode', 'Nama', 'Harga Beli', 'Harga Jual', 'Stok Min', 'Status'],
+                        products.map((p) => [
+                          p.KodeProduk,
+                          p.Barcode || '',
+                          p.NamaProduk,
+                          p.HargaBeli,
+                          p.HargaJual,
+                          p.StokMinimal,
+                          p.Status || 'AKTIF',
+                        ]),
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>CSV</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() =>
@@ -1810,7 +1840,7 @@ export const MasterDataPage: React.FC<{
                   className="rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
-              {isAdmin && (
+              {canManageRbac && (
                 <button
                   type="button"
                   onClick={() => void openRbacModal()}
@@ -1969,7 +1999,7 @@ export const MasterDataPage: React.FC<{
           </div>
         </section>
 
-        {isNonOwnerAdmin && (
+        {isNonOwnerAdmin && canManageRbac && (
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-cyan-700" />
@@ -2220,34 +2250,131 @@ export const MasterDataPage: React.FC<{
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {Object.entries(rbacConfig.features || {})
-                      .filter(([featKey, label]) => {
-                        const q = rbacSearch.trim().toLowerCase();
+                    {(() => {
+                      const featMap = rbacConfig.features || {};
+                      const q = rbacSearch.trim().toLowerCase();
+                      const matchKey = (k: string, fallbackLabel?: string) => {
                         if (!q) return true;
-                        return (
-                          featKey.toLowerCase().includes(q) ||
-                          String(label || '').toLowerCase().includes(q)
-                        );
-                      })
-                      .map(([featKey, label]) => (
-                        <tr key={featKey}>
-                          <td className="py-2 pr-3 font-medium">
-                            {label}{' '}
-                            <span className="font-mono text-[10px] text-slate-400">
-                              ({featKey})
-                            </span>
-                          </td>
-                          {RBAC_ROLES.map((r) => (
-                            <td key={r} className="py-2 text-center">
-                              <input
-                                type="checkbox"
-                                checked={(rbacConfig.roles[r] || []).includes(featKey)}
-                                onChange={() => toggleRbacFeature(r, featKey)}
-                              />
+                        const text = String(featMap[k] || fallbackLabel || '').toLowerCase();
+                        return k.toLowerCase().includes(q) || text.includes(q);
+                      };
+                      const renderedKeys = new Set<string>();
+                      const rowsToRender: React.ReactNode[] = [];
+
+                      FEATURE_CATALOG_CATEGORIES.forEach((cat) => {
+                        const catRows: React.ReactNode[] = [];
+                        cat.modules.forEach((mod) => {
+                          const hasMod = Boolean(featMap[mod.key]);
+                          const visibleSubs = (mod.subFeatures || []).filter(
+                            (sub) => Boolean(featMap[sub.key]) && (matchKey(sub.key, sub.label) || matchKey(mod.key, mod.label)),
+                          );
+                          const modVisible = hasMod && (matchKey(mod.key, mod.label) || visibleSubs.length > 0);
+                          if (modVisible) {
+                            renderedKeys.add(mod.key);
+                            catRows.push(
+                              <tr key={mod.key} className="bg-white dark:bg-slate-900">
+                                <td className="py-2 pr-3 font-semibold text-slate-900 dark:text-slate-100">
+                                  {featMap[mod.key] || mod.label}{' '}
+                                  <span className="font-mono text-[10px] font-normal text-slate-400">
+                                    ({mod.key})
+                                  </span>
+                                </td>
+                                {RBAC_ROLES.map((r) => (
+                                  <td key={r} className="py-2 text-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={(rbacConfig.roles[r] || []).includes(mod.key)}
+                                      onChange={() => toggleRbacFeature(r, mod.key)}
+                                    />
+                                  </td>
+                                ))}
+                              </tr>,
+                            );
+                          }
+                          visibleSubs.forEach((sub) => {
+                            renderedKeys.add(sub.key);
+                            catRows.push(
+                              <tr key={sub.key} className="bg-slate-50/50 dark:bg-slate-900/40">
+                                <td className="py-1.5 pr-3 pl-6 text-slate-700 dark:text-slate-300">
+                                  <span className="mr-1.5 text-slate-400" aria-hidden="true">
+                                    └
+                                  </span>
+                                  {sub.label}{' '}
+                                  <span className="font-mono text-[10px] text-slate-400">
+                                    ({sub.key})
+                                  </span>
+                                </td>
+                                {RBAC_ROLES.map((r) => (
+                                  <td key={r} className="py-1.5 text-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={(rbacConfig.roles[r] || []).includes(sub.key)}
+                                      onChange={() => toggleRbacFeature(r, sub.key)}
+                                    />
+                                  </td>
+                                ))}
+                              </tr>,
+                            );
+                          });
+                        });
+
+                        if (catRows.length > 0) {
+                          rowsToRender.push(
+                            <tr
+                              key={`cat-${cat.id}`}
+                              className="bg-slate-100/90 dark:bg-slate-800/80"
+                            >
+                              <td
+                                colSpan={1 + RBAC_ROLES.length}
+                                className="px-2 py-1.5 text-[11px] font-bold tracking-wide uppercase text-slate-600 dark:text-slate-300"
+                              >
+                                {cat.label}
+                              </td>
+                            </tr>,
+                          );
+                          rowsToRender.push(...catRows);
+                        }
+                      });
+
+                      const extraEntries = Object.entries(featMap).filter(
+                        ([k, label]) => !renderedKeys.has(k) && matchKey(k, label),
+                      );
+                      if (extraEntries.length > 0) {
+                        rowsToRender.push(
+                          <tr key="cat-extra" className="bg-slate-100/90 dark:bg-slate-800/80">
+                            <td
+                              colSpan={1 + RBAC_ROLES.length}
+                              className="px-2 py-1.5 text-[11px] font-bold tracking-wide uppercase text-slate-600 dark:text-slate-300"
+                            >
+                              Fitur Lainnya
                             </td>
-                          ))}
-                        </tr>
-                      ))}
+                          </tr>,
+                        );
+                        extraEntries.forEach(([featKey, label]) => {
+                          const isChild = Boolean(FEATURE_PARENT_BY_CHILD[featKey]);
+                          rowsToRender.push(
+                            <tr key={featKey}>
+                              <td className={`py-2 pr-3 font-medium ${isChild ? 'pl-6' : ''}`}>
+                                {label}{' '}
+                                <span className="font-mono text-[10px] text-slate-400">
+                                  ({featKey})
+                                </span>
+                              </td>
+                              {RBAC_ROLES.map((r) => (
+                                <td key={r} className="py-2 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={(rbacConfig.roles[r] || []).includes(featKey)}
+                                    onChange={() => toggleRbacFeature(r, featKey)}
+                                  />
+                                </td>
+                              ))}
+                            </tr>,
+                          );
+                        });
+                      }
+                      return rowsToRender;
+                    })()}
                   </tbody>
                 </table>
               </div>

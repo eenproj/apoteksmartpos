@@ -36,6 +36,7 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
 
 const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => {
   const {
+    user,
     data,
     hasFeature,
     stockPreset,
@@ -46,8 +47,11 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     refreshBootstrap,
   } = useApotek();
 
-  const canBatchActions = hasFeature('stokKebabAction');
-  const canKartuActions = hasFeature('kartuStokKebabAction');
+  const isOwner = Boolean(user?.isLicenseOwner);
+  const canBatchActions = isOwner || hasFeature('stokKebabAction');
+  const canKartuActions = isOwner || hasFeature('kartuStokKebabAction');
+  const canControlTab = isOwner || hasFeature('stokKontrolPersediaan') || hasFeature('rencana');
+  const canMutationsTab = isOwner || hasFeature('stokMutasiRingkas');
 
   // Stok & Batch state
   const [stokTab, setStokTab] = useState<'batches' | 'control' | 'mutations'>('batches');
@@ -95,15 +99,32 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   const ksPageSize = 50;
 
   useEffect(() => {
+    if (stokTab === 'control' && !canControlTab) {
+      setStokTab('batches');
+    } else if (stokTab === 'mutations' && !canMutationsTab) {
+      setStokTab('batches');
+    }
+  }, [stokTab, canControlTab, canMutationsTab]);
+
+  useEffect(() => {
     if (mode === 'stok' && stockPreset) {
-      if (stockPreset.tab) setStokTab(stockPreset.tab);
+      if (stockPreset.tab) {
+        if (
+          (stockPreset.tab === 'control' && !canControlTab) ||
+          (stockPreset.tab === 'mutations' && !canMutationsTab)
+        ) {
+          setStokTab('batches');
+        } else {
+          setStokTab(stockPreset.tab);
+        }
+      }
       if (stockPreset.search !== undefined) setSearch(stockPreset.search);
       if (stockPreset.expiry !== undefined) setExpiryFilter(stockPreset.expiry);
       if (stockPreset.status !== undefined) setStatusFilter(stockPreset.status);
       if (stockPreset.lowStock !== undefined) setLowStockOnly(stockPreset.lowStock);
       clearStockPreset();
     }
-  }, [mode, stockPreset, clearStockPreset]);
+  }, [mode, stockPreset, clearStockPreset, canControlTab, canMutationsTab]);
 
   const conditionStats = useMemo(() => {
     const prods = data?.master?.produk || [];
@@ -541,28 +562,32 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           >
             Stok &amp; Batch (FEFO)
           </button>
-          <button
-            type="button"
-            onClick={() => setStokTab('control')}
-            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
-              stokTab === 'control'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-            }`}
-          >
-            Kontrol Persediaan
-          </button>
-          <button
-            type="button"
-            onClick={() => setStokTab('mutations')}
-            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
-              stokTab === 'mutations'
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-            }`}
-          >
-            Ringkasan Mutasi
-          </button>
+          {canControlTab && (
+            <button
+              type="button"
+              onClick={() => setStokTab('control')}
+              className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+                stokTab === 'control'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              Kontrol Persediaan
+            </button>
+          )}
+          {canMutationsTab && (
+            <button
+              type="button"
+              onClick={() => setStokTab('mutations')}
+              className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+                stokTab === 'mutations'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              Ringkasan Mutasi
+            </button>
+          )}
         </div>
 
         {stokTab === 'batches' && (
@@ -621,7 +646,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         )}
       </div>
 
-      {stokTab === 'control' ? (
+      {stokTab === 'control' && canControlTab ? (
         <InventoryControlPanel
           onJumpToBatches={(q) => {
             setSearch(q);
@@ -631,7 +656,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             setStokTab('batches');
           }}
         />
-      ) : stokTab === 'mutations' ? (
+      ) : stokTab === 'mutations' && canMutationsTab ? (
         <StockMutationSummaryPanel
           onSelectProductForCard={(pid, from, to) => {
             setKsProdId(pid);

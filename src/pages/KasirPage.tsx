@@ -147,8 +147,10 @@ export const KasirPage: React.FC = () => {
   } = useApotek();
 
   const role = String(user?.role || '').toUpperCase();
+  const isOwner = Boolean(user?.isLicenseOwner);
   const isGudangViewOnly = role !== 'ADMIN' && !hasFeature('kasir');
-  const canShowRecentActions = hasFeature('kasirRecentActions');
+  const canShowRecentActions = isOwner || hasFeature('kasirRecentActions');
+  const canEditDiscountTax = isOwner || hasFeature('kasirDiskonManual');
 
   const draftKey = useMemo(
     () =>
@@ -258,12 +260,22 @@ export const KasirPage: React.FC = () => {
       if (parsed.jenisTransaksi) setJenisTransaksi(parsed.jenisTransaksi);
       if (parsed.noResep) setNoResep(parsed.noResep);
       if (parsed.metodePembayaran) setMetodePembayaran(parsed.metodePembayaran);
-      if (typeof parsed.discountPercent === 'number') setDiscountPercent(parsed.discountPercent);
-      if (typeof parsed.taxPercent === 'number') setTaxPercent(parsed.taxPercent);
+      if (canEditDiscountTax && typeof parsed.discountPercent === 'number') {
+        setDiscountPercent(parsed.discountPercent);
+      }
+      if (canEditDiscountTax && typeof parsed.taxPercent === 'number') {
+        setTaxPercent(parsed.taxPercent);
+      }
     } catch {
       // Ignore corrupt draft
     }
-  }, [draftKey, draftRestored, isGudangViewOnly, cart.length, setCart]);
+  }, [draftKey, draftRestored, isGudangViewOnly, canEditDiscountTax, cart.length, setCart]);
+
+  useEffect(() => {
+    if (canEditDiscountTax) return;
+    setDiscountPercent(Number(data?.settings?.defaultDiscount || 0));
+    setTaxPercent(Number(data?.settings?.taxPercent || 0));
+  }, [canEditDiscountTax, data?.settings?.defaultDiscount, data?.settings?.taxPercent]);
 
   // Persist Kasir draft
   useEffect(() => {
@@ -1851,29 +1863,41 @@ export const KasirPage: React.FC = () => {
               <div>
                 <label className="block font-semibold text-slate-600 dark:text-slate-400">
                   Diskon (%)
+                  {!canEditDiscountTax && (
+                    <span className="ml-1 text-[10px] font-normal text-slate-400">(Terkunci)</span>
+                  )}
                 </label>
                 <input
                   type="number"
                   min={0}
                   max={100}
                   step="0.5"
+                  disabled={!canEditDiscountTax}
                   value={discountPercent}
-                  onChange={(e) => setDiscountPercent(Number(e.target.value))}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  onChange={(e) => {
+                    if (canEditDiscountTax) setDiscountPercent(Number(e.target.value));
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:disabled:bg-slate-900 dark:disabled:text-slate-400"
                 />
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 dark:text-slate-400">
                   Pajak / PPN (%)
+                  {!canEditDiscountTax && (
+                    <span className="ml-1 text-[10px] font-normal text-slate-400">(Terkunci)</span>
+                  )}
                 </label>
                 <input
                   type="number"
                   min={0}
                   max={100}
                   step="0.5"
+                  disabled={!canEditDiscountTax}
                   value={taxPercent}
-                  onChange={(e) => setTaxPercent(Number(e.target.value))}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                  onChange={(e) => {
+                    if (canEditDiscountTax) setTaxPercent(Number(e.target.value));
+                  }}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:disabled:bg-slate-900 dark:disabled:text-slate-400"
                 />
               </div>
             </div>

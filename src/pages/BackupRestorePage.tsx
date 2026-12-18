@@ -18,8 +18,9 @@ import type {BackupStatusInfo} from '../types/apotek';
 export const BackupRestorePage: React.FC = () => {
   const {user, hasFeature, showToast, askConfirm, refreshBootstrap} = useApotek();
   const isAdmin = String(user?.role || '').toUpperCase() === 'ADMIN';
-  const canBackupRestore = isAdmin || hasFeature('backupRestore');
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
+  const canBackupRestore = isOwner || hasFeature('backupRestore');
+  const canImportBackup = isOwner || hasFeature('backupRestoreImport');
 
   const [busy, setBusy] = useState(false);
   const [backupStatus, setBackupStatus] = useState<BackupStatusInfo | null>(null);
@@ -160,7 +161,7 @@ export const BackupRestorePage: React.FC = () => {
             <span>Ekspor Full Backup (.json)</span>
           </button>
 
-          {isAdmin ? (
+          {canImportBackup ? (
             <>
               <input
                 ref={restoreInputRef}
@@ -181,7 +182,7 @@ export const BackupRestorePage: React.FC = () => {
             </>
           ) : (
             <span className="inline-flex items-center rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-[11px] font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
-              Pemulihan (Restore) database penuh hanya dapat dijalankan oleh Admin.
+              Fitur Restore dari File JSON tidak diaktifkan untuk peran atau toko Anda.
             </span>
           )}
         </div>

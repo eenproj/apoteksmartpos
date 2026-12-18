@@ -47,7 +47,7 @@ export interface StockFilterPreset {
   expiry?: string;
   search?: string;
   lowStock?: boolean;
-  tab?: 'batches' | 'control';
+  tab?: 'batches' | 'control' | 'mutations';
 }
 
 interface ConfirmOptions {

@@ -66,6 +66,7 @@ export const LaporanConfigPage: React.FC<{
   } = useApotek();
 
   const isOwner = Boolean(user?.isLicenseOwner);
+  const canAuditRetention = isOwner || hasFeature('auditLogRetention');
 
   // Laporan state
   const reportOptions = useMemo(
@@ -163,16 +164,26 @@ export const LaporanConfigPage: React.FC<{
     [mode, repType, repFrom, repTo, repProduct, repPage, showToast],
   );
 
+  useEffect(() => {
+    if (mode === 'auditLog' && auditTab === 'retention' && !canAuditRetention) {
+      setAuditTab('logs');
+    }
+  }, [mode, auditTab, canAuditRetention]);
+
   const loadAuditAll = useCallback(async () => {
     if (mode !== 'auditLog') return;
     setAuditLoading(true);
     try {
       const [logsRes, retRes, backupsRes] = await Promise.all([
         apotekApi.call<{rows?: Array<Record<string, unknown>>}>('getAuditLogs', 500),
-        apotekApi.call<AuditRetentionInfo>('getAuditLogRetentionSettings').catch(() => null),
-        apotekApi.call<{rows?: AuditBackupFileRow[]}>('listAuditLogBackups').catch(() => ({
-          rows: [],
-        })),
+        canAuditRetention
+          ? apotekApi.call<AuditRetentionInfo>('getAuditLogRetentionSettings').catch(() => null)
+          : Promise.resolve(null),
+        canAuditRetention
+          ? apotekApi.call<{rows?: AuditBackupFileRow[]}>('listAuditLogBackups').catch(() => ({
+              rows: [],
+            }))
+          : Promise.resolve({rows: []}),
       ]);
       setAuditRows(Array.isArray(logsRes?.rows) ? logsRes.rows : []);
       if (retRes) {
@@ -185,7 +196,7 @@ export const LaporanConfigPage: React.FC<{
     } finally {
       setAuditLoading(false);
     }
-  }, [mode, showToast]);
+  }, [mode, canAuditRetention, showToast]);
 
   useEffect(() => {
     if (mode === 'laporan') void loadReport(1);
@@ -1319,17 +1330,19 @@ export const LaporanConfigPage: React.FC<{
             >
               Aktivitas Log ({filteredAudit.length})
             </button>
-            <button
-              type="button"
-              onClick={() => setAuditTab('retention')}
-              className={`rounded-xl px-4 py-2 text-xs font-bold ${
-                auditTab === 'retention'
-                  ? 'bg-cyan-700 text-white'
-                  : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
-              }`}
-            >
-              Retensi &amp; Cadangan Audit
-            </button>
+            {canAuditRetention && (
+              <button
+                type="button"
+                onClick={() => setAuditTab('retention')}
+                className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                  auditTab === 'retention'
+                    ? 'bg-cyan-700 text-white'
+                    : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                }`}
+              >
+                Retensi &amp; Cadangan Audit
+              </button>
+            )}
           </div>
           {isOwner && (
             <button
@@ -1354,7 +1367,7 @@ export const LaporanConfigPage: React.FC<{
           )}
         </div>
 
-        {auditTab === 'logs' ? (
+        {auditTab === 'logs' || !canAuditRetention ? (
           <>
             <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               <input

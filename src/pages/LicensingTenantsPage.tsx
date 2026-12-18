@@ -16,6 +16,15 @@ import {
   X,
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
+import {
+  DEFAULT_TENANT_FEATURE_CATALOG,
+  FEATURE_CATALOG_CATEGORIES,
+  TENANT_MODULE_PRESETS,
+  applyHierarchyToggle,
+  getAllKeysForModule,
+  getAllKeysInCategory,
+  type FeatureCategoryGroup,
+} from '../constants/featureCatalog';
 import {apotekApi} from '../services/apotekApi';
 import {todayInputDate} from '../services/security';
 import type {
@@ -28,215 +37,6 @@ import type {
 interface LicensingTenantsPageProps {
   mode: 'licenses' | 'tenants';
 }
-
-interface ModuleCategoryGroup {
-  id: string;
-  label: string;
-  keys: string[];
-}
-
-const TENANT_MODULE_CATEGORIES: ModuleCategoryGroup[] = [
-  {
-    id: 'kasir_penjualan',
-    label: 'Kasir & Penjualan',
-    keys: [
-      'dashboard',
-      'kasir',
-      'kasirRecent',
-      'kasirRecentActions',
-      'penjualan',
-      'salesDetailAction',
-      'salesKebabAction',
-      'returJual',
-      'kasirSaleNotify',
-    ],
-  },
-  {
-    id: 'persediaan',
-    label: 'Persediaan & Mutasi Stok',
-    keys: ['stok', 'stokKebabAction', 'opname', 'kartuStok', 'kartuStokKebabAction'],
-  },
-  {
-    id: 'pembelian',
-    label: 'Pembelian & Supplier',
-    keys: ['rencana', 'pesanan', 'pembelian', 'returBeli'],
-  },
-  {
-    id: 'master_users',
-    label: 'Master Data & Pengguna',
-    keys: ['produk', 'kategori', 'satuan', 'rak', 'supplier', 'users'],
-  },
-  {
-    id: 'laporan',
-    label: 'Laporan & Analitik',
-    keys: [
-      'laporan',
-      'reportPenjualan',
-      'reportPembelian',
-      'reportPersediaan',
-      'reportKartuStok',
-      'reportLabaRugi',
-      'reportStokNegatif',
-      'reportStokKadaluarsa',
-      'reportRetur',
-      'reportPriceHistory',
-    ],
-  },
-  {
-    id: 'pengaturan',
-    label: 'Pengaturan & Pemeliharaan',
-    keys: ['profilApotek', 'pengaturan', 'printerStruk', 'backupRestore', 'auditLog'],
-  },
-];
-
-const TENANT_MODULE_PRESETS: Array<{id: string; label: string; keys: string[]}> = [
-  {
-    id: 'kasir_stok_dasar',
-    label: 'Kasir & Stok Dasar',
-    keys: [
-      'dashboard',
-      'kasir',
-      'kasirRecent',
-      'kasirRecentActions',
-      'penjualan',
-      'salesDetailAction',
-      'returJual',
-      'stok',
-      'kartuStok',
-      'produk',
-      'kategori',
-      'satuan',
-      'rak',
-      'profilApotek',
-      'printerStruk',
-    ],
-  },
-  {
-    id: 'operasional_standar',
-    label: 'Operasional Standar',
-    keys: [
-      'dashboard',
-      'kasir',
-      'kasirRecent',
-      'kasirRecentActions',
-      'salesDetailAction',
-      'salesKebabAction',
-      'kasirSaleNotify',
-      'penjualan',
-      'returJual',
-      'stok',
-      'opname',
-      'stokKebabAction',
-      'kartuStok',
-      'kartuStokKebabAction',
-      'rencana',
-      'pesanan',
-      'pembelian',
-      'returBeli',
-      'produk',
-      'kategori',
-      'satuan',
-      'rak',
-      'supplier',
-      'users',
-      'laporan',
-      'reportPenjualan',
-      'reportPersediaan',
-      'reportKartuStok',
-      'reportStokNegatif',
-      'reportStokKadaluarsa',
-      'reportRetur',
-      'profilApotek',
-      'pengaturan',
-      'printerStruk',
-    ],
-  },
-  {
-    id: 'tanpa_backup_audit',
-    label: 'Tanpa Backup & Audit',
-    keys: [
-      'dashboard',
-      'kasir',
-      'kasirRecent',
-      'kasirRecentActions',
-      'salesDetailAction',
-      'salesKebabAction',
-      'kasirSaleNotify',
-      'penjualan',
-      'returJual',
-      'stok',
-      'opname',
-      'stokKebabAction',
-      'kartuStok',
-      'kartuStokKebabAction',
-      'rencana',
-      'pesanan',
-      'pembelian',
-      'returBeli',
-      'produk',
-      'kategori',
-      'satuan',
-      'rak',
-      'supplier',
-      'users',
-      'laporan',
-      'reportPenjualan',
-      'reportPembelian',
-      'reportPersediaan',
-      'reportKartuStok',
-      'reportLabaRugi',
-      'reportStokNegatif',
-      'reportStokKadaluarsa',
-      'reportRetur',
-      'reportPriceHistory',
-      'profilApotek',
-      'pengaturan',
-      'printerStruk',
-    ],
-  },
-];
-
-const DEFAULT_TENANT_FEATURE_CATALOG: Record<string, string> = {
-  dashboard: 'Dashboard',
-  produk: 'Master Produk',
-  kategori: 'Master Kategori',
-  satuan: 'Master Satuan',
-  rak: 'Master Rak',
-  supplier: 'Master Supplier',
-  users: 'Manajemen Pengguna',
-  rencana: 'Rencana Pembelian',
-  pesanan: 'Pesanan Pembelian',
-  pembelian: 'Faktur Pembelian',
-  returBeli: 'Retur Pembelian',
-  kasir: 'Menu Kasir (Transaksi)',
-  kasirRecent: 'Kasir — Kartu Transaksi Terbaru (Lihat Saja)',
-  kasirRecentActions: 'Aksi Detail & Cetak Ulang — Kartu Transaksi Terbaru',
-  salesDetailAction: 'Tombol Detail — Daftar Penjualan',
-  salesKebabAction: 'Menu Kebab — Daftar Penjualan',
-  kasirSaleNotify: 'Notifikasi Penjualan Real-time (Gudang)',
-  penjualan: 'Daftar Penjualan',
-  returJual: 'Retur Penjualan',
-  stok: 'Daftar Produk',
-  opname: 'Stok Opname',
-  stokKebabAction: 'Menu Kebab — Daftar Produk/Stok',
-  kartuStok: 'Buku Kartu Stok Mutasi Obat',
-  kartuStokKebabAction: 'Menu Kebab — Buku Kartu Stok Mutasi Obat',
-  laporan: 'Laporan & Kartu Stok',
-  reportKartuStok: 'Laporan Kartu Stok',
-  reportLabaRugi: 'Laporan Keuangan (Laba-Rugi)',
-  reportPembelian: 'Laporan Pembelian',
-  reportPenjualan: 'Laporan Penjualan',
-  reportPersediaan: 'Laporan Persediaan',
-  reportStokNegatif: 'Laporan Stok Negatif',
-  reportStokKadaluarsa: 'Laporan Stok Kadaluarsa',
-  reportRetur: 'Laporan Retur',
-  reportPriceHistory: 'Laporan Riwayat Harga (Price History Report)',
-  profilApotek: 'Profil Apotek',
-  pengaturan: 'Pajak & Diskon',
-  backupRestore: 'Backup & Restore',
-  printerStruk: 'Printer & Struk',
-  auditLog: 'Aktivitas Log',
-};
 
 function formatShortDate(raw?: string): string {
   if (!raw) return '-';
@@ -579,13 +379,9 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
   };
 
   const toggleTenantFeature = (key: string) => {
+    const validSet = new Set(Object.keys(modData?.features || DEFAULT_TENANT_FEATURE_CATALOG));
     setModPresetId('custom');
-    setModAllowedSet((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setModAllowedSet((prev) => applyHierarchyToggle(prev, key, validSet));
   };
 
   const toggleTenantCategoryAll = (keys: string[]) => {
@@ -1440,15 +1236,36 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 const featureMap = modData.features || DEFAULT_TENANT_FEATURE_CATALOG;
                 const featureEntries = Object.entries(featureMap);
                 const allKeys = featureEntries.map(([k]) => k);
-                const knownCategoryKeys = new Set(TENANT_MODULE_CATEGORIES.flatMap((c) => c.keys));
+                const knownCategoryKeys = new Set(
+                  FEATURE_CATALOG_CATEGORIES.flatMap((cat) => getAllKeysInCategory(cat)),
+                );
                 const extraKeys = allKeys.filter((k) => !knownCategoryKeys.has(k));
-                const groups = [
-                  ...TENANT_MODULE_CATEGORIES.map((g) => ({
-                    ...g,
-                    keys: g.keys.filter((k) => Boolean(featureMap[k])),
-                  })),
+                const groups: Array<FeatureCategoryGroup & {keys: string[]}> = [
+                  ...FEATURE_CATALOG_CATEGORIES.map((cat) => {
+                    const filteredMods = cat.modules
+                      .map((m) => ({
+                        ...m,
+                        subFeatures: (m.subFeatures || []).filter((sf) => Boolean(featureMap[sf.key])),
+                      }))
+                      .filter((m) => Boolean(featureMap[m.key]) || (m.subFeatures && m.subFeatures.length > 0));
+                    return {
+                      ...cat,
+                      modules: filteredMods,
+                      keys: getAllKeysInCategory({...cat, modules: filteredMods}, featureMap),
+                    };
+                  }),
                   ...(extraKeys.length > 0
-                    ? [{id: 'lainnya', label: 'Fitur Tambahan', keys: extraKeys}]
+                    ? [
+                        {
+                          id: 'lainnya',
+                          label: 'Fitur Tambahan',
+                          modules: extraKeys.map((k) => ({
+                            key: k,
+                            label: featureMap[k] || k,
+                          })),
+                          keys: extraKeys,
+                        },
+                      ]
                     : []),
                 ].filter((g) => g.keys.length > 0);
                 const q = modSearch.trim().toLowerCase();
@@ -1489,19 +1306,19 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                             }`}
                           >
-                            Batasi Modul &amp; Fitur
+                            Batasi Modul &amp; Sub-Fitur
                           </button>
                         </div>
 
                         <div className="text-xs font-semibold text-slate-600 tabular-nums dark:text-slate-300">
-                          {activeCount} / {allKeys.length} fitur aktif
+                          {activeCount} / {allKeys.length} fitur &amp; sub-fitur aktif
                         </div>
                       </div>
 
                       <p className="text-xs text-slate-500">
                         {modMode === 'ALL'
-                          ? 'Seluruh modul terbuka untuk Admin toko ini (peran staf tetap dapat dibatasi oleh Admin toko lewat RBAC). Admin Pemilik Skrip tidak pernah dibatasi.'
-                          : 'Batas ini berlaku ketat untuk seluruh pengguna di dalam Tenant ini—termasuk Admin toko. Fitur yang tidak dicentang disembunyikan dari menu dan ditolak server.'}
+                          ? 'Seluruh modul & sub-fitur (termasuk System Health Center terisolasi Tenant) terbuka untuk Admin toko ini. Admin Pemilik Skrip tidak pernah dibatasi.'
+                          : 'Batas ini berlaku ketat per Modul dan Sub-Fitur untuk seluruh pengguna di dalam Tenant ini—termasuk Admin toko. Sub-fitur System Health Center hanya memindai database Tenant sendiri.'}
                       </p>
 
                       {modMode === 'CUSTOM' && (
@@ -1552,7 +1369,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                               type="search"
                               value={modSearch}
                               onChange={(e) => setModSearch(e.target.value)}
-                              placeholder="Cari modul atau kode fitur..."
+                              placeholder="Cari modul, sub-fitur, atau kode..."
                               className="w-full rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
                             />
                           </div>
@@ -1568,31 +1385,57 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                               key={grp.id}
                               className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-800/40"
                             >
-                              <div className="flex items-center justify-between">
+                              <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-bold text-slate-900 dark:text-white">
                                   {grp.label}
                                 </span>
-                                <span className="text-[11px] font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                                <span className="text-[11px] font-semibold text-emerald-700 tabular-nums whitespace-nowrap dark:text-emerald-400">
                                   {grp.keys.length}/{grp.keys.length} aktif
                                 </span>
                               </div>
-                              <p className="mt-1.5 text-[11px] text-slate-500">
-                                {grp.keys.map((k) => featureMap[k] || k).join(', ')}
-                              </p>
+                              <ul className="mt-2 space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                                {grp.modules.map((m) => (
+                                  <li key={m.key} className="flex items-center justify-between gap-2">
+                                    <span className="truncate">{m.label}</span>
+                                    {m.subFeatures && m.subFeatures.length > 0 && (
+                                      <span className="font-mono text-[10px] text-slate-400 tabular-nums whitespace-nowrap">
+                                        +{m.subFeatures.length} sub
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
                             </div>
                           ))}
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                           {groups.map((grp) => {
-                            const visibleKeys = grp.keys.filter((k) => {
-                              if (!q) return true;
-                              return (
-                                k.toLowerCase().includes(q) ||
-                                String(featureMap[k] || '').toLowerCase().includes(q)
-                              );
-                            });
-                            if (visibleKeys.length === 0) return null;
+                            const visibleMods = grp.modules
+                              .map((m) => {
+                                const modMatches =
+                                  !q ||
+                                  grp.label.toLowerCase().includes(q) ||
+                                  m.key.toLowerCase().includes(q) ||
+                                  m.label.toLowerCase().includes(q) ||
+                                  String(featureMap[m.key] || '').toLowerCase().includes(q);
+                                const matchingSubs = (m.subFeatures || []).filter((sf) => {
+                                  if (!q || modMatches) return true;
+                                  return (
+                                    sf.key.toLowerCase().includes(q) ||
+                                    sf.label.toLowerCase().includes(q) ||
+                                    String(featureMap[sf.key] || '').toLowerCase().includes(q)
+                                  );
+                                });
+                                if (!modMatches && matchingSubs.length === 0) return null;
+                                return {
+                                  ...m,
+                                  visibleSubFeatures: modMatches ? m.subFeatures || [] : matchingSubs,
+                                };
+                              })
+                              .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+                            if (visibleMods.length === 0) return null;
                             const grpCheckedCount = grp.keys.filter((k) =>
                               modAllowedSet.has(k),
                             ).length;
@@ -1621,29 +1464,77 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                                   </button>
                                 </div>
 
-                                <div className="space-y-1.5">
-                                  {visibleKeys.map((featKey) => {
-                                    const checked = modAllowedSet.has(featKey);
+                                <div className="space-y-2.5">
+                                  {visibleMods.map((mod) => {
+                                    const parentChecked = modAllowedSet.has(mod.key);
+                                    const modAllKeys = getAllKeysForModule(mod, featureMap);
+                                    const subCheckedCount = (mod.subFeatures || []).filter((sf) =>
+                                      modAllowedSet.has(sf.key),
+                                    ).length;
+                                    const subTotal = (mod.subFeatures || []).length;
+
                                     return (
-                                      <label
-                                        key={featKey}
-                                        className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-xs hover:bg-white dark:hover:bg-slate-800/70"
+                                      <div
+                                        key={mod.key}
+                                        className="rounded-lg border border-slate-200/80 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60"
                                       >
-                                        <input
-                                          type="checkbox"
-                                          checked={checked}
-                                          onChange={() => toggleTenantFeature(featKey)}
-                                          className="mt-0.5 shrink-0"
-                                        />
-                                        <span className="min-w-0 flex-1">
-                                          <span className="font-medium text-slate-800 dark:text-slate-200">
-                                            {featureMap[featKey] || featKey}
-                                          </span>{' '}
-                                          <span className="font-mono text-[10px] text-slate-400">
-                                            ({featKey})
-                                          </span>
-                                        </span>
-                                      </label>
+                                        <div className="flex items-start justify-between gap-2">
+                                          <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-xs">
+                                            <input
+                                              type="checkbox"
+                                              checked={parentChecked}
+                                              onChange={() => toggleTenantFeature(mod.key)}
+                                              className="mt-0.5 shrink-0 accent-cyan-700"
+                                            />
+                                            <span className="min-w-0 flex-1">
+                                              <span className="font-semibold text-slate-900 dark:text-white">
+                                                {mod.label}
+                                              </span>{' '}
+                                              <span className="font-mono text-[10px] text-slate-400">
+                                                ({mod.key})
+                                              </span>
+                                            </span>
+                                          </label>
+                                          {subTotal > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => toggleTenantCategoryAll(modAllKeys)}
+                                              className="shrink-0 font-mono text-[10px] font-semibold text-cyan-700 tabular-nums hover:underline dark:text-cyan-400"
+                                            >
+                                              {subCheckedCount}/{subTotal} sub
+                                            </button>
+                                          )}
+                                        </div>
+
+                                        {mod.visibleSubFeatures.length > 0 && (
+                                          <div className="mt-2 ml-5 space-y-1 border-l border-slate-200 pl-3 dark:border-slate-700">
+                                            {mod.visibleSubFeatures.map((sub) => {
+                                              const subChecked = modAllowedSet.has(sub.key);
+                                              return (
+                                                <label
+                                                  key={sub.key}
+                                                  className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 text-[11px] hover:bg-slate-50 dark:hover:bg-slate-800/70"
+                                                >
+                                                  <input
+                                                    type="checkbox"
+                                                    checked={subChecked}
+                                                    onChange={() => toggleTenantFeature(sub.key)}
+                                                    className="mt-0.5 shrink-0 accent-cyan-700"
+                                                  />
+                                                  <span className="min-w-0 flex-1">
+                                                    <span className="text-slate-700 dark:text-slate-300">
+                                                      {sub.label}
+                                                    </span>{' '}
+                                                    <span className="font-mono text-[10px] text-slate-400">
+                                                      ({sub.key})
+                                                    </span>
+                                                  </span>
+                                                </label>
+                                              );
+                                            })}
+                                          </div>
+                                        )}
+                                      </div>
                                     );
                                   })}
                                 </div>

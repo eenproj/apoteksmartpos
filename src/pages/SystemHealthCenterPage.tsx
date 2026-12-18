@@ -249,15 +249,32 @@ const ObjectDetailsView: React.FC<{data: unknown}> = ({data}) => {
 };
 
 export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({mode}) => {
-  const {user, setActivePage, showToast, askConfirm} = useApotek();
+  const {user, hasFeature, setActivePage, showToast, askConfirm} = useApotek();
   const isAdmin = String(user?.role || '').toUpperCase() === 'ADMIN';
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
+  const ownTenantCode = String(user?.tenantCode || '').trim().toUpperCase();
+  const ownTenantName = String(user?.tenantName || ownTenantCode || 'Toko Aktif').trim();
+
+  const hasModeAccess = isOwner || hasFeature(mode);
+  const canRunFullDashboardScan = isOwner || hasFeature('systemHealthRunFullScan');
+  const canViewHealthHistory = isOwner || hasFeature('systemHealthHistory');
+  const canIeScan = isOwner || hasFeature('dataIntegrityScan');
+  const canIeDiagnosis = isOwner || hasFeature('dataIntegrityDiagnosis');
+  const canIeStockRecon = isOwner || hasFeature('dataIntegrityStockRecon');
+  const canIeRecovery = isOwner || hasFeature('dataIntegrityRecovery');
+  const canIePrevention = isOwner || hasFeature('dataIntegrityPrevention');
+  const canArchiveSettings = isOwner || hasFeature('dataArchivingSettings');
+  const canArchiveExecute = isOwner || hasFeature('dataArchivingExecute');
 
   // Common Owner Tenant List
-  const [tenants, setTenants] = useState<TenantRecord[]>([]);
+  const [tenants, setTenants] = useState<TenantRecord[]>(() =>
+    ownTenantCode ? [{code: ownTenantCode, name: ownTenantName, status: 'AKTIF'}] : [],
+  );
   const [tenantSearch, setTenantSearch] = useState('');
-  const [selectAllTenants, setSelectAllTenants] = useState(true);
-  const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
+  const [selectAllTenants, setSelectAllTenants] = useState(isOwner);
+  const [selectedCodes, setSelectedCodes] = useState<string[]>(() =>
+    !isOwner && ownTenantCode ? [ownTenantCode] : [],
+  );
 
   // Shared Dashboard Snapshot State
   const [dashLoading, setDashLoading] = useState(false);
@@ -350,28 +367,60 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
     );
   }, [activeTenants, tenantSearch]);
 
-  const effectiveTenantCodes = useMemo(
-    () => (selectAllTenants ? [] : selectedCodes),
-    [selectAllTenants, selectedCodes],
-  );
+  const effectiveTenantCodes = useMemo(() => {
+    if (!isOwner) return ownTenantCode ? [ownTenantCode] : [];
+    return selectAllTenants ? [] : selectedCodes;
+  }, [isOwner, ownTenantCode, selectAllTenants, selectedCodes]);
 
   const singleTenantCode = useMemo(() => {
+    if (!isOwner) return ownTenantCode;
     if (!selectAllTenants && selectedCodes.length === 1) return selectedCodes[0];
     return '';
-  }, [selectAllTenants, selectedCodes]);
+  }, [isOwner, ownTenantCode, selectAllTenants, selectedCodes]);
+
+  const allowedIeTabs = useMemo<IntegrityTab[]>(() => {
+    const out: IntegrityTab[] = [];
+    if (canIeScan) out.push('scan');
+    if (canIeDiagnosis) out.push('diagnosis');
+    if (canIeStockRecon) out.push('stockReconciliation');
+    if (canIeRecovery) out.push('recovery');
+    if (canIePrevention) out.push('prevention');
+    return out;
+  }, [canIeScan, canIeDiagnosis, canIeStockRecon, canIeRecovery, canIePrevention]);
+
+  useEffect(() => {
+    if (allowedIeTabs.length > 0 && !allowedIeTabs.includes(ieTab)) {
+      setIeTab(allowedIeTabs[0]);
+    }
+  }, [allowedIeTabs, ieTab]);
+
+  useEffect(() => {
+    if (isOwner) return;
+    if (diagSubTab !== 'analysis') setDiagSubTab('analysis');
+    if (stockSubTab === 'stockSafety') setStockSubTab('stockCore');
+    if (recSubTab === 'backupNow') setRecSubTab('backupStatus');
+    if (prevSubTab === 'failureInjection') setPrevSubTab('spreadsheetHealth');
+  }, [isOwner, diagSubTab, stockSubTab, recSubTab, prevSubTab]);
 
   const loadTenantsList = useCallback(async () => {
-    if (!isOwner) return;
+    if (!isOwner) {
+      if (ownTenantCode) {
+        setTenants([{code: ownTenantCode, name: ownTenantName, status: 'AKTIF'}]);
+        setSelectAllTenants(false);
+        setSelectedCodes([ownTenantCode]);
+      }
+      return;
+    }
     try {
       const list = await apotekApi.call<TenantRecord[]>('listTenants');
       setTenants(Array.isArray(list) ? list : []);
     } catch {
       // Non-blocking
     }
-  }, [isOwner]);
+  }, [isOwner, ownTenantCode, ownTenantName]);
 
   const loadDashboardData = useCallback(async () => {
-    if (!isOwner) return;
+    if (!isOwner && !hasFeature('systemHealthDashboard')) return;
     setDashLoading(true);
     try {
       const [snapRes, histRes] = await Promise.all([
@@ -382,7 +431,9 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             integrity?: SystemHealthReport;
           } | null;
         }>('getSystemHealthDashboardSnapshot'),
-        apotekApi.call<{history?: SystemHealthHistoryItem[]}>('getSystemHealthHistory'),
+        canViewHealthHistory
+          ? apotekApi.call<{history?: SystemHealthHistoryItem[]}>('getSystemHealthHistory')
+          : Promise.resolve({history: []}),
       ]);
       if (snapRes?.snapshot) {
         setDashHealth(snapRes.snapshot.health || null);
@@ -395,17 +446,17 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
     } finally {
       setDashLoading(false);
     }
-  }, [isOwner, showToast]);
+  }, [isOwner, hasFeature, canViewHealthHistory, showToast]);
 
   const loadHistoryOnly = useCallback(async () => {
-    if (!isOwner) return;
+    if (!canViewHealthHistory) return;
     try {
       const histRes = await apotekApi.call<{history?: SystemHealthHistoryItem[]}>('getSystemHealthHistory');
       setHealthHistory(Array.isArray(histRes?.history) ? histRes.history : []);
     } catch {
       // Optional
     }
-  }, [isOwner]);
+  }, [canViewHealthHistory]);
 
   const loadMonitoringStatus = useCallback(async () => {
     if (!isOwner) return;
@@ -418,7 +469,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
   }, [isOwner]);
 
   const loadSingleArchiveStatus = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!isOwner && !hasFeature('dataArchiving')) return;
     setArchLoading(true);
     try {
       const res = await apotekApi.call<ArchiveStatusPayload>('getDataArchiveStatus');
@@ -430,23 +481,33 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
     } finally {
       setArchLoading(false);
     }
-  }, [isAdmin, showToast]);
+  }, [isOwner, hasFeature, showToast]);
 
   useEffect(() => {
-    if (!isOwner) return;
+    if (!hasModeAccess) return;
     if (mode === 'systemHealthDashboard') {
       void loadDashboardData();
     } else if (mode === 'systemHealth') {
       void loadTenantsList();
-      void loadHistoryOnly();
+      if (canViewHealthHistory) void loadHistoryOnly();
     } else if (mode === 'dataIntegrity') {
       void loadTenantsList();
-      void loadMonitoringStatus();
+      if (isOwner) void loadMonitoringStatus();
     } else if (mode === 'dataArchiving') {
-      void loadTenantsList();
+      if (isOwner) void loadTenantsList();
       void loadSingleArchiveStatus();
     }
-  }, [mode, isOwner, loadDashboardData, loadTenantsList, loadHistoryOnly, loadMonitoringStatus, loadSingleArchiveStatus]);
+  }, [
+    mode,
+    hasModeAccess,
+    isOwner,
+    canViewHealthHistory,
+    loadDashboardData,
+    loadTenantsList,
+    loadHistoryOnly,
+    loadMonitoringStatus,
+    loadSingleArchiveStatus,
+  ]);
 
   // ============== DASHBOARD COMPUTED DATA ==============
   const allDashChecks = useMemo(() => {
@@ -571,28 +632,29 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
     });
   }, [healthHistory]);
 
-  const isAdminScopedMode = mode === 'pwaOfflineSync' || mode === 'realtimeLogs';
-  if (!isOwner && !(isAdmin && isAdminScopedMode)) {
+  if (!hasModeAccess) {
     return (
       <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
-        Akses System Health Center &amp; Integrity Engine hanya untuk Admin Pemilik Skrip.
+        Anda tidak memiliki hak akses untuk modul System Health Center ini.
       </div>
     );
   }
 
   const handleRunFullDashboardScan = async () => {
-    if (dashRunning) return;
+    if (dashRunning || !canRunFullDashboardScan) return;
     const ok = await askConfirm({
       title: 'Jalankan Pemeriksaan System Health & Integritas',
-      message:
-        'Pemeriksaan read-only akan memindai seluruh tenant aktif dan menyimpan snapshot ke database master. Lanjutkan?',
+      message: isOwner
+        ? 'Pemeriksaan read-only akan memindai seluruh tenant aktif dan menyimpan snapshot ke database master. Lanjutkan?'
+        : `Pemeriksaan read-only akan memindai database toko ${ownTenantName} (${ownTenantCode}) dan menyimpan snapshot terbaru. Lanjutkan?`,
       confirmText: 'Jalankan Sekarang',
     });
     if (!ok) return;
     setDashRunning(true);
     try {
-      const health = await apotekApi.call<SystemHealthReport>('runSystemHealthCenter', []);
-      const integrity = await apotekApi.call<SystemHealthReport>('runDataIntegrityCenter', []);
+      const scopeCodes = isOwner ? [] : effectiveTenantCodes;
+      const health = await apotekApi.call<SystemHealthReport>('runSystemHealthCenter', scopeCodes);
+      const integrity = await apotekApi.call<SystemHealthReport>('runDataIntegrityCenter', scopeCodes);
       const saved = await apotekApi.call<{savedAt?: string}>('saveSystemHealthDashboardSnapshot', {
         health,
         integrity,
@@ -602,8 +664,12 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
       setDashSavedAt(saved?.savedAt || new Date().toISOString());
       setCheckPage(0);
       setFindingPage(0);
-      showToast('Hasil pemeriksaan berhasil disimpan pada database master.');
-      void loadHistoryOnly();
+      showToast(
+        isOwner
+          ? 'Hasil pemeriksaan berhasil disimpan pada database master.'
+          : 'Hasil pemeriksaan berhasil disimpan untuk toko Anda.',
+      );
+      if (canViewHealthHistory) void loadHistoryOnly();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Pemeriksaan gagal.', 'error');
     } finally {
@@ -1113,13 +1179,27 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
   };
 
   // ============== REUSABLE TENANT PICKER ==============
-  const renderTenantPicker = () => (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+  const renderTenantPicker = () => {
+    if (!isOwner) {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
           <div className="text-xs font-bold text-slate-900 dark:text-white">
-            Pemilih Toko / Apotek (Scope Tenant)
+            Scope Tenant Aktif: {ownTenantName}{' '}
+            <span className="font-mono text-cyan-700 dark:text-cyan-400">({ownTenantCode})</span>
           </div>
+          <div className="text-[11px] text-slate-500">
+            Pemeriksaan terisolasi khusus pada database toko Anda.
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              Pemilih Toko / Apotek (Scope Tenant)
+            </div>
           <div className="text-[11px] text-slate-500">
             {selectAllTenants
               ? `Semua toko aktif dipilih (${activeTenants.length} toko).`
@@ -1198,7 +1278,8 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   // ============== KPI MODAL DATA ==============
   const kpiDefinitions: Record<KpiKey, {title: string; desc: string; match: (c: SystemHealthCheckItem) => boolean}> = {
@@ -1268,16 +1349,15 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
     id: AppPageId;
     label: string;
     icon: React.ComponentType<{className?: string}>;
-    ownerOnly?: boolean;
   }> = [
-    {id: 'systemHealthDashboard', label: 'Dashboard Ringkasan', icon: ShieldCheck, ownerOnly: true},
-    {id: 'systemHealth', label: 'Integritas & Health DB', icon: HeartPulse, ownerOnly: true},
-    {id: 'dataIntegrity', label: 'Data Integrity Engine', icon: ShieldAlert, ownerOnly: true},
+    {id: 'systemHealthDashboard', label: 'Dashboard Ringkasan', icon: ShieldCheck},
+    {id: 'systemHealth', label: 'Integritas & Health DB', icon: HeartPulse},
+    {id: 'dataIntegrity', label: 'Data Integrity Engine', icon: ShieldAlert},
     {id: 'pwaOfflineSync', label: 'Sinkronisasi Offline PWA', icon: RefreshCw},
     {id: 'realtimeLogs', label: 'Diagnostik Log Real-Time', icon: Activity},
-    {id: 'dataArchiving', label: 'Arsip & Retensi Data', icon: Archive, ownerOnly: true},
+    {id: 'dataArchiving', label: 'Arsip & Retensi Data', icon: Archive},
   ];
-  const topTabs = allTopTabs.filter((t) => !t.ownerOnly || isOwner);
+  const topTabs = allTopTabs.filter((t) => isOwner || hasFeature(t.id));
 
   const gaugePct = Math.max(0, Math.min(100, dashMetrics.score ?? 0));
   const gaugeColor = gaugePct >= 90 ? '#16a34a' : gaugePct >= 75 ? '#f59e0b' : '#dc2626';
@@ -1319,7 +1399,9 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Pusat Kesehatan &amp; Integritas Sistem Lintas Toko
+                {isOwner
+                  ? 'Pusat Kesehatan & Integritas Sistem Lintas Toko'
+                  : `Pusat Kesehatan & Integritas Sistem (${ownTenantName})`}
               </h2>
               <p className="text-xs text-slate-500">
                 Terakhir diperiksa:{' '}
@@ -1329,22 +1411,26 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setActivePage('dataIntegrity')}
-                className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-              >
-                Buka Integrity Engine
-              </button>
-              <button
-                type="button"
-                disabled={dashRunning}
-                onClick={() => void handleRunFullDashboardScan()}
-                className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
-              >
-                <Play className="h-3.5 w-3.5" />
-                <span>{dashRunning ? 'Memeriksa...' : 'Jalankan Pemeriksaan'}</span>
-              </button>
+              {(isOwner || hasFeature('dataIntegrity')) && (
+                <button
+                  type="button"
+                  onClick={() => setActivePage('dataIntegrity')}
+                  className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                >
+                  Buka Integrity Engine
+                </button>
+              )}
+              {canRunFullDashboardScan && (
+                <button
+                  type="button"
+                  disabled={dashRunning}
+                  onClick={() => void handleRunFullDashboardScan()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>{dashRunning ? 'Memeriksa...' : 'Jalankan Pemeriksaan'}</span>
+                </button>
+              )}
             </div>
           </section>
 
@@ -1737,6 +1823,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             )}
           </section>
 
+          {canViewHealthHistory && (
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1826,6 +1913,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
               </div>
             )}
           </section>
+          )}
         </div>
       )}
 
@@ -1834,33 +1922,41 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
         <div className="space-y-6">
           {renderTenantPicker()}
 
-          <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
-            {(
-              [
-                {id: 'scan', label: '01 · Integrity Scan'},
-                {id: 'diagnosis', label: '02 · Diagnosis & Repair'},
-                {id: 'stockReconciliation', label: '03 · Rekonsiliasi Stok'},
-                {id: 'recovery', label: '04 · Backup & Recovery'},
-                {id: 'prevention', label: '05 · Prevention & Test'},
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setIeTab(t.id)}
-                className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                  ieTab === t.id
-                    ? 'bg-cyan-700 text-white'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          {allowedIeTabs.length === 0 ? (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-xs font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+              Belum ada sub-fitur Data Integrity Engine yang diaktifkan untuk akun atau toko Anda.
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
+                {(
+                  [
+                    {id: 'scan', label: '01 · Integrity Scan', allowed: canIeScan},
+                    {id: 'diagnosis', label: '02 · Diagnosis & Repair', allowed: canIeDiagnosis},
+                    {id: 'stockReconciliation', label: '03 · Rekonsiliasi Stok', allowed: canIeStockRecon},
+                    {id: 'recovery', label: '04 · Backup & Recovery', allowed: canIeRecovery},
+                    {id: 'prevention', label: '05 · Prevention & Test', allowed: canIePrevention},
+                  ] as const
+                )
+                  .filter((t) => t.allowed)
+                  .map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setIeTab(t.id)}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                        ieTab === t.id
+                          ? 'bg-cyan-700 text-white'
+                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+              </div>
 
-          {/* Tab 1: Integrity Scan */}
-          {ieTab === 'scan' && (
+              {/* Tab 1: Integrity Scan */}
+              {ieTab === 'scan' && canIeScan && (
             <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -1934,7 +2030,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                                   <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(c.status)}`}>
                                     {c.status}
                                   </span>
-                                  {isWarnOrFail && (
+                                  {isOwner && isWarnOrFail && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -1971,29 +2067,31 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           )}
 
           {/* Tab 2: Diagnosis & Repair */}
-          {ieTab === 'diagnosis' && (
+          {ieTab === 'diagnosis' && canIeDiagnosis && (
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
                 {(
                   [
-                    {id: 'analysis', label: 'Root Cause & Rekomendasi'},
-                    {id: 'controlledRepair', label: 'Controlled Repair Executor'},
-                    {id: 'monitoring', label: 'Riwayat & Monitoring Otomatis'},
+                    {id: 'analysis', label: 'Root Cause & Rekomendasi', ownerOnly: false},
+                    {id: 'controlledRepair', label: 'Controlled Repair Executor', ownerOnly: true},
+                    {id: 'monitoring', label: 'Riwayat & Monitoring Otomatis', ownerOnly: true},
                   ] as const
-                ).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setDiagSubTab(s.id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                      diagSubTab === s.id
-                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
+                )
+                  .filter((s) => !s.ownerOnly || isOwner)
+                  .map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setDiagSubTab(s.id)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                        diagSubTab === s.id
+                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
               </div>
 
               {diagSubTab === 'analysis' && (
@@ -2402,31 +2500,33 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           )}
 
           {/* Tab 3: Rekonsiliasi Stok */}
-          {ieTab === 'stockReconciliation' && (
+          {ieTab === 'stockReconciliation' && canIeStockRecon && (
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap gap-2">
                 {(
                   [
-                    {id: 'stockCore', label: 'Master, Batch & Kartu Stok'},
-                    {id: 'stockTransactions', label: 'Transaksi & Jurnal'},
-                    {id: 'stockOrphans', label: 'Mutasi Yatim & Duplikasi'},
-                    {id: 'stockRecoveryPreview', label: 'Kandidat Recovery'},
-                    {id: 'stockSafety', label: 'Uji Concurrency & Isolasi'},
+                    {id: 'stockCore', label: 'Master, Batch & Kartu Stok', ownerOnly: false},
+                    {id: 'stockTransactions', label: 'Transaksi & Jurnal', ownerOnly: false},
+                    {id: 'stockOrphans', label: 'Mutasi Yatim & Duplikasi', ownerOnly: false},
+                    {id: 'stockRecoveryPreview', label: 'Kandidat Recovery', ownerOnly: false},
+                    {id: 'stockSafety', label: 'Uji Concurrency & Isolasi', ownerOnly: true},
                   ] as const
-                ).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setStockSubTab(s.id)}
-                    className={`rounded-xl px-3 py-2 text-xs font-bold ${
-                      stockSubTab === s.id
-                        ? 'bg-cyan-700 text-white'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
+                )
+                  .filter((s) => !s.ownerOnly || isOwner)
+                  .map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setStockSubTab(s.id)}
+                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                        stockSubTab === s.id
+                          ? 'bg-cyan-700 text-white'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
               </div>
               <div className="flex items-center justify-between rounded-xl bg-slate-50 p-4 text-xs dark:bg-slate-800/50">
                 <span>Jalankan pemeriksaan diagnostik read-only pada tenant terpilih.</span>
@@ -2444,31 +2544,33 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           )}
 
           {/* Tab 4: Backup & Recovery */}
-          {ieTab === 'recovery' && (
+          {ieTab === 'recovery' && canIeRecovery && (
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap gap-2">
                 {(
                   [
-                    {id: 'backupStatus', label: 'Status Backup'},
-                    {id: 'backupNow', label: 'Backup Manual Drive'},
-                    {id: 'backupValidate', label: 'Validasi Backup Drive'},
-                    {id: 'backupDryRun', label: 'Restore Dry-Run (JSON)'},
-                    {id: 'pitr', label: 'PITR Snapshot'},
+                    {id: 'backupStatus', label: 'Status Backup', ownerOnly: false},
+                    {id: 'backupNow', label: 'Backup Manual Drive', ownerOnly: true},
+                    {id: 'backupValidate', label: 'Validasi Backup Drive', ownerOnly: false},
+                    {id: 'backupDryRun', label: 'Restore Dry-Run (JSON)', ownerOnly: false},
+                    {id: 'pitr', label: 'PITR Snapshot', ownerOnly: false},
                   ] as const
-                ).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setRecSubTab(s.id)}
-                    className={`rounded-xl px-3 py-2 text-xs font-bold ${
-                      recSubTab === s.id
-                        ? 'bg-cyan-700 text-white'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
+                )
+                  .filter((s) => !s.ownerOnly || isOwner)
+                  .map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setRecSubTab(s.id)}
+                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                        recSubTab === s.id
+                          ? 'bg-cyan-700 text-white'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4 text-xs dark:bg-slate-800/50">
@@ -2493,7 +2595,11 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                   </>
                 ) : recSubTab === 'pitr' ? (
                   <>
-                    <span>Periksa status snapshot PITR atau buat baseline snapshot baru.</span>
+                    <span>
+                      {isOwner
+                        ? 'Periksa status snapshot PITR atau buat baseline snapshot baru.'
+                        : 'Periksa status snapshot PITR toko aktif (Read-Only).'}
+                    </span>
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -2505,21 +2611,23 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                       >
                         Status PITR
                       </button>
-                      <button
-                        type="button"
-                        disabled={ieBusy}
-                        onClick={() =>
-                          void runEngineAction('pitrBaseline', {}, setRecActionRes, 'Baseline PITR')
-                        }
-                        className="rounded-xl bg-cyan-700 px-3.5 py-2 font-bold text-white hover:bg-cyan-800"
-                      >
-                        Buat Baseline PITR
-                      </button>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          disabled={ieBusy}
+                          onClick={() =>
+                            void runEngineAction('pitrBaseline', {}, setRecActionRes, 'Baseline PITR')
+                          }
+                          className="rounded-xl bg-cyan-700 px-3.5 py-2 font-bold text-white hover:bg-cyan-800"
+                        >
+                          Buat Baseline PITR
+                        </button>
+                      )}
                     </div>
                   </>
                 ) : (
                   <>
-                    <span>Eksekusi operasi backup lintas tenant yang dipilih.</span>
+                    <span>Eksekusi operasi backup pada tenant yang dipilih.</span>
                     <button
                       type="button"
                       disabled={ieBusy}
@@ -2537,31 +2645,33 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           )}
 
           {/* Tab 5: Prevention & Test */}
-          {ieTab === 'prevention' && (
+          {ieTab === 'prevention' && canIePrevention && (
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap gap-2">
                 {(
                   [
-                    {id: 'spreadsheetHealth', label: 'Kapasitas Spreadsheet'},
-                    {id: 'stressTest', label: 'Read-only Stress Test'},
-                    {id: 'failureInjection', label: 'Failure Injection Terisolasi'},
-                    {id: 'postTxReport', label: 'Post-Transaction Validation'},
-                    {id: 'recoveryAudit', label: 'Recovery Audit & WAL Snapshot'},
+                    {id: 'spreadsheetHealth', label: 'Kapasitas Spreadsheet', ownerOnly: false},
+                    {id: 'stressTest', label: 'Read-only Stress Test', ownerOnly: false},
+                    {id: 'failureInjection', label: 'Failure Injection Terisolasi', ownerOnly: true},
+                    {id: 'postTxReport', label: 'Post-Transaction Validation', ownerOnly: false},
+                    {id: 'recoveryAudit', label: 'Recovery Audit & WAL Snapshot', ownerOnly: false},
                   ] as const
-                ).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setPrevSubTab(s.id)}
-                    className={`rounded-xl px-3 py-2 text-xs font-bold ${
-                      prevSubTab === s.id
-                        ? 'bg-cyan-700 text-white'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
+                )
+                  .filter((s) => !s.ownerOnly || isOwner)
+                  .map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setPrevSubTab(s.id)}
+                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                        prevSubTab === s.id
+                          ? 'bg-cyan-700 text-white'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
               </div>
 
               {(prevSubTab === 'spreadsheetHealth' || prevSubTab === 'stressTest') && (
@@ -2689,45 +2799,49 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                         >
                           Verifikasi Snapshot WAL
                         </button>
-                        <button
-                          type="button"
-                          disabled={ieBusy || !singleTenantCode}
-                          onClick={() => void handleRecoverStaleWal()}
-                          className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-700 disabled:opacity-40"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          <span>Pulihkan Jurnal Terputus</span>
-                        </button>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            disabled={ieBusy || !singleTenantCode}
+                            onClick={() => void handleRecoverStaleWal()}
+                            className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-700 disabled:opacity-40"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>Pulihkan Jurnal Terputus</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <div className="space-y-2 rounded-xl border border-slate-200 p-4 text-xs dark:border-slate-700">
-                      <div className="font-bold text-slate-900 dark:text-white">
-                        Manual Rollback Repair Plan (Status APPLIED)
+                    {isOwner && (
+                      <div className="space-y-2 rounded-xl border border-slate-200 p-4 text-xs dark:border-slate-700">
+                        <div className="font-bold text-slate-900 dark:text-white">
+                          Manual Rollback Repair Plan (Status APPLIED)
+                        </div>
+                        <input
+                          type="text"
+                          value={rollbackPlanId}
+                          onChange={(e) => setRollbackPlanId(e.target.value)}
+                          placeholder="Repair Plan ID"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs uppercase dark:border-slate-700 dark:bg-slate-800"
+                        />
+                        <input
+                          type="text"
+                          value={rollbackConfirm}
+                          onChange={(e) => setRollbackConfirm(e.target.value)}
+                          placeholder="ROLLBACK REPAIR [PLAN_ID]"
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                        />
+                        <button
+                          type="button"
+                          disabled={ieBusy || !singleTenantCode}
+                          onClick={() => void handleManualRollbackPlan()}
+                          className="rounded-xl bg-rose-600 px-3.5 py-1.5 font-bold text-white hover:bg-rose-700 disabled:opacity-40"
+                        >
+                          Rollback Repair
+                        </button>
                       </div>
-                      <input
-                        type="text"
-                        value={rollbackPlanId}
-                        onChange={(e) => setRollbackPlanId(e.target.value)}
-                        placeholder="Repair Plan ID"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs uppercase dark:border-slate-700 dark:bg-slate-800"
-                      />
-                      <input
-                        type="text"
-                        value={rollbackConfirm}
-                        onChange={(e) => setRollbackConfirm(e.target.value)}
-                        placeholder="ROLLBACK REPAIR [PLAN_ID]"
-                        className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                      />
-                      <button
-                        type="button"
-                        disabled={ieBusy || !singleTenantCode}
-                        onClick={() => void handleManualRollbackPlan()}
-                        className="rounded-xl bg-rose-600 px-3.5 py-1.5 font-bold text-white hover:bg-rose-700 disabled:opacity-40"
-                      >
-                        Rollback Repair
-                      </button>
-                    </div>
+                    )}
                   </div>
 
                   {walActionResult && <ObjectDetailsView data={walActionResult} />}
@@ -2737,6 +2851,8 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                 </div>
               )}
             </section>
+          )}
+            </>
           )}
         </div>
       )}
@@ -2773,8 +2889,9 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                 </label>
                 <select
                   value={archRetention}
+                  disabled={!canArchiveSettings || archBusy}
                   onChange={(e) => setArchRetention(Number(e.target.value))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900"
                 >
                   {ARCHIVE_RETENTION_OPTIONS.map((opt) => (
                     <option key={opt.days} value={opt.days}>
@@ -2788,6 +2905,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                   <input
                     type="checkbox"
                     checked={archEnabled}
+                    disabled={!canArchiveSettings || archBusy}
                     onChange={(e) => setArchEnabled(e.target.checked)}
                     className="h-4 w-4 accent-cyan-700"
                   />
@@ -2795,22 +2913,26 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                 </label>
               </div>
               <div className="flex items-end gap-2">
-                <button
-                  type="button"
-                  disabled={archBusy}
-                  onClick={() => void handleSaveArchiveSettings()}
-                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
-                >
-                  Simpan Pengaturan
-                </button>
-                <button
-                  type="button"
-                  disabled={archBusy}
-                  onClick={() => void handleRunArchiveNow()}
-                  className="rounded-xl border border-amber-400 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
-                >
-                  Arsipkan Sekarang
-                </button>
+                {canArchiveSettings && (
+                  <button
+                    type="button"
+                    disabled={archBusy}
+                    onClick={() => void handleSaveArchiveSettings()}
+                    className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                  >
+                    Simpan Pengaturan
+                  </button>
+                )}
+                {canArchiveExecute && (
+                  <button
+                    type="button"
+                    disabled={archBusy}
+                    onClick={() => void handleRunArchiveNow()}
+                    className="rounded-xl border border-amber-400 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
+                  >
+                    Arsipkan Sekarang
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2861,13 +2983,15 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             )}
           </section>
 
-          {renderTenantPicker()}
+          {isOwner && (
+            <>
+              {renderTenantPicker()}
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Pengarsipan Lintas Toko (Owner Control)
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Pengarsipan Lintas Toko (Owner Control)
                 </h3>
                 <p className="text-xs text-slate-500">
                   Muat status arsip seluruh toko terpilih dan jalankan pengarsipan per toko secara
@@ -2947,7 +3071,9 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                 </table>
               </div>
             )}
-          </section>
+              </section>
+            </>
+          )}
         </div>
       )}
 

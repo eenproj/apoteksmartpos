@@ -72,16 +72,9 @@ const PageChunkFallback: React.FC = () => (
   </div>
 );
 
-const OWNER_PAGES = new Set<AppPageId>([
-  'licenses',
-  'tenants',
-  'systemHealthDashboard',
-  'systemHealth',
-  'dataIntegrity',
-  'dataArchiving',
-]);
+const OWNER_PAGES = new Set<AppPageId>(['licenses', 'tenants']);
 
-const ADMIN_ONLY_PAGES = new Set<AppPageId>(['hostingModular', 'pwaOfflineSync', 'realtimeLogs']);
+const ADMIN_ONLY_PAGES = new Set<AppPageId>(['hostingModular']);
 
 const ApotekWorkspace: React.FC = () => {
   const {
@@ -104,10 +97,10 @@ const ApotekWorkspace: React.FC = () => {
   const renderPage = () => {
     if (
       !profileComplete &&
+      !isOwner &&
       activePage !== 'profilApotek' &&
       activePage !== 'hostingModular' &&
-      activePage !== 'panduan' &&
-      !OWNER_PAGES.has(activePage)
+      activePage !== 'panduan'
     ) {
       if (isAdmin) {
         return <LaporanConfigPage mode="profilApotek" />;

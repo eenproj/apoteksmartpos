@@ -90,9 +90,16 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
     removeOfflineQueueItem,
     clearSyncedOfflineQueue,
     isSyncingOffline,
+    hasFeature,
     setActivePage,
     showToast,
   } = useApotek();
+
+  const canPwaDiagnostics = isOwner || hasFeature('pwaOfflineDiagnostics');
+  const canPwaQueueActions = isOwner || hasFeature('pwaOfflineQueueActions');
+  const canExportLogs = isOwner || hasFeature('realtimeLogsExport');
+  const canOpenDbHealth = isOwner || hasFeature('systemHealth');
+  const canViewServerAudit = isOwner || hasFeature('auditLog');
 
   // ================= PWA OFFLINE SYNC STATE =================
   const [pingResult, setPingResult] = useState<{
@@ -309,14 +316,20 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
   }, [isOnline]);
 
   useEffect(() => {
-    if (mode !== 'realtimeLogs' || logView !== 'serverAudit') return undefined;
+    if (logView === 'serverAudit' && !canViewServerAudit) {
+      setLogView('gateway');
+    }
+  }, [logView, canViewServerAudit]);
+
+  useEffect(() => {
+    if (mode !== 'realtimeLogs' || logView !== 'serverAudit' || !canViewServerAudit) return undefined;
     void fetchLiveAuditLogs(false);
     if (auditPollSec === 0) return undefined;
     const timer = window.setInterval(() => {
       void fetchLiveAuditLogs(true);
     }, auditPollSec * 1000);
     return () => window.clearInterval(timer);
-  }, [mode, logView, auditPollSec, fetchLiveAuditLogs]);
+  }, [mode, logView, auditPollSec, canViewServerAudit, fetchLiveAuditLogs]);
 
   const filteredStreamLogs = useMemo(() => {
     const q = logQuery.trim().toLowerCase();
@@ -381,7 +394,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {isOwner && (
+              {canOpenDbHealth && (
                 <button
                   type="button"
                   onClick={() => setActivePage('systemHealth')}
@@ -391,32 +404,36 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   <span>Cek Integritas DB</span>
                 </button>
               )}
-              <button
-                type="button"
-                disabled={pingBusy}
-                onClick={() => void handlePingGateway()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <Activity className="h-3.5 w-3.5" />
-                <span>{pingBusy ? 'Menguji...' : 'Uji Latensi GAS'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={
-                  isSyncingOffline ||
-                  !isOnline ||
-                  offlineCounts.pending + offlineCounts.failed === 0
-                }
-                onClick={() => void syncOfflineQueue(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-4 py-2 text-xs font-bold text-white whitespace-nowrap shrink-0 hover:bg-cyan-800 disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
-                <span>
-                  {isSyncingOffline
-                    ? 'Menyinkronkan...'
-                    : `Sinkronkan Antrean (${offlineCounts.pending + offlineCounts.failed})`}
-                </span>
-              </button>
+              {canPwaDiagnostics && (
+                <button
+                  type="button"
+                  disabled={pingBusy}
+                  onClick={() => void handlePingGateway()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  <span>{pingBusy ? 'Menguji...' : 'Uji Latensi GAS'}</span>
+                </button>
+              )}
+              {canPwaQueueActions && (
+                <button
+                  type="button"
+                  disabled={
+                    isSyncingOffline ||
+                    !isOnline ||
+                    offlineCounts.pending + offlineCounts.failed === 0
+                  }
+                  onClick={() => void syncOfflineQueue(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-4 py-2 text-xs font-bold text-white whitespace-nowrap shrink-0 hover:bg-cyan-800 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isSyncingOffline
+                      ? 'Menyinkronkan...'
+                      : `Sinkronkan Antrean (${offlineCounts.pending + offlineCounts.failed})`}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -496,7 +513,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 Transaksi kasir yang disimpan sementara saat koneksi terputus akan disinkronkan otomatis saat perangkat kembali online.
               </p>
             </div>
-            {offlineCounts.synced > 0 && (
+            {canPwaQueueActions && offlineCounts.synced > 0 && (
               <button
                 type="button"
                 onClick={clearSyncedOfflineQueue}
@@ -598,14 +615,18 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                           {item.error || (isSynced ? 'Berhasil dikirim ke backend' : 'Menunggu koneksi')}
                         </td>
                         <td className="px-4 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => removeOfflineQueueItem(item.id)}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Hapus</span>
-                          </button>
+                          {canPwaQueueActions ? (
+                            <button
+                              type="button"
+                              onClick={() => removeOfflineQueueItem(item.id)}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -623,23 +644,25 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Service Worker &amp; Cache API
               </h3>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleClearApiReadCache()}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  Segarkan Cache API
-                </button>
-                <button
-                  type="button"
-                  disabled={swBusy}
-                  onClick={() => void handleUpdateServiceWorker()}
-                  className="rounded-lg border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 whitespace-nowrap shrink-0 hover:bg-cyan-50 disabled:opacity-50 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/30"
-                >
-                  {swBusy ? 'Memeriksa...' : 'Cek Update SW'}
-                </button>
-              </div>
+              {canPwaDiagnostics && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleClearApiReadCache()}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Segarkan Cache API
+                  </button>
+                  <button
+                    type="button"
+                    disabled={swBusy}
+                    onClick={() => void handleUpdateServiceWorker()}
+                    className="rounded-lg border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 whitespace-nowrap shrink-0 hover:bg-cyan-50 disabled:opacity-50 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/30"
+                  >
+                    {swBusy ? 'Memeriksa...' : 'Cek Update SW'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="mt-4 divide-y divide-slate-100 text-xs dark:divide-slate-800">
@@ -785,27 +808,31 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
               >
                 Stream Gateway &amp; API ({streamLogs.length})
               </button>
-              <button
-                type="button"
-                onClick={() => setLogView('serverAudit')}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition ${
-                  logView === 'serverAudit'
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                }`}
-              >
-                Audit Log Server ({auditRows.length})
-              </button>
+              {canViewServerAudit && (
+                <button
+                  type="button"
+                  onClick={() => setLogView('serverAudit')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition ${
+                    logView === 'serverAudit'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  Audit Log Server ({auditRows.length})
+                </button>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={handleExportDiagnosticJson}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Ekspor JSON</span>
-            </button>
+            {canExportLogs && (
+              <button
+                type="button"
+                onClick={handleExportDiagnosticJson}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Ekspor JSON</span>
+              </button>
+            )}
           </div>
         </div>
 
