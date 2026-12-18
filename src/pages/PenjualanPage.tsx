@@ -518,7 +518,7 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                 disabled={retBusy}
                 className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
               >
-                {retBusy ? 'Menyimpan...' : `Simpan${retCart.length ? ` (${retCart.length} item)` : ''}`}
+                {retBusy ? 'Menyimpan...' : `Simpan Retur${retCart.length ? ` (${retCart.length} item)` : ''}`}
               </button>
             </div>
 
