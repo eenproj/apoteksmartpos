@@ -1,12 +1,9 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  AlertTriangle,
   Barcode,
   Bluetooth,
   Camera,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
   CreditCard,
   Eye,
@@ -21,8 +18,10 @@ import {
   Repeat,
   Search,
   ShoppingCart,
+  Tag,
   Trash2,
   Usb,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -30,8 +29,24 @@ import {
   type CameraScanHistoryEntry,
 } from '../components/kasir/KasirCameraModal';
 import {KasirCashPaymentModal} from '../components/kasir/KasirCashPaymentModal';
+import {
+  DEFAULT_SIGNA_PRESETS,
+  KasirEtiketPrintModal,
+  inferEtiketType,
+  loadRememberedDrugSigna,
+} from '../components/kasir/KasirEtiketPrintModal';
+import {
+  KasirExpiredRecoveryModal,
+  type ExpiredCartIssue,
+} from '../components/kasir/KasirExpiredRecoveryModal';
 import {KasirHoldCartsModal} from '../components/kasir/KasirHoldCartsModal';
 import {KasirRacikanModal} from '../components/kasir/KasirRacikanModal';
+import {
+  KasirRecentSalesSection,
+  buildRecentSaleReceipt,
+  type RecentSaleGroup,
+} from '../components/kasir/KasirRecentSalesSection';
+import {KasirShiftModal} from '../components/kasir/KasirShiftModal';
 import {KasirShortcutsHelpModal} from '../components/kasir/KasirShortcutsHelpModal';
 import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
 import {useApotek} from '../context/ApotekContext';
@@ -51,32 +66,19 @@ import {
   type KasirBatchMeta,
 } from '../services/kasirSearchIndex';
 import {formatDateID, formatRupiah, todayInputDate} from '../services/security';
-import type {CartItem, HeldKasirCart, Product, SaleReceipt, StockBatch} from '../types/apotek';
-
-interface RecentSaleGroup {
-  NoStruk: string;
-  Tanggal: string;
-  Customer: string;
-  MetodePembayaran: string;
-  JenisTransaksi: string;
-  NoResep: string;
-  items: Array<Record<string, unknown>>;
-}
-
-interface ExpiredBatchInfo {
-  NoBatch?: string;
-  Expired?: string;
-  Qty?: number;
-}
-
-interface ExpiredCartIssue {
-  ProdukID: string | number;
-  NamaProduk?: string;
-  Batches?: ExpiredBatchInfo[];
-}
+import type {
+  CartItem,
+  CashierShiftRecord,
+  EtiketLabelType,
+  HeldKasirCart,
+  Product,
+  SaleReceipt,
+  StockBatch,
+} from '../types/apotek';
 
 const MULTI_SCAN_STORAGE_KEY = 'apotek_kasir_multiscan_v1';
 const COMPACT_MODE_STORAGE_KEY = 'apotek_kasir_compact_v1';
+const AUTO_ETIKET_STORAGE_KEY = 'apotek_kasir_auto_etiket_v1';
 const MULTI_SCAN_COOLDOWN_MS = 1600;
 
 interface BarcodeLookupResult {
@@ -133,6 +135,7 @@ export const KasirPage: React.FC = () => {
   const {
     user,
     data,
+    profile,
     cart,
     setCart,
     isOnline,
@@ -158,6 +161,8 @@ export const KasirPage: React.FC = () => {
   const canEditDiscountTax = isOwner || hasFeature('kasirDiskonManual');
   const canRacikan = isOwner || hasFeature('kasirRacikan');
   const canHoldCart = isOwner || hasFeature('kasirHoldCart');
+  const canShift = isOwner || hasFeature('kasirShift');
+  const canEtiket = isOwner || hasFeature('kasirEtiket');
 
   const draftKey = useMemo(
     () =>
@@ -173,6 +178,13 @@ export const KasirPage: React.FC = () => {
       )}`,
     [user],
   );
+  const shiftLocalKey = useMemo(
+    () =>
+      `apotek_kasir_shift_active_v1_${String(user?.tenantCode || 'DEFAULT')}_${String(
+        user?.username || user?.email || 'GUEST',
+      )}`,
+    [user],
+  );
 
   const [compactMode, setCompactMode] = useState<boolean>(() => {
     try {
@@ -181,6 +193,14 @@ export const KasirPage: React.FC = () => {
       return typeof window !== 'undefined' && window.innerWidth >= 640 && window.innerWidth < 1280;
     } catch {
       return false;
+    }
+  });
+  const [autoEtiket, setAutoEtiket] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(AUTO_ETIKET_STORAGE_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
     }
   });
   const [searchTerm, setSearchTerm] = useState('');
@@ -208,11 +228,24 @@ export const KasirPage: React.FC = () => {
   const [holdModalOpen, setHoldModalOpen] = useState(false);
   const [racikanOpen, setRacikanOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shiftModalOpen, setShiftModalOpen] = useState(false);
+  const [activeShift, setActiveShift] = useState<CashierShiftRecord | null>(() => {
+    try {
+      const raw = localStorage.getItem(shiftLocalKey);
+      return raw ? (JSON.parse(raw) as CashierShiftRecord) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const [cashModalOpen, setCashModalOpen] = useState(false);
   const [cashReceived, setCashReceived] = useState<string>('');
   const [postingSale, setPostingSale] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<SaleReceipt | null>(null);
+  const [etiketReceipt, setEtiketReceipt] = useState<SaleReceipt | null>(null);
+  const [etiketAutoTriggered, setEtiketAutoTriggered] = useState(false);
+  const [lastCompletedReceipt, setLastCompletedReceipt] = useState<SaleReceipt | null>(null);
+  const [editingSignaLineId, setEditingSignaLineId] = useState<string | null>(null);
 
   const [recentGroups, setRecentGroups] = useState<RecentSaleGroup[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);
@@ -270,6 +303,46 @@ export const KasirPage: React.FC = () => {
       // Ignore storage errors
     }
   }, [compactMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(AUTO_ETIKET_STORAGE_KEY, String(autoEtiket));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [autoEtiket]);
+
+  const persistActiveShift = useCallback(
+    (shift: CashierShiftRecord | null) => {
+      setActiveShift(shift);
+      try {
+        if (shift) localStorage.setItem(shiftLocalKey, JSON.stringify(shift));
+        else localStorage.removeItem(shiftLocalKey);
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    [shiftLocalKey],
+  );
+
+  const refreshActiveShift = useCallback(
+    async (silent = true) => {
+      if (isGudangViewOnly || !canShift || !isOnline) return;
+      try {
+        const res = await apotekApi.callFresh<{ok?: boolean; shift?: CashierShiftRecord | null}>(
+          'getActiveCashierShift',
+        );
+        persistActiveShift(res?.shift || null);
+      } catch {
+        if (!silent) showToast('Gagal memuat status shift kasir.', 'warning');
+      }
+    },
+    [isGudangViewOnly, canShift, isOnline, persistActiveShift, showToast],
+  );
+
+  useEffect(() => {
+    void refreshActiveShift(true);
+  }, [refreshActiveShift]);
 
   useEffect(() => {
     if (!canHoldCart || isGudangViewOnly) {
@@ -635,6 +708,11 @@ export const KasirPage: React.FC = () => {
           next[idx] = {...next[idx], Qty: next[idx].Qty + 1, StokTersedia: stok};
           return next;
         }
+        const remembered = loadRememberedDrugSigna()[prod.NamaProduk.trim().toLowerCase()];
+        const defaultLabelType: EtiketLabelType = inferEtiketType(
+          prod.NamaProduk,
+          remembered?.labelType,
+        );
         const entry: CartItem = {
           cartLineId: pid,
           ProdukID: pid,
@@ -649,6 +727,8 @@ export const KasirPage: React.FC = () => {
           Qty: 1,
           StokTersedia: stok,
           _serverPriceAtAdd: Number(prod.HargaJual || 0),
+          signa: remembered?.signa || '',
+          labelType: defaultLabelType,
         };
         return [...prev, entry];
       });
@@ -962,6 +1042,20 @@ export const KasirPage: React.FC = () => {
     );
   };
 
+  const updateCartSigna = (lineId: string, signa: string, labelType?: EtiketLabelType) => {
+    setCart((prev) =>
+      prev.map((x) =>
+        getCartLineKey(x) === lineId
+          ? {
+              ...x,
+              signa,
+              labelType: labelType ?? x.labelType ?? inferEtiketType(x.nama),
+            }
+          : x,
+      ),
+    );
+  };
+
   const parkCurrentCart = useCallback(
     (label: string) => {
       if (!canHoldCart || !cartRef.current.length) return;
@@ -1060,44 +1154,6 @@ export const KasirPage: React.FC = () => {
     [noResep, setCart, showToast],
   );
 
-  const buildRecentReceipt = (g: RecentSaleGroup): SaleReceipt => {
-    const items = g.items.map((x) => ({
-      nama: String(x.NamaProduk || x.ProdukID || 'Produk'),
-      qty: Number(x.Qty || 0),
-      harga: Number(x.HargaJual || 0),
-      subtotal: Number(x.Subtotal ?? Number(x.Qty || 0) * Number(x.HargaJual || 0)),
-      batch: String(x.NoBatch || ''),
-      expired: String(x.Expired || ''),
-      lokasi: String(x.LokasiDetail || ''),
-      racikanNama: String(x.RacikanNama || ''),
-      biayaRacik: Number(x.BiayaRacik || 0),
-    }));
-    const gross = g.items.reduce((n, x) => n + Number(x.Subtotal || 0), 0);
-    const discount = g.items.reduce((n, x) => n + Number(x.Discount || 0), 0);
-    const tax = g.items.reduce((n, x) => n + Number(x.Tax || 0), 0);
-    const total = g.items.reduce(
-      (n, x) =>
-        n +
-        Number(
-          x.GrandTotal ?? Number(x.Subtotal || 0) - Number(x.Discount || 0) + Number(x.Tax || 0),
-        ),
-      0,
-    );
-    return {
-      noStruk: g.NoStruk,
-      tanggal: formatDateID(g.Tanggal),
-      customer: g.Customer || 'Umum',
-      metodePembayaran: g.MetodePembayaran || 'Cash',
-      jenisTransaksi: g.JenisTransaksi || 'Tanpa Resep',
-      noResep: g.NoResep || '',
-      items,
-      gross,
-      discount,
-      tax,
-      total,
-    };
-  };
-
   const removeExpiredProduct = (productId: string | number) => {
     const pid = String(productId);
     setCart((prev) => prev.filter((x) => x.ProdukID !== pid));
@@ -1159,12 +1215,16 @@ export const KasirPage: React.FC = () => {
       jenisTransaksi,
       noResep: noResep.trim(),
       items: cart.map((x) => ({
+        ProdukID: x.ProdukID,
         nama: x.nama,
+        satuan: x.satuan,
         qty: x.Qty,
         harga: x.HargaJual,
         subtotal: x.Qty * x.HargaJual + Number(x.biayaRacik || 0),
         racikanNama: x.racikanNama,
         biayaRacik: x.biayaRacik,
+        signa: x.signa || '',
+        labelType: x.labelType || inferEtiketType(x.nama),
       })),
       gross: totals.subtotal,
       discount: totals.discount,
@@ -1195,6 +1255,8 @@ export const KasirPage: React.FC = () => {
           RacikanNama: x.racikanNama || '',
           RacikanQty: x.racikanQty || 0,
           BiayaRacik: Number(x.biayaRacik || 0),
+          Signa: x.signa || '',
+          TipeEtiket: x.labelType || inferEtiketType(x.nama),
         };
       }),
       serverPriceSnapshot: cart.map((x) => ({
@@ -1203,6 +1265,49 @@ export const KasirPage: React.FC = () => {
           localIndex.findById(x.ProdukID)?.HargaJual ?? x._serverPriceAtAdd ?? x.HargaJual,
         ),
       })),
+    };
+
+    const applyShiftLocalBump = (saleTotal: number, paymentMethod: string) => {
+      if (!activeShift) return;
+      const lower = paymentMethod.toLowerCase();
+      const isCash = lower === 'cash';
+      const isQris = lower === 'qris';
+      const isTransfer = lower === 'transfer';
+      const isDebit = lower === 'debit';
+      const nextCash = activeShift.totalCash + (isCash ? saleTotal : 0);
+      const nextNonCash = activeShift.totalNonCash + (isCash ? 0 : saleTotal);
+      persistActiveShift({
+        ...activeShift,
+        totalPenjualan: activeShift.totalPenjualan + saleTotal,
+        totalCash: nextCash,
+        totalNonCash: nextNonCash,
+        jumlahTransaksi: activeShift.jumlahTransaksi + 1,
+        kasSeharusnya:
+          activeShift.modalAwal +
+          nextCash +
+          activeShift.kasMasukLain -
+          activeShift.kasKeluarLain -
+          activeShift.totalReturCash,
+        paymentBreakdown: {
+          cash: (activeShift.paymentBreakdown?.cash || 0) + (isCash ? saleTotal : 0),
+          qris: (activeShift.paymentBreakdown?.qris || 0) + (isQris ? saleTotal : 0),
+          transfer: (activeShift.paymentBreakdown?.transfer || 0) + (isTransfer ? saleTotal : 0),
+          debit: (activeShift.paymentBreakdown?.debit || 0) + (isDebit ? saleTotal : 0),
+        },
+      });
+    };
+
+    const openPostCheckoutFlow = (completedReceipt: SaleReceipt) => {
+      setLastCompletedReceipt(completedReceipt);
+      if (canEtiket && autoEtiket) {
+        setActiveReceipt(null);
+        setEtiketAutoTriggered(true);
+        setEtiketReceipt(completedReceipt);
+      } else {
+        setEtiketReceipt(null);
+        setEtiketAutoTriggered(false);
+        setActiveReceipt(completedReceipt);
+      }
     };
 
     if (!isOnline) {
@@ -1217,13 +1322,15 @@ export const KasirPage: React.FC = () => {
       setCart([]);
       setNoStruk('');
       setNoResep('');
+      setEditingSignaLineId(null);
       try {
         localStorage.removeItem(draftKey);
       } catch {
         // Ignore
       }
       const offlineReceipt: SaleReceipt = {...receiptBase, offlinePending: true};
-      setActiveReceipt(offlineReceipt);
+      applyShiftLocalBump(offlineReceipt.total, method);
+      openPostCheckoutFlow(offlineReceipt);
       if (receiptPrefs.autoPrintThermal && printerState.connected) {
         void printReceiptThermal(offlineReceipt);
       }
@@ -1280,14 +1387,22 @@ export const KasirPage: React.FC = () => {
       setCart([]);
       setNoStruk('');
       setNoResep('');
+      setEditingSignaLineId(null);
       try {
         localStorage.removeItem(draftKey);
       } catch {
         // Ignore
       }
+      const mergedItems = (result?.items || receiptBase.items).map((it, idx) => ({
+        ...receiptBase.items[idx],
+        ...it,
+        signa: it.signa || receiptBase.items[idx]?.signa || '',
+        labelType: it.labelType || receiptBase.items[idx]?.labelType || inferEtiketType(it.nama),
+      }));
       const finalReceipt: SaleReceipt = {
         ...receiptBase,
         ...result,
+        items: mergedItems,
         noStruk: result?.noStruk || result?.NoStruk || receiptBase.noStruk,
         uangDiterima: receivedCash ?? null,
         kembalian:
@@ -1295,11 +1410,16 @@ export const KasirPage: React.FC = () => {
             ? Math.max(0, receivedCash - Number(result?.total ?? receiptBase.total))
             : null,
       };
-      setActiveReceipt(finalReceipt);
+      applyShiftLocalBump(finalReceipt.total, method);
+      openPostCheckoutFlow(finalReceipt);
       if (receiptPrefs.autoPrintThermal && printerState.connected) {
         void printReceiptThermal(finalReceipt);
       }
-      showToast('Transaksi penjualan berhasil disimpan.');
+      showToast(
+        canEtiket && autoEtiket
+          ? 'Transaksi disimpan · Label etiket siap dicetak.'
+          : 'Transaksi penjualan berhasil disimpan.',
+      );
       applyLocalSaleUpdate({
         stockChanges: result?.stockChanges,
         total: finalReceipt.total,
@@ -1328,6 +1448,10 @@ export const KasirPage: React.FC = () => {
           NoBatch: it.batch || '',
           Expired: it.expired || '',
           LokasiDetail: it.lokasi || '',
+          RacikanNama: it.racikanNama || '',
+          BiayaRacik: it.biayaRacik || 0,
+          Signa: it.signa || '',
+          TipeEtiket: it.labelType || 'DALAM',
           Status: 'POSTED',
         })),
       };
@@ -1336,7 +1460,8 @@ export const KasirPage: React.FC = () => {
       );
       window.setTimeout(() => {
         void refreshBootstrap({silent: true, skipStatic: true});
-      }, 1800);
+        void refreshActiveShift(true);
+      }, 1500);
     } catch (err) {
       const issues = parseExpiredCartIssue(err);
       if (issues && issues.length) {
@@ -1477,6 +1602,36 @@ export const KasirPage: React.FC = () => {
         return;
       }
 
+      if (e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!canShift) {
+          showToast('Fitur Shift Kasir belum diaktifkan untuk akun Anda.', 'warning');
+          return;
+        }
+        setShiftModalOpen((v) => !v);
+        return;
+      }
+
+      if (e.altKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        if (!canEtiket) {
+          showToast('Fitur Cetak Etiket Obat belum diaktifkan untuk akun Anda.', 'warning');
+          return;
+        }
+        const targetReceipt =
+          activeReceipt ||
+          lastCompletedReceipt ||
+          (recentGroups[0] ? buildRecentSaleReceipt(recentGroups[0]) : null);
+        if (!targetReceipt) {
+          showToast('Belum ada transaksi untuk dicetak etiketnya.', 'info');
+          return;
+        }
+        setActiveReceipt(null);
+        setEtiketAutoTriggered(false);
+        setEtiketReceipt(targetReceipt);
+        return;
+      }
+
       if (e.altKey && e.key === 'Backspace') {
         e.preventDefault();
         void clearCart();
@@ -1484,6 +1639,21 @@ export const KasirPage: React.FC = () => {
       }
 
       if (e.key === 'Escape') {
+        if (etiketReceipt) {
+          e.preventDefault();
+          setEtiketReceipt(null);
+          return;
+        }
+        if (activeReceipt) {
+          e.preventDefault();
+          setActiveReceipt(null);
+          return;
+        }
+        if (shiftModalOpen) {
+          e.preventDefault();
+          setShiftModalOpen(false);
+          return;
+        }
         if (shortcutsOpen) {
           e.preventDefault();
           setShortcutsOpen(false);
@@ -1554,9 +1724,16 @@ export const KasirPage: React.FC = () => {
     racikanOpen,
     holdModalOpen,
     cashModalOpen,
+    shiftModalOpen,
+    etiketReceipt,
+    activeReceipt,
+    lastCompletedReceipt,
+    recentGroups,
     detailGroup,
     canHoldCart,
     canRacikan,
+    canShift,
+    canEtiket,
     customer,
     metodePembayaran,
     stopCamera,
@@ -1678,7 +1855,7 @@ export const KasirPage: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setActiveReceipt(buildRecentReceipt(g))}
+                          onClick={() => setActiveReceipt(buildRecentSaleReceipt(g))}
                           className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-800"
                         >
                           <Printer className="h-3.5 w-3.5" />
@@ -1747,7 +1924,7 @@ export const KasirPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    const rec = buildRecentReceipt(detailGroup);
+                    const rec = buildRecentSaleReceipt(detailGroup);
                     setDetailGroup(null);
                     setActiveReceipt(rec);
                   }}
@@ -1766,27 +1943,83 @@ export const KasirPage: React.FC = () => {
 
   return (
     <div className={compactMode ? 'space-y-3' : 'space-y-5'}>
-      {/* Toolbar Mode Cepat, Racikan, Hold Cart & Pintasan Keyboard */}
+      {/* Toolbar Mode Cepat, Shift Kasir, Auto-Etiket, Racikan, Hold Cart & Pintasan Keyboard */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center gap-2">
+          {canShift && (
+            <button
+              type="button"
+              onClick={() => setShiftModalOpen(true)}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition whitespace-nowrap shrink-0 ${
+                activeShift
+                  ? 'border-emerald-600/50 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200'
+                  : 'border-amber-500/60 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200'
+              }`}
+            >
+              <Wallet className="h-3.5 w-3.5" />
+              <span className="tabular-nums">
+                {activeShift
+                  ? `Shift ${activeShift.noShift} · Laci ${formatRupiah(activeShift.kasSeharusnya)}`
+                  : 'Buka Shift Kasir (Alt+S)'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setCompactMode((v) => !v)}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
               compactMode
                 ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
                 : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
             }`}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
-            <span>{compactMode ? 'Mode Tablet Ringkas: Aktif (F7)' : 'Mode Tablet Ringkas (F7)'}</span>
+            <span>{compactMode ? 'Tablet Ringkas: Aktif (F7)' : 'Tablet Ringkas (F7)'}</span>
           </button>
+
+          {canEtiket && (
+            <>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoEtiket}
+                onClick={() => setAutoEtiket((v) => !v)}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                  autoEtiket
+                    ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
+                    : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                <Tag className="h-3.5 w-3.5" />
+                <span>Auto-Etiket: {autoEtiket ? 'Aktif' : 'Mati'}</span>
+              </button>
+              {(lastCompletedReceipt || recentGroups.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target =
+                      lastCompletedReceipt ||
+                      (recentGroups[0] ? buildRecentSaleReceipt(recentGroups[0]) : null);
+                    if (!target) return;
+                    setActiveReceipt(null);
+                    setEtiketAutoTriggered(false);
+                    setEtiketReceipt(target);
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Etiket Terakhir (Alt+E)</span>
+                </button>
+              )}
+            </>
+          )}
 
           {canRacikan && (
             <button
               type="button"
               onClick={() => setRacikanOpen(true)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3 py-1.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3 py-1.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
             >
               <FlaskConical className="h-3.5 w-3.5" />
               <span>Obat Racikan (F6)</span>
@@ -1801,7 +2034,7 @@ export const KasirPage: React.FC = () => {
                   onClick={() =>
                     parkCurrentCart(`${customer.trim() || 'Umum'} (${cart.length} item)`)
                   }
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <PauseCircle className="h-3.5 w-3.5" />
                   <span>Tahan (F4)</span>
@@ -1810,10 +2043,10 @@ export const KasirPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setHoldModalOpen(true)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Clock className="h-3.5 w-3.5" />
-                <span>Antrean Tertahan ({heldCarts.length})</span>
+                <span>Tertahan ({heldCarts.length})</span>
               </button>
             </>
           )}
@@ -1822,7 +2055,7 @@ export const KasirPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setShortcutsOpen(true)}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
         >
           <Keyboard className="h-3.5 w-3.5" />
           <span>Pintasan (F1)</span>
@@ -2249,90 +2482,172 @@ export const KasirPage: React.FC = () => {
                   const batchMeta = fefoBatchMap.get(item.ProdukID);
                   const liveStock = batchMeta ? batchMeta.usableQty : item.StokTersedia;
                   const nextBatch = batchMeta?.nextBatch;
+                  const isEditingSigna = editingSignaLineId === key;
+                  const resolvedType = item.labelType || inferEtiketType(item.nama);
                   return (
-                    <div key={key} className="flex items-center justify-between gap-2 p-2.5 sm:p-3">
-                      <div className="min-w-0 flex-1">
-                        {item.racikanNama && (
-                          <div className="text-[10px] font-bold text-cyan-700 uppercase dark:text-cyan-400">
-                            Racikan: {item.racikanNama}
+                    <div key={key} className="p-2.5 sm:p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          {item.racikanNama && (
+                            <div className="text-[10px] font-bold text-cyan-700 uppercase dark:text-cyan-400">
+                              Racikan: {item.racikanNama}
+                            </div>
+                          )}
+                          <div className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                            {item.nama}
                           </div>
-                        )}
-                        <div className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                          {item.nama}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                            {item.SifatHarga === 'FLEKSIBEL' || item.SifatHarga === 'KHUSUS' ? (
+                              <input
+                                type="number"
+                                min={0}
+                                value={item.HargaJual}
+                                onChange={(e) => updatePrice(key, Number(e.target.value))}
+                                className="w-24 rounded border border-slate-300 px-1.5 py-0.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            ) : (
+                              <span className="font-mono">{formatRupiah(item.HargaJual)}</span>
+                            )}
+                            {Number(item.biayaRacik || 0) > 0 && (
+                              <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-400">
+                                + Racik {formatRupiah(item.biayaRacik || 0)}
+                              </span>
+                            )}
+                            <span>· Stok {liveStock}</span>
+                            {!compactMode && nextBatch && (
+                              <span className="font-mono text-cyan-700 dark:text-cyan-400">
+                                · FEFO {nextBatch.NoBatch || '-'}
+                                {batchMeta.nearestExpired ? ` (${formatDateID(batchMeta.nearestExpired)})` : ''}
+                              </span>
+                            )}
+                            {String(item.JenisObat || '').toLowerCase() === 'keras' && (
+                              <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                · Obat Keras
+                              </span>
+                            )}
+                          </div>
+                          {canEtiket && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingSignaLineId(isEditingSigna ? null : key)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-cyan-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              >
+                                <Tag className="h-3 w-3 text-cyan-700 dark:text-cyan-400" />
+                                <span className="truncate max-w-[180px]">
+                                  {item.signa ? item.signa : 'Atur Signa / Etiket'}
+                                </span>
+                                <span
+                                  className={`font-bold ${
+                                    resolvedType === 'LUAR'
+                                      ? 'text-blue-700 dark:text-blue-400'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  · {resolvedType === 'LUAR' ? 'Biru' : 'Putih'}
+                                </span>
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                          {item.SifatHarga === 'FLEKSIBEL' || item.SifatHarga === 'KHUSUS' ? (
-                            <input
-                              type="number"
-                              min={0}
-                              value={item.HargaJual}
-                              onChange={(e) => updatePrice(key, Number(e.target.value))}
-                              className="w-24 rounded border border-slate-300 px-1.5 py-0.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                            />
-                          ) : (
-                            <span className="font-mono">{formatRupiah(item.HargaJual)}</span>
-                          )}
-                          {Number(item.biayaRacik || 0) > 0 && (
-                            <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-400">
-                              + Racik {formatRupiah(item.biayaRacik || 0)}
-                            </span>
-                          )}
-                          <span>· Stok {liveStock}</span>
-                          {!compactMode && nextBatch && (
-                            <span className="font-mono text-cyan-700 dark:text-cyan-400">
-                              · FEFO {nextBatch.NoBatch || '-'}
-                              {batchMeta.nearestExpired ? ` (${formatDateID(batchMeta.nearestExpired)})` : ''}
-                            </span>
-                          )}
-                          {String(item.JenisObat || '').toLowerCase() === 'keras' && (
-                            <span className="font-semibold text-amber-600 dark:text-amber-400">
-                              · Obat Keras
-                            </span>
-                          )}
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateQty(key, item.Qty - 1)}
+                            aria-label={`Kurangi qty ${item.nama}`}
+                            className={`rounded-lg border border-slate-200 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800 ${
+                              compactMode ? 'min-h-[38px] min-w-[38px] flex items-center justify-center' : 'p-1'
+                            }`}
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <input
+                            type="number"
+                            min={1}
+                            value={item.Qty}
+                            onChange={(e) => updateQty(key, Math.max(1, Number(e.target.value)))}
+                            className={`rounded-lg border border-slate-200 text-center font-mono text-xs font-bold tabular-nums dark:border-slate-700 dark:bg-slate-800 ${
+                              compactMode ? 'min-h-[38px] w-12' : 'w-12 py-1'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateQty(key, item.Qty + 1)}
+                            aria-label={`Tambah qty ${item.nama}`}
+                            className={`rounded-lg border border-slate-200 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800 ${
+                              compactMode ? 'min-h-[38px] min-w-[38px] flex items-center justify-center' : 'p-1'
+                            }`}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateQty(key, 0)}
+                            aria-label={`Hapus ${item.nama}`}
+                            className={`rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 ${
+                              compactMode ? 'min-h-[38px] min-w-[34px] flex items-center justify-center' : 'p-1'
+                            }`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => updateQty(key, item.Qty - 1)}
-                          aria-label={`Kurangi qty ${item.nama}`}
-                          className={`rounded-lg border border-slate-200 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800 ${
-                            compactMode ? 'min-h-[38px] min-w-[38px] flex items-center justify-center' : 'p-1'
-                          }`}
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <input
-                          type="number"
-                          min={1}
-                          value={item.Qty}
-                          onChange={(e) => updateQty(key, Math.max(1, Number(e.target.value)))}
-                          className={`rounded-lg border border-slate-200 text-center font-mono text-xs font-bold tabular-nums dark:border-slate-700 dark:bg-slate-800 ${
-                            compactMode ? 'min-h-[38px] w-12' : 'w-12 py-1'
-                          }`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => updateQty(key, item.Qty + 1)}
-                          aria-label={`Tambah qty ${item.nama}`}
-                          className={`rounded-lg border border-slate-200 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800 ${
-                            compactMode ? 'min-h-[38px] min-w-[38px] flex items-center justify-center' : 'p-1'
-                          }`}
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateQty(key, 0)}
-                          aria-label={`Hapus ${item.nama}`}
-                          className={`rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 ${
-                            compactMode ? 'min-h-[38px] min-w-[34px] flex items-center justify-center' : 'p-1'
-                          }`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      {canEtiket && isEditingSigna && (
+                        <div className="mt-2 space-y-2 border-t border-dashed border-slate-200 pt-2 text-[11px] dark:border-slate-700">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={item.signa || ''}
+                              onChange={(e) => updateCartSigna(key, e.target.value)}
+                              placeholder="Tulis aturan pakai (mis: 3 x 1 Sesudah Makan)..."
+                              className="min-w-[170px] flex-1 rounded-lg border border-cyan-400 bg-white px-2.5 py-1 text-xs outline-none focus:border-cyan-700 dark:border-cyan-700 dark:bg-slate-800"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => updateCartSigna(key, item.signa || '', 'DALAM')}
+                              className={`rounded-md border px-2 py-1 font-bold ${
+                                resolvedType === 'DALAM'
+                                  ? 'border-slate-800 bg-slate-900 text-white dark:border-slate-200 dark:bg-slate-100 dark:text-slate-900'
+                                  : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              Putih
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateCartSigna(key, item.signa || '', 'LUAR')}
+                              className={`rounded-md border px-2 py-1 font-bold ${
+                                resolvedType === 'LUAR'
+                                  ? 'border-blue-700 bg-blue-700 text-white'
+                                  : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              Biru
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSignaLineId(null)}
+                              className="rounded-md border border-slate-300 px-2 py-1 font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                            >
+                              OK
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {DEFAULT_SIGNA_PRESETS.slice(0, 5).map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => updateCartSigna(key, preset)}
+                                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-700 hover:border-cyan-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -2499,293 +2814,34 @@ export const KasirPage: React.FC = () => {
         </section>
       </div>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Transaksi Kasir Terakhir
-            </h3>
-            <button
-              type="button"
-              onClick={() => setRecentExpanded((prev) => !prev)}
-              aria-expanded={recentExpanded}
-              aria-label={
-                recentExpanded
-                  ? 'Sembunyikan Transaksi Kasir Terakhir'
-                  : 'Tampilkan Transaksi Kasir Terakhir'
-              }
-              title={recentExpanded ? 'Sembunyikan daftar transaksi' : 'Tampilkan daftar transaksi'}
-              className="inline-flex h-7 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-800 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-            >
-              {recentExpanded ? (
-                <ChevronUp className="h-4 w-4 stroke-[2.25]" />
-              ) : (
-                <ChevronDown className="h-4 w-4 stroke-[2.25]" />
-              )}
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadRecent(true)}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
-          >
-            <RefreshCw className={`h-3 w-3 ${recentLoading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
-        {recentExpanded && (
-          <div className="mt-3 space-y-2.5">
-            {recentGroups.length === 0 ? (
-              <div className="py-5 text-center text-xs text-slate-500">
-                Belum ada transaksi terbaru pada sesi ini.
-              </div>
-            ) : (
-              recentGroups.map((g) => {
-                const total = g.items.reduce(
-                  (n, x) =>
-                    n +
-                    Number(
-                      x.GrandTotal ??
-                        Number(x.Subtotal || 0) - Number(x.Discount || 0) + Number(x.Tax || 0),
-                    ),
-                  0,
-                );
-                const qty = g.items.reduce((n, x) => n + Number(x.Qty || 0), 0);
-                return (
-                  <div
-                    key={g.NoStruk}
-                    className="rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="font-mono font-bold text-cyan-700 dark:text-cyan-400">
-                          {g.NoStruk}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {formatDateID(g.Tanggal)} · {g.Customer} · {g.MetodePembayaran}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-mono font-extrabold text-emerald-600 tabular-nums">
-                          {formatRupiah(total)}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {g.items.length} batch · {qty} unit
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-2 divide-y divide-dashed divide-slate-200 dark:divide-slate-800">
-                      {g.items.map((x, idx) => (
-                        <div
-                          key={idx}
-                          className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11px]"
-                        >
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            {String(x.NamaProduk)} ({Number(x.Qty || 0)})
-                          </span>
-                          <span className="font-mono text-slate-500">
-                            Batch {String(x.NoBatch || '-')} · Exp {formatDateID(x.Expired)} ·{' '}
-                            {String(x.LokasiDetail || '-')}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                    {canShowRecentActions && (
-                      <div className="mt-2 flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setDetailGroup(g)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
-                        >
-                          <Eye className="h-3 w-3" />
-                          <span>Detail</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveReceipt(buildRecentReceipt(g))}
-                          className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-800"
-                        >
-                          <Printer className="h-3 w-3" />
-                          <span>Cetak Ulang</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
-      </section>
+      <KasirRecentSalesSection
+        recentGroups={recentGroups}
+        recentLoading={recentLoading}
+        recentExpanded={recentExpanded}
+        canShowRecentActions={canShowRecentActions}
+        canEtiket={canEtiket}
+        detailGroup={detailGroup}
+        onToggleExpanded={() => setRecentExpanded((prev) => !prev)}
+        onRefresh={() => void loadRecent(true)}
+        onSelectDetail={setDetailGroup}
+        onPrintReceipt={(rec) => {
+          setEtiketReceipt(null);
+          setActiveReceipt(rec);
+        }}
+        onPrintEtiket={(rec) => {
+          setActiveReceipt(null);
+          setEtiketAutoTriggered(false);
+          setEtiketReceipt(rec);
+        }}
+      />
 
-      {detailGroup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Detail Transaksi Kasir · {detailGroup.NoStruk}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setDetailGroup(null)}
-                className="rounded-lg p-1 text-slate-400"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3 text-xs text-slate-500">
-              Tanggal: <strong>{formatDateID(detailGroup.Tanggal)}</strong> · Pelanggan:{' '}
-              <strong>{detailGroup.Customer}</strong> · Pembayaran:{' '}
-              <strong>{detailGroup.MetodePembayaran}</strong>
-            </div>
-            <div className="mt-3 max-h-72 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-2 font-semibold">Produk</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
-                    <th className="py-2 pr-2 font-semibold">No. Batch</th>
-                    <th className="py-2 pr-2 font-semibold">Kadaluarsa</th>
-                    <th className="py-2 pr-2 font-semibold">Lokasi</th>
-                    <th className="py-2 text-right font-semibold">Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {detailGroup.items.map((x, idx) => (
-                    <tr key={idx}>
-                      <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                        {Number(x.Qty || 0)}
-                      </td>
-                      <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
-                      <td className="py-2 pr-2 font-mono">{formatDateID(x.Expired)}</td>
-                      <td className="py-2 pr-2">{String(x.LokasiDetail || '-')}</td>
-                      <td className="py-2 text-right font-mono font-bold tabular-nums">
-                        {formatRupiah(x.Subtotal || 0)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDetailGroup(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                Tutup
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const rec = buildRecentReceipt(detailGroup);
-                  setDetailGroup(null);
-                  setActiveReceipt(rec);
-                }}
-                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
-              >
-                Cetak Ulang Struk
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {expiredIssues.length > 0 && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-2xl rounded-2xl border border-rose-200 bg-white p-5 shadow-2xl dark:border-rose-900 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400">
-                <AlertTriangle className="h-4 w-4" />
-                <h3 className="text-sm font-bold">Pemulihan Keranjang — Produk Kedaluwarsa</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setExpiredIssues([])}
-                className="rounded-lg p-1 text-slate-400"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
-              <p className="font-bold">Produk tidak dapat diproses karena batch kedaluwarsa.</p>
-              <p className="mt-0.5">
-                Hapus item terkait dari keranjang. Master Produk, stok, dan data batch tidak akan diubah.
-              </p>
-            </div>
-
-            <div className="mt-3 max-h-64 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-2 font-semibold">Produk</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
-                    <th className="py-2 pr-2 font-semibold">Batch Kedaluwarsa</th>
-                    <th className="py-2 text-right font-semibold">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {expiredIssues.map((issue) => {
-                    const pid = String(issue.ProdukID);
-                    const cartItem = cart.find((c) => c.ProdukID === pid);
-                    return (
-                      <tr key={pid}>
-                        <td className="py-2 pr-2 font-semibold">
-                          {cartItem?.nama || issue.NamaProduk || pid}
-                        </td>
-                        <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                          {cartItem?.Qty ?? 0}
-                        </td>
-                        <td className="py-2 pr-2 text-[11px] text-slate-600 dark:text-slate-300">
-                          {(issue.Batches || []).length
-                            ? issue.Batches!.map((b, i) => (
-                                <div key={i} className="font-mono">
-                                  {b.NoBatch || '-'} · Exp {formatDateID(b.Expired)} · Qty {Number(b.Qty || 0)}
-                                </div>
-                              ))
-                            : 'Batch kedaluwarsa'}
-                        </td>
-                        <td className="py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => removeExpiredProduct(pid)}
-                            className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700"
-                          >
-                            Hapus
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setExpiredIssues([])}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                Tutup
-              </button>
-              <button
-                type="button"
-                onClick={removeAllExpiredProducts}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
-              >
-                Hapus Semua Item Bermasalah
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <KasirExpiredRecoveryModal
+        issues={expiredIssues}
+        cart={cart}
+        onRemoveProduct={removeExpiredProduct}
+        onRemoveAll={removeAllExpiredProducts}
+        onClose={() => setExpiredIssues([])}
+      />
 
       <KasirCameraModal
         open={cameraOpen}
@@ -2845,9 +2901,57 @@ export const KasirPage: React.FC = () => {
         onDelete={deleteHeldCart}
       />
 
+      <KasirShiftModal
+        open={shiftModalOpen}
+        activeShift={activeShift}
+        isOnline={isOnline}
+        cashierName={user?.nama || user?.username || ''}
+        username={user?.username || user?.email || ''}
+        profile={profile}
+        suppressPrintPortal={Boolean(activeReceipt || etiketReceipt)}
+        onShiftUpdated={persistActiveShift}
+        onClose={() => setShiftModalOpen(false)}
+        showToast={showToast}
+      />
+
       <KasirShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
-      <ReceiptPreviewModal receipt={activeReceipt} onClose={() => setActiveReceipt(null)} />
+      <ReceiptPreviewModal
+        receipt={activeReceipt}
+        onClose={() => setActiveReceipt(null)}
+        onOpenEtiket={
+          canEtiket && activeReceipt
+            ? () => {
+                const target = activeReceipt;
+                setActiveReceipt(null);
+                setEtiketAutoTriggered(false);
+                setEtiketReceipt(target);
+              }
+            : undefined
+        }
+      />
+
+      <KasirEtiketPrintModal
+        open={Boolean(etiketReceipt)}
+        receipt={etiketReceipt}
+        profile={profile}
+        autoTriggered={etiketAutoTriggered}
+        onClose={() => {
+          setEtiketReceipt(null);
+          setEtiketAutoTriggered(false);
+        }}
+        onOpenReceipt={
+          etiketReceipt
+            ? () => {
+                const target = etiketReceipt;
+                setEtiketReceipt(null);
+                setEtiketAutoTriggered(false);
+                setActiveReceipt(target);
+              }
+            : undefined
+        }
+        showToast={showToast}
+      />
     </div>
   );
 };

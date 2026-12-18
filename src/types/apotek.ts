@@ -234,6 +234,8 @@ export interface CartItem {
   racikanNama?: string;
   racikanQty?: number;
   biayaRacik?: number;
+  signa?: string;
+  labelType?: 'DALAM' | 'LUAR';
 }
 
 export interface HeldKasirCart {
@@ -255,11 +257,14 @@ export interface SaleReceiptItem {
   qty: number;
   harga: number;
   subtotal: number;
+  satuan?: string;
   batch?: string;
   expired?: string;
   lokasi?: string;
   racikanNama?: string;
   biayaRacik?: number;
+  signa?: string;
+  labelType?: 'DALAM' | 'LUAR';
 }
 
 export interface SaleStockChange {
@@ -790,4 +795,59 @@ export interface StockMutationSummaryResponse {
   recentEntries: Array<Record<string, unknown>>;
 }
 
+export type EtiketLabelType = 'DALAM' | 'LUAR';
+
+export interface EtiketLabelItem {
+  id: string;
+  nama: string;
+  qtyLabel: string;
+  signa: string;
+  extraNote: string;
+  labelType: EtiketLabelType;
+  batch?: string;
+  expired?: string;
+  racikanNama?: string;
+  included: boolean;
+}
+
+export interface CashierShiftMovement {
+  id: string;
+  tipe: 'MASUK' | 'KELUAR';
+  jumlah: number;
+  keterangan: string;
+  waktu: string;
+  user: string;
+}
+
+export interface CashierShiftRecord {
+  id: string;
+  noShift: string;
+  username: string;
+  kasirNama: string;
+  waktuBuka: string;
+  waktuTutup: string;
+  status: 'OPEN' | 'CLOSED';
+  modalAwal: number;
+  totalPenjualan: number;
+  totalCash: number;
+  totalNonCash: number;
+  totalReturCash: number;
+  kasMasukLain: number;
+  kasKeluarLain: number;
+  kasSeharusnya: number;
+  kasFisik: number | null;
+  selisihKas: number | null;
+  jumlahTransaksi: number;
+  catatanBuka: string;
+  catatanTutup: string;
+  serahTerimaKepada: string;
+  movements: CashierShiftMovement[];
+  paymentBreakdown: {
+    cash: number;
+    qris: number;
+    transfer: number;
+    debit: number;
+  };
+  offlinePending?: boolean;
+}
 

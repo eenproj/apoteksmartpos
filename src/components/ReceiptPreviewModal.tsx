@@ -1,5 +1,5 @@
 import React from 'react';
-import {Bluetooth, Cable, Printer, Usb, X} from 'lucide-react';
+import {Bluetooth, Cable, Printer, Tag, Usb, X} from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
 import {formatRupiah, sanitizeImageSrc} from '../services/security';
 import {
@@ -236,7 +236,8 @@ export const ThermalReceiptSheet: React.FC<{
 export const ReceiptPreviewModal: React.FC<{
   receipt: SaleReceipt | null;
   onClose: () => void;
-}> = ({receipt, onClose}) => {
+  onOpenEtiket?: () => void;
+}> = ({receipt, onClose, onOpenEtiket}) => {
   const {
     user,
     profile,
@@ -337,6 +338,16 @@ export const ReceiptPreviewModal: React.FC<{
               >
                 Tutup
               </button>
+              {onOpenEtiket && (
+                <button
+                  type="button"
+                  onClick={onOpenEtiket}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3.5 py-2 text-xs font-bold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+                >
+                  <Tag className="h-3.5 w-3.5" />
+                  <span>Etiket Obat</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.print()}

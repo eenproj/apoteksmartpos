@@ -9,9 +9,11 @@ import {
   Printer,
   RotateCcw,
   Search,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
+import {KasirEtiketPrintModal} from '../components/kasir/KasirEtiketPrintModal';
 import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
@@ -56,6 +58,7 @@ interface ReturnSaleCartItem {
 export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => {
   const {
     data,
+    profile,
     hasFeature,
     saleReturnPresetStruk,
     clearSaleReturnPreset,
@@ -67,6 +70,7 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
 
   const canDetail = hasFeature('salesDetailAction');
   const canKebab = hasFeature('salesKebabAction');
+  const canEtiket = hasFeature('kasirEtiket');
 
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
   const [summary, setSummary] = useState<Record<string, number>>({});
@@ -82,6 +86,7 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
   const [jenisFilter, setJenisFilter] = useState('');
 
   const [previewReceipt, setPreviewReceipt] = useState<SaleReceipt | null>(null);
+  const [etiketReceipt, setEtiketReceipt] = useState<SaleReceipt | null>(null);
   const [detailSale, setDetailSale] = useState<GroupedSale | null>(null);
   const [detailReturn, setDetailReturn] = useState<GroupedReturn | null>(null);
 
@@ -263,6 +268,7 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
     tax: g.tax,
     total: g.total,
     items: g.items.map((x) => ({
+      ProdukID: x.ProdukID as string | number | undefined,
       nama: String(x.NamaProduk || 'Produk'),
       qty: Number(x.Qty || 1),
       harga: Number(x.HargaJual || 0),
@@ -270,6 +276,11 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
       batch: String(x.NoBatch || ''),
       expired: String(x.Expired || ''),
       lokasi: String(x.LokasiDetail || ''),
+      racikanNama: String(x.RacikanNama || ''),
+      biayaRacik: Number(x.BiayaRacik || 0),
+      signa: String(x.Signa || ''),
+      labelType:
+        String(x.TipeEtiket || 'DALAM').toUpperCase() === 'LUAR' ? 'LUAR' : 'DALAM',
     })),
   });
 
@@ -677,7 +688,7 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                   <th className="py-2.5 pr-3 text-right font-semibold">Item</th>
                   <th className="py-2.5 pr-3 text-right font-semibold">Total</th>
                   <th className="py-2.5 pr-3 font-semibold">Status</th>
-                  {(canDetail || canKebab) && (
+                  {(canDetail || canKebab || canEtiket) && (
                     <th className="py-2.5 text-right font-semibold">Aksi</th>
                   )}
                 </tr>
@@ -727,7 +738,7 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                             {g.status}
                           </span>
                         </td>
-                        {(canDetail || canKebab) && (
+                        {(canDetail || canKebab || canEtiket) && (
                           <td className="py-2.5 text-right">
                             <div className="inline-flex items-center gap-1">
                               {canDetail && (
@@ -740,11 +751,27 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                                   <Eye className="h-3.5 w-3.5" />
                                 </button>
                               )}
+                              {canEtiket && g.status !== 'DIBATALKAN' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPreviewReceipt(null);
+                                    setEtiketReceipt(toSaleReceipt(g));
+                                  }}
+                                  title="Cetak Etiket Obat"
+                                  className="rounded-lg border border-cyan-200 p-1.5 text-cyan-700 hover:bg-cyan-50 dark:border-cyan-900 dark:text-cyan-400"
+                                >
+                                  <Tag className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                               {canKebab && (
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => setPreviewReceipt(toSaleReceipt(g))}
+                                    onClick={() => {
+                                      setEtiketReceipt(null);
+                                      setPreviewReceipt(toSaleReceipt(g));
+                                    }}
                                     title="Lihat / Cetak Struk"
                                     className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
                                   >
@@ -921,7 +948,7 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
               <div className="font-mono text-sm font-extrabold text-cyan-700 dark:text-cyan-400">
                 Total: {formatRupiah(detailSale.total)}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {detailSale.status !== 'DIBATALKAN' && (
                   <button
                     type="button"
@@ -935,11 +962,26 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                     Retur Penjualan
                   </button>
                 )}
+                {canEtiket && detailSale.status !== 'DIBATALKAN' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rec = toSaleReceipt(detailSale);
+                      setDetailSale(null);
+                      setPreviewReceipt(null);
+                      setEtiketReceipt(rec);
+                    }}
+                    className="rounded-xl border border-cyan-600/40 bg-cyan-50 px-3.5 py-2 text-xs font-bold text-cyan-800 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+                  >
+                    Cetak Etiket Obat
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     const rec = toSaleReceipt(detailSale);
                     setDetailSale(null);
+                    setEtiketReceipt(null);
                     setPreviewReceipt(rec);
                   }}
                   className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
@@ -999,7 +1041,36 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
         </div>
       )}
 
-      <ReceiptPreviewModal receipt={previewReceipt} onClose={() => setPreviewReceipt(null)} />
+      <ReceiptPreviewModal
+        receipt={previewReceipt}
+        onClose={() => setPreviewReceipt(null)}
+        onOpenEtiket={
+          canEtiket && previewReceipt
+            ? () => {
+                const target = previewReceipt;
+                setPreviewReceipt(null);
+                setEtiketReceipt(target);
+              }
+            : undefined
+        }
+      />
+
+      <KasirEtiketPrintModal
+        open={Boolean(etiketReceipt)}
+        receipt={etiketReceipt}
+        profile={profile}
+        onClose={() => setEtiketReceipt(null)}
+        onOpenReceipt={
+          etiketReceipt
+            ? () => {
+                const target = etiketReceipt;
+                setEtiketReceipt(null);
+                setPreviewReceipt(target);
+              }
+            : undefined
+        }
+        showToast={showToast}
+      />
     </div>
   );
 };

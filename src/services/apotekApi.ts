@@ -170,6 +170,8 @@ const READ_METHODS = new Set([
   'getApotekProfile',
   'getApotekProfileStatus',
   'getConfig',
+  'getActiveCashierShift',
+  'getCashierShiftHistory',
   'getKasirRecentTransactions',
   'getSalesNotificationFeed',
   'getStockCard',
@@ -259,6 +261,8 @@ const STATIC_CACHE_POLICIES: Record<string, ReadCachePolicy> = {
   getApotekProfile: {domains: ['global'], ttlMs: 300_000},
   getApotekProfileStatus: {domains: ['global'], ttlMs: 300_000},
   getConfig: {domains: ['global'], ttlMs: 300_000},
+  getActiveCashierShift: {domains: ['sales', 'global'], ttlMs: 10_000},
+  getCashierShiftHistory: {domains: ['sales', 'global'], ttlMs: 20_000},
   getKasirRecentTransactions: {domains: ['sales', 'global'], ttlMs: 30_000},
   getStockCard: {domains: ['stockCard', 'stock', 'global'], ttlMs: 60_000},
   getStockCardPage: {domains: ['stockCard', 'stock', 'global'], ttlMs: 60_000},
@@ -298,6 +302,9 @@ const STATIC_CACHE_POLICIES: Record<string, ReadCachePolicy> = {
 
 const MUTATION_DOMAIN_MAP: Record<string, CacheDomain[]> = {
   saveSale: ['sales', 'stock', 'dashboard', 'stockCard', 'product'],
+  openCashierShift: ['sales', 'global'],
+  addShiftCashMovement: ['sales', 'global'],
+  closeCashierShift: ['sales', 'global'],
   cancelSaleTransaction: ['sales', 'stock', 'dashboard', 'stockCard', 'product'],
   saveSaleReturn: ['salesReturn', 'sales', 'stock', 'dashboard', 'stockCard', 'product'],
   savePurchase: ['purchase', 'plan', 'stock', 'dashboard', 'stockCard', 'priceHistory', 'product'],

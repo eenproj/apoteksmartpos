@@ -35,7 +35,8 @@ const APP = {
     KARTU_STOK: 'KARTU_STOK',
     LOG: 'LOG_AKTIVITAS',
     SETTINGS: 'PENGATURAN',
-    PRICE_HISTORY: 'RIWAYAT_HARGA'
+    PRICE_HISTORY: 'RIWAYAT_HARGA',
+    SHIFT_KASIR: 'SHIFT_KASIR'
   },
   SETUP_LOCK: 'APOTEK_SETUP_LOCKED'
 };
@@ -53,13 +54,14 @@ const HEADERS = {
   PESANAN: ['ID','NoPesanan','Tanggal','SupplierID','PlanID','ProdukID','Qty','SatuanID','HargaBeli','Status','DibuatOleh','Dibuat'],
   PEMBELIAN: ['ID','Tanggal','NoFaktur','ProdukID','SupplierID','NoBatch','Qty','SatuanID','Expired','HargaBeli','Total','Status','DibuatOleh','Dibuat','NoPesanan'],
   RETUR_BELI: ['ID','Tanggal','NoRetur','NoFaktur','ProdukID','SupplierID','NoBatch','Qty','SatuanID','Expired','HargaBeli','Total','Alasan','Status','DibuatOleh','Dibuat','NoPesanan'],
-  PENJUALAN: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','HargaJual','Subtotal','HargaBeli','Laba','Customer','Status','DibuatOleh','Dibuat','Discount','Tax','GrandTotal','NoBatch','MetodePembayaran','JenisTransaksi','NoResep','LokasiDetail','Expired','RacikanNama','BiayaRacik'],
+  PENJUALAN: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','HargaJual','Subtotal','HargaBeli','Laba','Customer','Status','DibuatOleh','Dibuat','Discount','Tax','GrandTotal','NoBatch','MetodePembayaran','JenisTransaksi','NoResep','LokasiDetail','Expired','RacikanNama','BiayaRacik','Signa','TipeEtiket'],
   RETUR_JUAL: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','Total','Customer','Alasan','Status','DibuatOleh','Dibuat','NoBatch'],
   OPNAME: ['ID','Tanggal','ProdukID','QtySistem','QtyFisik','Penyesuaian','HargaPenyesuaian','Expired','Catatan','DibuatOleh','Dibuat','NoBatch','NoOpname','AlasanSelisih','StatusSelisih','HargaBeli','NilaiSistem','NilaiFisik'],
   LOG: ['ID','Waktu','Username','Nama','Aksi','Modul','Detail'],
   SETTINGS: ['Key','Value'],
-    KARTU_STOK: ['ID','Tanggal','Waktu','ProdukID','NoBatch','Jenis','Ref','QtyMasuk','QtyKeluar','Saldo','Keterangan','User'],
-  PRICE_HISTORY: ['ID','Tanggal','Waktu','ProdukID','JenisHarga','SupplierID','HargaLama','HargaBaru','Selisih','PersentasePerubahan','Sumber','Referensi','DicatatOleh','AlasanPerubahan','Dibuat']
+  KARTU_STOK: ['ID','Tanggal','Waktu','ProdukID','NoBatch','Jenis','Ref','QtyMasuk','QtyKeluar','Saldo','Keterangan','User'],
+  PRICE_HISTORY: ['ID','Tanggal','Waktu','ProdukID','JenisHarga','SupplierID','HargaLama','HargaBaru','Selisih','PersentasePerubahan','Sumber','Referensi','DicatatOleh','AlasanPerubahan','Dibuat'],
+  SHIFT_KASIR: ['ID','NoShift','Username','KasirNama','WaktuBuka','WaktuTutup','Status','ModalAwal','TotalPenjualan','TotalCash','TotalNonCash','TotalReturCash','KasMasukLain','KasKeluarLain','KasSeharusnya','KasFisik','SelisihKas','JumlahTransaksi','CatatanBuka','CatatanTutup','SerahTerimaKepada','DetailJSON','Dibuat','Diubah']
 };
 
 function include(filename) {
@@ -4046,6 +4048,414 @@ function getKasirRecentTransactions(token,limit){
   return result.map(r=>{const b=batchMap.get(String(r.ProdukID)+'|'+String(r.NoBatch||''))||{};return {...r,Expired:r.Expired||b.Expired||'',LokasiDetail:r.LokasiDetail||b.LokasiDetail||''};});
 }
 
+/* ========================= SHIFT KASIR & REKONSILIASI LACI ========================= */
+function ensureShiftSheet_() {
+  const ss = db_();
+  let sh = ss.getSheetByName(APP.SHEETS.SHIFT_KASIR);
+  if (!sh) {
+    sh = ss.insertSheet(APP.SHEETS.SHIFT_KASIR);
+    sh.getRange(1, 1, 1, HEADERS.SHIFT_KASIR.length).setValues([HEADERS.SHIFT_KASIR]);
+    sh.setFrozenRows(1);
+    return sh;
+  }
+  ensureHeaders_(sh, HEADERS.SHIFT_KASIR);
+  return sh;
+}
+
+function parseShiftDetails_(rawJson) {
+  let parsed = {};
+  try {
+    parsed = JSON.parse(String(rawJson || '{}')) || {};
+  } catch (_) {
+    parsed = {};
+  }
+  const movements = Array.isArray(parsed.movements)
+    ? parsed.movements.map(m => ({
+        id: String(m && m.id || uid_()),
+        tipe: String(m && m.tipe || '').toUpperCase() === 'KELUAR' ? 'KELUAR' : 'MASUK',
+        jumlah: num_(m && m.jumlah),
+        keterangan: String(m && m.keterangan || '').trim().slice(0, 200),
+        waktu: String(m && m.waktu || ''),
+        user: String(m && m.user || '')
+      }))
+    : [];
+  return {
+    movements,
+    paymentBreakdown: parsed.paymentBreakdown && typeof parsed.paymentBreakdown === 'object'
+      ? parsed.paymentBreakdown
+      : null
+  };
+}
+
+function shiftTimestamp_(row) {
+  const d = String(row && row.Dibuat || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(d)) return d;
+  const tgl = dateStr_(row && row.Tanggal);
+  return tgl ? (tgl + ' 00:00:00') : '';
+}
+
+function computeShiftLiveStats_(openTimeStr, closeTimeStr, cashierUsername) {
+  const openT = String(openTimeStr || '').trim();
+  const closeT = String(closeTimeStr || now_()).trim();
+  const targetUser = String(cashierUsername || '').trim().toLowerCase();
+  const salesRows = rows_(APP.SHEETS.PENJUALAN) || [];
+  const returnRows = rows_(APP.SHEETS.RETUR_JUAL) || [];
+
+  const paymentByReceipt = Object.create(null);
+  const receiptTotals = new Map();
+  let totalCash = 0, totalQris = 0, totalTransfer = 0, totalDebit = 0;
+
+  salesRows.forEach(r => {
+    const noStruk = String(r.NoStruk || '').trim();
+    const methodRaw = String(r.MetodePembayaran || 'Cash').trim().toLowerCase();
+    if (noStruk && !paymentByReceipt[noStruk]) paymentByReceipt[noStruk] = methodRaw;
+    if (String(r.Status || '').toUpperCase() !== 'POSTED') return;
+    if (targetUser && String(r.DibuatOleh || '').trim().toLowerCase() !== targetUser) return;
+    const ts = shiftTimestamp_(r);
+    if (!ts || (openT && ts < openT) || (closeT && ts > closeT)) return;
+
+    const grand = num_(r.GrandTotal !== '' && r.GrandTotal !== undefined
+      ? r.GrandTotal
+      : (num_(r.Subtotal) - num_(r.Discount) + num_(r.Tax)));
+
+    if (methodRaw === 'transfer') totalTransfer += grand;
+    else if (['qris','qriss','qr','qr code','quick response code'].includes(methodRaw)) totalQris += grand;
+    else if (methodRaw === 'debit') totalDebit += grand;
+    else totalCash += grand;
+
+    if (noStruk) receiptTotals.set(noStruk, (receiptTotals.get(noStruk) || 0) + grand);
+  });
+
+  let totalReturCash = 0;
+  returnRows.forEach(r => {
+    if (String(r.Status || '').toUpperCase() !== 'POSTED') return;
+    if (targetUser && String(r.DibuatOleh || '').trim().toLowerCase() !== targetUser) return;
+    const ts = shiftTimestamp_(r);
+    if (!ts || (openT && ts < openT) || (closeT && ts > closeT)) return;
+    const noStruk = String(r.NoStruk || '').trim();
+    const origMethod = String(paymentByReceipt[noStruk] || 'cash').toLowerCase();
+    if (origMethod === 'cash') {
+      totalReturCash += num_(r.Total);
+    }
+  });
+
+  const totalNonCash = totalQris + totalTransfer + totalDebit;
+  const totalPenjualan = totalCash + totalNonCash;
+  return {
+    totalPenjualan,
+    totalCash,
+    totalNonCash,
+    totalReturCash,
+    jumlahTransaksi: receiptTotals.size,
+    paymentBreakdown: {
+      cash: totalCash,
+      qris: totalQris,
+      transfer: totalTransfer,
+      debit: totalDebit
+    }
+  };
+}
+
+function serializeShiftRow_(row, liveStats) {
+  const details = parseShiftDetails_(row.DetailJSON);
+  let kasMasuk = 0, kasKeluar = 0;
+  details.movements.forEach(m => {
+    if (m.tipe === 'KELUAR') kasKeluar += num_(m.jumlah);
+    else kasMasuk += num_(m.jumlah);
+  });
+  if (!details.movements.length) {
+    kasMasuk = num_(row.KasMasukLain);
+    kasKeluar = num_(row.KasKeluarLain);
+  }
+  const modalAwal = num_(row.ModalAwal);
+  const stats = liveStats || {
+    totalPenjualan: num_(row.TotalPenjualan),
+    totalCash: num_(row.TotalCash),
+    totalNonCash: num_(row.TotalNonCash),
+    totalReturCash: num_(row.TotalReturCash),
+    jumlahTransaksi: num_(row.JumlahTransaksi),
+    paymentBreakdown: details.paymentBreakdown || {
+      cash: num_(row.TotalCash),
+      qris: 0,
+      transfer: 0,
+      debit: 0
+    }
+  };
+  const kasSeharusnya = modalAwal + num_(stats.totalCash) + kasMasuk - kasKeluar - num_(stats.totalReturCash);
+  const isClosed = String(row.Status || '').toUpperCase() === 'CLOSED';
+  const kasFisik = isClosed ? num_(row.KasFisik) : null;
+  const selisihKas = isClosed ? (num_(row.KasFisik) - kasSeharusnya) : null;
+  return {
+    id: String(row.ID || ''),
+    noShift: String(row.NoShift || ''),
+    username: String(row.Username || ''),
+    kasirNama: String(row.KasirNama || row.Username || ''),
+    waktuBuka: String(row.WaktuBuka || ''),
+    waktuTutup: String(row.WaktuTutup || ''),
+    status: isClosed ? 'CLOSED' : 'OPEN',
+    modalAwal,
+    totalPenjualan: num_(stats.totalPenjualan),
+    totalCash: num_(stats.totalCash),
+    totalNonCash: num_(stats.totalNonCash),
+    totalReturCash: num_(stats.totalReturCash),
+    kasMasukLain: kasMasuk,
+    kasKeluarLain: kasKeluar,
+    kasSeharusnya,
+    kasFisik,
+    selisihKas,
+    jumlahTransaksi: num_(stats.jumlahTransaksi),
+    catatanBuka: String(row.CatatanBuka || ''),
+    catatanTutup: String(row.CatatanTutup || ''),
+    serahTerimaKepada: String(row.SerahTerimaKepada || ''),
+    movements: details.movements,
+    paymentBreakdown: stats.paymentBreakdown || { cash: num_(stats.totalCash), qris: 0, transfer: 0, debit: 0 }
+  };
+}
+
+function getActiveCashierShift(token) {
+  const s = requireSession_(token);
+  requireFeatureAccess_(s, ['kasir', 'kasirShift'], 'Anda tidak memiliki hak akses Shift Kasir.');
+  ensureShiftSheet_();
+  const all = rows_(APP.SHEETS.SHIFT_KASIR) || [];
+  const uname = String(s.username || '').trim().toLowerCase();
+  let openRow = null;
+  for (let i = all.length - 1; i >= 0; i--) {
+    const r = all[i];
+    if (String(r.Status || '').toUpperCase() === 'OPEN' &&
+        String(r.Username || '').trim().toLowerCase() === uname) {
+      openRow = r;
+      break;
+    }
+  }
+  if (!openRow) return { ok: true, shift: null };
+  const liveStats = computeShiftLiveStats_(openRow.WaktuBuka, now_(), openRow.Username);
+  return { ok: true, shift: serializeShiftRow_(openRow, liveStats) };
+}
+
+function openCashierShift(token, data) {
+  const s = requireSession_(token);
+  requireFeatureAccess_(s, 'kasirShift', 'Anda tidak memiliki hak akses membuka Shift Kasir.');
+  data = data || {};
+  const modalAwal = Number(data.modalAwal ?? 0);
+  if (!Number.isFinite(modalAwal) || modalAwal < 0 || modalAwal > 1000000000) {
+    throw new Error('Modal awal laci tidak valid (minimal Rp 0).');
+  }
+  const catatanBuka = String(data.catatanBuka || '').trim().slice(0, 250);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureShiftSheet_();
+    const all = rows_(APP.SHEETS.SHIFT_KASIR) || [];
+    const uname = String(s.username || '').trim().toLowerCase();
+    const existingOpen = all.find(r =>
+      String(r.Status || '').toUpperCase() === 'OPEN' &&
+      String(r.Username || '').trim().toLowerCase() === uname
+    );
+    if (existingOpen) {
+      throw new Error('Shift kasir ' + String(existingOpen.NoShift || '') + ' masih aktif. Tutup shift aktif terlebih dahulu.');
+    }
+    const stamp = now_();
+    const noShift = generateNo_('SHF');
+    const obj = {
+      ID: uid_(),
+      NoShift: noShift,
+      Username: s.username,
+      KasirNama: s.nama || s.username,
+      WaktuBuka: stamp,
+      WaktuTutup: '',
+      Status: 'OPEN',
+      ModalAwal: modalAwal,
+      TotalPenjualan: 0,
+      TotalCash: 0,
+      TotalNonCash: 0,
+      TotalReturCash: 0,
+      KasMasukLain: 0,
+      KasKeluarLain: 0,
+      KasSeharusnya: modalAwal,
+      KasFisik: '',
+      SelisihKas: '',
+      JumlahTransaksi: 0,
+      CatatanBuka: catatanBuka,
+      CatatanTutup: '',
+      SerahTerimaKepada: '',
+      DetailJSON: JSON.stringify({ movements: [], paymentBreakdown: { cash: 0, qris: 0, transfer: 0, debit: 0 } }),
+      Dibuat: stamp,
+      Diubah: stamp
+    };
+    appendObjectsByHeadersFast_(sh, [obj], HEADERS.SHIFT_KASIR);
+    log_(s, 'BUKA_SHIFT', 'KASIR', JSON.stringify({ noShift, modalAwal }));
+    const liveStats = computeShiftLiveStats_(stamp, now_(), s.username);
+    return { ok: true, shift: serializeShiftRow_(obj, liveStats) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function addShiftCashMovement(token, data) {
+  const s = requireSession_(token);
+  requireFeatureAccess_(s, 'kasirShift', 'Anda tidak memiliki hak akses mutasi kas laci shift.');
+  data = data || {};
+  const tipe = String(data.tipe || '').trim().toUpperCase();
+  if (tipe !== 'MASUK' && tipe !== 'KELUAR') throw new Error('Tipe mutasi kas harus MASUK atau KELUAR.');
+  const jumlah = Number(data.jumlah);
+  if (!Number.isFinite(jumlah) || jumlah <= 0 || jumlah > 1000000000) {
+    throw new Error('Nominal kas harus lebih dari 0.');
+  }
+  const keterangan = String(data.keterangan || '').trim().slice(0, 200);
+  if (!keterangan) throw new Error('Keterangan mutasi kas laci wajib diisi.');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureShiftSheet_();
+    const lastRow = sh.getLastRow();
+    const lastCol = Math.max(sh.getLastColumn(), 1);
+    if (lastRow < 2) throw new Error('Belum ada shift kasir yang terbuka.');
+    const headers = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(v => String(v || '').trim());
+    const col = {};
+    headers.forEach((h, i) => { col[h] = i; });
+    const vals = sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    const targetId = String(data.shiftId || '').trim();
+    const uname = String(s.username || '').trim().toLowerCase();
+    let matchRowIdx = -1;
+    let matchObj = null;
+    for (let i = vals.length - 1; i >= 0; i--) {
+      const o = {};
+      headers.forEach((h, j) => { if (h) o[h] = formatCell_(vals[i][j]); });
+      if (String(o.Status || '').toUpperCase() !== 'OPEN') continue;
+      if (targetId && String(o.ID || '') !== targetId) continue;
+      if (String(o.Username || '').trim().toLowerCase() !== uname && String(s.role || '').toUpperCase() !== 'ADMIN') continue;
+      matchRowIdx = i + 2;
+      matchObj = o;
+      break;
+    }
+    if (!matchObj || matchRowIdx < 2) throw new Error('Shift kasir aktif tidak ditemukan.');
+
+    const details = parseShiftDetails_(matchObj.DetailJSON);
+    const stamp = now_();
+    details.movements.push({
+      id: uid_(),
+      tipe,
+      jumlah,
+      keterangan,
+      waktu: stamp,
+      user: s.username
+    });
+    let kasMasuk = 0, kasKeluar = 0;
+    details.movements.forEach(m => {
+      if (m.tipe === 'KELUAR') kasKeluar += num_(m.jumlah);
+      else kasMasuk += num_(m.jumlah);
+    });
+    const liveStats = computeShiftLiveStats_(matchObj.WaktuBuka, stamp, matchObj.Username);
+    const kasSeharusnya = num_(matchObj.ModalAwal) + num_(liveStats.totalCash) + kasMasuk - kasKeluar - num_(liveStats.totalReturCash);
+
+    matchObj.KasMasukLain = kasMasuk;
+    matchObj.KasKeluarLain = kasKeluar;
+    matchObj.KasSeharusnya = kasSeharusnya;
+    matchObj.DetailJSON = JSON.stringify({ movements: details.movements, paymentBreakdown: liveStats.paymentBreakdown });
+    matchObj.Diubah = stamp;
+
+    const rowOut = headers.map(h => Object.prototype.hasOwnProperty.call(matchObj, h) ? matchObj[h] : '');
+    sh.getRange(matchRowIdx, 1, 1, headers.length).setValues([rowOut]);
+    log_(s, 'KAS_SHIFT', 'KASIR', JSON.stringify({ noShift: matchObj.NoShift, tipe, jumlah, keterangan }));
+    return { ok: true, shift: serializeShiftRow_(matchObj, liveStats) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function closeCashierShift(token, data) {
+  const s = requireSession_(token);
+  requireFeatureAccess_(s, 'kasirShift', 'Anda tidak memiliki hak akses menutup Shift Kasir.');
+  data = data || {};
+  const kasFisik = Number(data.kasFisik);
+  if (!Number.isFinite(kasFisik) || kasFisik < 0 || kasFisik > 1000000000) {
+    throw new Error('Jumlah uang fisik di laci tidak valid.');
+  }
+  const serahTerimaKepada = String(data.serahTerimaKepada || '').trim().slice(0, 100);
+  const catatanTutup = String(data.catatanTutup || '').trim().slice(0, 300);
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sh = ensureShiftSheet_();
+    const lastRow = sh.getLastRow();
+    const lastCol = Math.max(sh.getLastColumn(), 1);
+    if (lastRow < 2) throw new Error('Belum ada shift kasir yang terbuka.');
+    const headers = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(v => String(v || '').trim());
+    const vals = sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    const targetId = String(data.shiftId || '').trim();
+    const uname = String(s.username || '').trim().toLowerCase();
+    let matchRowIdx = -1;
+    let matchObj = null;
+    for (let i = vals.length - 1; i >= 0; i--) {
+      const o = {};
+      headers.forEach((h, j) => { if (h) o[h] = formatCell_(vals[i][j]); });
+      if (String(o.Status || '').toUpperCase() !== 'OPEN') continue;
+      if (targetId && String(o.ID || '') !== targetId) continue;
+      if (String(o.Username || '').trim().toLowerCase() !== uname && String(s.role || '').toUpperCase() !== 'ADMIN') continue;
+      matchRowIdx = i + 2;
+      matchObj = o;
+      break;
+    }
+    if (!matchObj || matchRowIdx < 2) throw new Error('Shift kasir aktif tidak ditemukan.');
+
+    const stamp = now_();
+    const details = parseShiftDetails_(matchObj.DetailJSON);
+    let kasMasuk = 0, kasKeluar = 0;
+    details.movements.forEach(m => {
+      if (m.tipe === 'KELUAR') kasKeluar += num_(m.jumlah);
+      else kasMasuk += num_(m.jumlah);
+    });
+    const stats = computeShiftLiveStats_(matchObj.WaktuBuka, stamp, matchObj.Username);
+    const kasSeharusnya = num_(matchObj.ModalAwal) + num_(stats.totalCash) + kasMasuk - kasKeluar - num_(stats.totalReturCash);
+    const selisihKas = kasFisik - kasSeharusnya;
+
+    matchObj.WaktuTutup = stamp;
+    matchObj.Status = 'CLOSED';
+    matchObj.TotalPenjualan = stats.totalPenjualan;
+    matchObj.TotalCash = stats.totalCash;
+    matchObj.TotalNonCash = stats.totalNonCash;
+    matchObj.TotalReturCash = stats.totalReturCash;
+    matchObj.KasMasukLain = kasMasuk;
+    matchObj.KasKeluarLain = kasKeluar;
+    matchObj.KasSeharusnya = kasSeharusnya;
+    matchObj.KasFisik = kasFisik;
+    matchObj.SelisihKas = selisihKas;
+    matchObj.JumlahTransaksi = stats.jumlahTransaksi;
+    matchObj.CatatanTutup = catatanTutup;
+    matchObj.SerahTerimaKepada = serahTerimaKepada;
+    matchObj.DetailJSON = JSON.stringify({ movements: details.movements, paymentBreakdown: stats.paymentBreakdown });
+    matchObj.Diubah = stamp;
+
+    const rowOut = headers.map(h => Object.prototype.hasOwnProperty.call(matchObj, h) ? matchObj[h] : '');
+    sh.getRange(matchRowIdx, 1, 1, headers.length).setValues([rowOut]);
+    log_(s, 'TUTUP_SHIFT', 'KASIR', JSON.stringify({ noShift: matchObj.NoShift, kasSeharusnya, kasFisik, selisihKas, serahTerimaKepada }));
+    return { ok: true, shift: serializeShiftRow_(matchObj, stats) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getCashierShiftHistory(token, limit) {
+  const s = requireSession_(token);
+  requireFeatureAccess_(s, ['kasirShift', 'kasir'], 'Anda tidak memiliki hak akses riwayat Shift Kasir.');
+  ensureShiftSheet_();
+  const maxItems = Math.max(1, Math.min(50, Math.trunc(Number(limit) || 20)));
+  const all = rows_(APP.SHEETS.SHIFT_KASIR) || [];
+  const isAdmin = String(s.role || '').toUpperCase() === 'ADMIN' || !!(s.isLicenseOwner || isLicenseOwner_(s));
+  const uname = String(s.username || '').trim().toLowerCase();
+  const filtered = [];
+  for (let i = all.length - 1; i >= 0 && filtered.length < maxItems; i--) {
+    const r = all[i];
+    if (!isAdmin && String(r.Username || '').trim().toLowerCase() !== uname) continue;
+    const isClosed = String(r.Status || '').toUpperCase() === 'CLOSED';
+    const liveStats = isClosed ? null : computeShiftLiveStats_(r.WaktuBuka, now_(), r.Username);
+    filtered.push(serializeShiftRow_(r, liveStats));
+  }
+  return { ok: true, shifts: filtered };
+}
+
 
 /**
  * Ringkasan produk yang pernah terjual (POSTED).
@@ -6286,6 +6696,8 @@ const ACCESS_FEATURES = {
   usersRbacManage:'Pengguna — Pengaturan Hak Akses Peran (RBAC) & Delegasi',
   rencana:'Rencana Pembelian', pesanan:'Pesanan Pembelian', pembelian:'Faktur Pembelian', returBeli:'Retur Pembelian',
   kasir:'Menu Kasir (Transaksi)',
+  kasirShift:'Kasir — Buka/Tutup Shift & Rekonsiliasi Laci Kas',
+  kasirEtiket:'Kasir — Cetak Etiket Obat & Aturan Pakai (Signa)',
   kasirDiskonManual:'Kasir — Ubah Diskon & Pajak Transaksi',
   kasirRacikan:'Kasir — Obat Racikan, Komposisi FEFO & Biaya Racik',
   kasirHoldCart:'Kasir — Tahan & Panggil Ulang Keranjang (Hold)',
@@ -6439,7 +6851,7 @@ function defaultFeatureAccess_(){
     ADMIN:all,
     APOTEKER:[
       'dashboard','dashboardFilterRentang','dashboardFinanceSummary',
-      'kasir','kasirDiskonManual','kasirRacikan','kasirHoldCart','kasirRecentActions','penjualan','salesDetailAction','salesKebabAction','returJual',
+      'kasir','kasirShift','kasirEtiket','kasirDiskonManual','kasirRacikan','kasirHoldCart','kasirRecentActions','penjualan','salesDetailAction','salesKebabAction','returJual',
       'stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas','stokQuickReorder','opname','kartuStok','kartuStokKebabAction',
       'rencana','pesanan','pembelian','returBeli',
       'produk','produkImportExport','kategori','satuan','rak','supplier',
@@ -6447,7 +6859,7 @@ function defaultFeatureAccess_(){
     ],
     KASIR:[
       'dashboard','dashboardFilterRentang','dashboardFinanceSummary',
-      'kasir','kasirDiskonManual','kasirRacikan','kasirHoldCart','penjualan','returJual','stok','stokKebabAction','stokMutasiRingkas',
+      'kasir','kasirShift','kasirEtiket','kasirDiskonManual','kasirRacikan','kasirHoldCart','penjualan','returJual','stok','stokKebabAction','stokMutasiRingkas',
       'kartuStok','kartuStokKebabAction','profilApotek','kasirRecentActions','salesDetailAction','salesKebabAction'
     ],
     PEMBELIAN:[
@@ -6465,7 +6877,7 @@ function defaultFeatureAccess_(){
   return config;
 }
 function migrateFeatureAccessV2_(){
-  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='9')return;
+  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='10')return;
   let saved={};
   try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
   const defaults=defaultFeatureAccess_();
@@ -6526,8 +6938,18 @@ function migrateFeatureAccessV2_(){
       }
     });
   }
+  if(ver<10){
+    ['APOTEKER','KASIR','PEMBELIAN','GUDANG'].forEach(role=>{
+      const list=saved[role];
+      const ensure=k=>{if(!list.includes(k))list.push(k);};
+      if(list.includes('kasir')){
+        ensure('kasirShift');
+        ensure('kasirEtiket');
+      }
+    });
+  }
   setSetting_('ACCESS_FEATURES',JSON.stringify(saved));
-  setSetting_('ACCESS_FEATURES_VERSION','9');
+  setSetting_('ACCESS_FEATURES_VERSION','10');
 }
 function getRoleFeatureSet_(role){
   const r=String(role||'').toUpperCase();
@@ -6621,7 +7043,7 @@ function saveFeatureAccess(token, config){
     out[role]=Array.from(new Set(filteredIncoming.concat(preservedHidden)));
   });
   setSetting_('ACCESS_FEATURES',JSON.stringify(out));
-  setSetting_('ACCESS_FEATURES_VERSION','9');
+  setSetting_('ACCESS_FEATURES_VERSION','10');
   nextDataRevision_();
   log_(s,'UBAH_AKSES_FITUR','KONFIGURASI',JSON.stringify({roles:Object.keys(out).filter(r=>r!=='ADMIN').map(r=>({role:r,jumlahFitur:out[r].length}))}));
   return {ok:true,roles:out};
@@ -9942,7 +10364,8 @@ function _ucPerfOriginal_saveSale(token, data) {
   const customer = String(data.customer || 'Umum').trim() || 'Umum';
   const paymentRaw = String(data.metodePembayaran || 'Cash').trim().toLowerCase();
   const metodePembayaran = paymentRaw === 'transfer' ? 'Transfer' :
-    (['qris','qriss','qr','qr code','quick response code'].includes(paymentRaw) ? 'Qris' : 'Cash');
+    (paymentRaw === 'debit' ? 'Debit' :
+      (['qris','qriss','qr','qr code','quick response code'].includes(paymentRaw) ? 'Qris' : 'Cash'));
   const jenisRaw = String(data.jenisTransaksi || 'Tanpa Resep').trim().toLowerCase();
   const jenisTransaksi = jenisRaw === 'resep' ? 'Resep' : 'Tanpa Resep';
   const noResep = String(data.noResep || '').trim();
@@ -9989,7 +10412,8 @@ function _ucPerfOriginal_saveSale(token, data) {
           ProdukID: r.ProdukID, nama: (productsById[String(r.ProdukID)] || {}).NamaProduk || r.ProdukID,
           qty: num_(r.Qty), harga: num_(r.HargaJual), subtotal: num_(r.Subtotal),
           batch: r.NoBatch || '', expired: r.Expired || '', lokasi: r.LokasiDetail || '',
-          racikanNama: r.RacikanNama || '', biayaRacik: num_(r.BiayaRacik || 0)
+          racikanNama: r.RacikanNama || '', biayaRacik: num_(r.BiayaRacik || 0),
+          signa: r.Signa || '', labelType: String(r.TipeEtiket || 'DALAM').toUpperCase() === 'LUAR' ? 'LUAR' : 'DALAM'
         }))
       };
       txCommit_(txJournalId,priorResult);txJournalId='';priorResult.dataRevision=getDataRevision_();return priorResult;
@@ -10042,6 +10466,8 @@ function _ucPerfOriginal_saveSale(token, data) {
       const p = productById[pid];
       const qty = num_(it.Qty), harga = num_(it.HargaJual);
       const racikanNama = String(it.RacikanNama || '').trim().slice(0, 100);
+      const signa = String(it.Signa || it.signa || '').trim().slice(0, 160);
+      const labelType = String(it.TipeEtiket || it.labelType || 'DALAM').trim().toUpperCase() === 'LUAR' ? 'LUAR' : 'DALAM';
       const rawFee = num_(it.BiayaRacik);
       if (!Number.isFinite(rawFee) || rawFee < 0 || rawFee > 10000000) {
         throw new Error('Biaya racik pada item ke-' + (index + 1) + ' tidak valid.');
@@ -10066,7 +10492,7 @@ function _ucPerfOriginal_saveSale(token, data) {
         allocations.push({
           p, qty: take, harga, hargaBeli: b.HargaBeli, batch: b.NoBatch,
           batchId: b.ID, expired: b.Expired, lokasi: b.Lokasi, productId: pid,
-          racikanNama, biayaRacik: feeForAlloc
+          racikanNama, biayaRacik: feeForAlloc, signa, labelType
         });
         remain -= take;
       });
@@ -10140,7 +10566,9 @@ function _ucPerfOriginal_saveSale(token, data) {
         NoResep: jenisTransaksi === 'Resep' ? noResep : '',
         LokasiDetail: x.lokasi, Expired: x.expired,
         RacikanNama: x.racikanNama || '',
-        BiayaRacik: num_(x.biayaRacik)
+        BiayaRacik: num_(x.biayaRacik),
+        Signa: x.signa || '',
+        TipeEtiket: x.labelType || 'DALAM'
       });
       stockObjects.push({
         ID: uid_(), Tanggal: tanggal, Waktu: stamp, ProdukID: x.p.ID, NoBatch: x.batch,
@@ -10184,7 +10612,8 @@ function _ucPerfOriginal_saveSale(token, data) {
       items: allocations.map(x => ({
         ProdukID: x.productId, nama: x.p.NamaProduk, qty: x.qty, harga: x.harga,
         subtotal: (x.qty * x.harga) + num_(x.biayaRacik), batch: x.batch, expired: x.expired, lokasi: x.lokasi,
-        racikanNama: x.racikanNama || '', biayaRacik: num_(x.biayaRacik)
+        racikanNama: x.racikanNama || '', biayaRacik: num_(x.biayaRacik),
+        signa: x.signa || '', labelType: x.labelType || 'DALAM'
       })),
       stockChanges: allocations.map(x=>({ProdukID:String(x.productId),NoBatch:String(x.batch||''),delta:-num_(x.qty)}))
     };
@@ -13247,6 +13676,11 @@ var APOTEK_PWA_GATEWAY_ALLOWLIST_ = new Set([
   "exportFullBackup",
   "generateReport",
   "getApotekBranding",
+  "getActiveCashierShift",
+  "getCashierShiftHistory",
+  "openCashierShift",
+  "addShiftCashMovement",
+  "closeCashierShift",
   "getApotekProfile",
   "getApotekProfileStatus",
   "getAuditLogBackupDeletePreview",

@@ -19,6 +19,8 @@ const KASIR_SHORTCUTS: ShortcutEntry[] = [
   {keys: 'F8', label: 'Checkout Tunai (Buka Modal Nominal Cash)'},
   {keys: 'F9', label: 'Checkout Non-Tunai (QRIS / Transfer / Debit)'},
   {keys: 'F10', label: 'Ubah Jenis Transaksi (Tanpa Resep / Resep)'},
+  {keys: 'Alt + S', label: 'Buka / Tutup Shift Kasir & Rekonsiliasi Laci'},
+  {keys: 'Alt + E', label: 'Cetak / Lihat Etiket Obat Transaksi Terakhir'},
   {keys: 'Alt + Backspace', label: 'Kosongkan Keranjang (Konfirmasi)'},
   {keys: 'Esc', label: 'Tutup Modal yang Sedang Terbuka'},
 ];
