@@ -511,14 +511,14 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                 className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-400 dark:hover:bg-cyan-950/30"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Tambah ke Daftar Retur</span>
+                <span>Daftar Retur</span>
               </button>
               <button
                 type="submit"
                 disabled={retBusy}
                 className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
               >
-                {retBusy ? 'Menyimpan...' : `Simpan Retur${retCart.length ? ` (${retCart.length} item)` : ''}`}
+                {retBusy ? 'Menyimpan...' : `Simpan${retCart.length ? ` (${retCart.length} item)` : ''}`}
               </button>
             </div>
 
