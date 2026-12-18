@@ -427,12 +427,21 @@ export function buildReceiptEscPosBytes(
 
   // Items
   for (const item of receipt.items) {
+    if (item.racikanNama) {
+      pushWrapped(`[Racikan: ${item.racikanNama}]`, cols);
+    }
     pushCmd(0x1b, 0x45, 0x01);
     pushWrapped(item.nama, cols);
     pushCmd(0x1b, 0x45, 0x00);
+    const feeVal = Number(item.biayaRacik || 0);
     const qtyPrice = `  ${item.qty} x ${formatRupiahPlain(item.harga)}`;
     const subStr = formatRupiahPlain(item.subtotal);
     padTwoColumn(qtyPrice, subStr, cols).forEach((line) => pushLine(line));
+    if (feeVal > 0) {
+      padTwoColumn('  + Jasa Racik', formatRupiahPlain(feeVal), cols).forEach((line) =>
+        pushLine(line),
+      );
+    }
     if (prefs.showBatchInfo && (item.batch || item.expired)) {
       const batchTxt = [
         item.batch ? `Batch ${item.batch}` : '',

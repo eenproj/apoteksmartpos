@@ -217,6 +217,7 @@ export interface BootstrapData {
 }
 
 export interface CartItem {
+  cartLineId?: string;
   ProdukID: string;
   kode?: string;
   barcode?: string;
@@ -229,6 +230,23 @@ export interface CartItem {
   Qty: number;
   StokTersedia: number;
   _serverPriceAtAdd?: number;
+  racikanGroupId?: string;
+  racikanNama?: string;
+  racikanQty?: number;
+  biayaRacik?: number;
+}
+
+export interface HeldKasirCart {
+  id: string;
+  createdAt: string;
+  label: string;
+  customer: string;
+  jenisTransaksi: 'Tanpa Resep' | 'Resep';
+  noResep: string;
+  metodePembayaran: 'Cash' | 'QRIS' | 'Transfer' | 'Debit';
+  discountPercent: number;
+  taxPercent: number;
+  cart: CartItem[];
 }
 
 export interface SaleReceiptItem {
@@ -240,6 +258,8 @@ export interface SaleReceiptItem {
   batch?: string;
   expired?: string;
   lokasi?: string;
+  racikanNama?: string;
+  biayaRacik?: number;
 }
 
 export interface SaleStockChange {

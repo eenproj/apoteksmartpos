@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -23,6 +23,7 @@ import {apotekApi} from '../services/apotekApi';
 import {exportRowsToCsv, formatDateID, formatRupiah, todayInputDate} from '../services/security';
 import {
   OPNAME_DISCREPANCY_REASONS,
+  type InventoryControlAnalysisResponse,
   type PaginatedResult,
   type StockBatch,
 } from '../types/apotek';
@@ -45,6 +46,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     showToast,
     askConfirm,
     refreshBootstrap,
+    refreshSidebarCounts,
   } = useApotek();
 
   const isOwner = Boolean(user?.isLicenseOwner);
@@ -52,9 +54,16 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   const canKartuActions = isOwner || hasFeature('kartuStokKebabAction');
   const canControlTab = isOwner || hasFeature('stokKontrolPersediaan') || hasFeature('rencana');
   const canMutationsTab = isOwner || hasFeature('stokMutasiRingkas');
+  const canQuickReorder = isOwner || (hasFeature('stokQuickReorder') && hasFeature('rencana'));
 
   // Stok & Batch state
+  const stockSearchRef = useRef<HTMLInputElement>(null);
+  const ksSearchRef = useRef<HTMLInputElement>(null);
   const [stokTab, setStokTab] = useState<'batches' | 'control' | 'mutations'>('batches');
+  const [controlStatusFilter, setControlStatusFilter] = useState<
+    'all' | 'reorder' | 'KRITIS' | 'PERLU_ORDER' | 'OVERSTOCK' | 'AMAN' | 'expiryRisk'
+  >('all');
+  const [quickReorderBusy, setQuickReorderBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [expiryFilter, setExpiryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -118,6 +127,9 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           setStokTab(stockPreset.tab);
         }
       }
+      if (stockPreset.controlStatusFilter !== undefined) {
+        setControlStatusFilter(stockPreset.controlStatusFilter);
+      }
       if (stockPreset.search !== undefined) setSearch(stockPreset.search);
       if (stockPreset.expiry !== undefined) setExpiryFilter(stockPreset.expiry);
       if (stockPreset.status !== undefined) setStatusFilter(stockPreset.status);
@@ -125,6 +137,130 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
       clearStockPreset();
     }
   }, [mode, stockPreset, clearStockPreset, canControlTab, canMutationsTab]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F3') {
+        if (mode === 'stok' && stokTab === 'control') return;
+        e.preventDefault();
+        const target = mode === 'kartuStok' ? ksSearchRef.current : stockSearchRef.current;
+        target?.focus();
+        target?.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mode, stokTab]);
+
+  const criticalLowProducts = useMemo(() => {
+    return (data?.master?.produk || []).filter((p) => {
+      if (String(p.Status || 'AKTIF').toUpperCase() === 'NONAKTIF') return false;
+      const stok = Number(p.Stok ?? 0);
+      const min = Number(p.StokMinimal || 0);
+      return stok <= 0 || (min > 0 && stok <= min);
+    });
+  }, [data?.master?.produk]);
+
+  const handleQuickReorderCritical = async () => {
+    if (!canQuickReorder || quickReorderBusy) return;
+    const activeSuppliers = (data?.master?.supplier || []).filter(
+      (s) => String(s.Status || 'AKTIF').toUpperCase() !== 'NONAKTIF',
+    );
+    if (activeSuppliers.length === 0) {
+      showToast('Belum ada Supplier aktif di Master Data.', 'warning');
+      return;
+    }
+    const fallbackSupId = String(activeSuppliers[0].ID);
+    setQuickReorderBusy(true);
+    try {
+      let draftItems: Array<{
+        ProdukID: string;
+        SupplierID: string;
+        Qty: number;
+        SatuanID?: string | number;
+        HargaBeli: number;
+      }> = [];
+
+      try {
+        const analysis = await apotekApi.call<InventoryControlAnalysisResponse>(
+          'getInventoryControlAnalysis',
+          {},
+        );
+        const needOrder = (analysis?.items || []).filter(
+          (it) =>
+            (it.stockStatus === 'KRITIS' || it.stockStatus === 'PERLU_ORDER') &&
+            it.suggestedOrderQty > 0 &&
+            it.inActivePlanQty <= 0,
+        );
+        draftItems = needOrder.map((it) => ({
+          ProdukID: String(it.ProdukID),
+          SupplierID: String(it.lastSupplierId || fallbackSupId),
+          Qty: Math.max(1, Math.ceil(Number(it.suggestedOrderQty))),
+          SatuanID: it.SatuanID || '',
+          HargaBeli: Math.max(0, Number(it.lastBuyPrice || it.HargaBeli || 0)),
+        }));
+      } catch {
+        draftItems = [];
+      }
+
+      if (draftItems.length === 0) {
+        draftItems = criticalLowProducts.map((p) => {
+          const stok = Math.max(0, Number(p.Stok ?? 0));
+          const targetMax = Number(p.StokMaksimal || 0) || Math.max(Number(p.StokMinimal || 0) * 2, 10);
+          return {
+            ProdukID: String(p.ID),
+            SupplierID: fallbackSupId,
+            Qty: Math.max(1, Math.ceil(targetMax - stok)),
+            SatuanID: p.SatuanID || '',
+            HargaBeli: Math.max(0, Number(p.HargaBeli || 0)),
+          };
+        });
+      }
+
+      if (draftItems.length === 0) {
+        showToast('Semua produk stok kritis sudah aman atau berada di antrean rencana aktif.', 'info');
+        return;
+      }
+
+      const ok = await askConfirm({
+        title: 'Buat Rencana Pembelian Stok Kritis (1-Klik)',
+        message: `Masukkan ${draftItems.length} produk yang membutuhkan order segera ke daftar Rencana Pembelian? (Produk yang sudah ada di antrean aktif akan otomatis dilewati)`,
+        confirmText: `Buat ${draftItems.length} Rencana`,
+      });
+      if (!ok) return;
+
+      const res = await apotekApi.call<{
+        ok: boolean;
+        createdCount: number;
+        skippedCount: number;
+      }>('createPurchasePlansFromRecommendations', draftItems, {fromQuickReorder: true});
+
+      const created = Number(res?.createdCount || 0);
+      const skipped = Number(res?.skippedCount || 0);
+      if (created > 0) {
+        showToast(
+          `${created} produk stok kritis ditambahkan ke Rencana Pembelian${
+            skipped > 0 ? ` (${skipped} sudah ada di antrean)` : ''
+          }.`,
+        );
+        void refreshSidebarCounts();
+      } else {
+        showToast(
+          skipped > 0
+            ? `Semua produk (${skipped}) sudah berada di antrean Rencana Pembelian aktif.`
+            : 'Tidak ada rencana pembelian baru yang dibuat.',
+          'warning',
+        );
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal membuat rencana stok kritis otomatis.',
+        'error',
+      );
+    } finally {
+      setQuickReorderBusy(false);
+    }
+  };
 
   const conditionStats = useMemo(() => {
     const prods = data?.master?.produk || [];
@@ -400,10 +536,11 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
+              ref={ksSearchRef}
               type="search"
               value={ksProdSearch}
               onChange={(e) => setKsProdSearch(e.target.value)}
-              placeholder="Saring pilihan produk..."
+              placeholder="Saring pilihan produk... (F3)"
               className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
@@ -648,6 +785,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
 
       {stokTab === 'control' && canControlTab ? (
         <InventoryControlPanel
+          defaultStatusFilter={controlStatusFilter}
           onJumpToBatches={(q) => {
             setSearch(q);
             setExpiryFilter('all');
@@ -682,32 +820,72 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </button>
         </div>
         {showConditionSummary && (
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-              <div className="text-[11px] text-slate-500">Produk Dijual</div>
-              <div className="mt-1 font-mono text-sm font-extrabold text-emerald-600 tabular-nums">
-                {conditionStats.sellable} produk
+          <>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+                <div className="text-[11px] text-slate-500">Produk Dijual</div>
+                <div className="mt-1 font-mono text-sm font-extrabold text-emerald-600 tabular-nums">
+                  {conditionStats.sellable} produk
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+                <div className="text-[11px] text-slate-500">Produk Nonaktif</div>
+                <div className="mt-1 font-mono text-sm font-extrabold text-slate-700 tabular-nums dark:text-slate-200">
+                  {conditionStats.inactive} produk
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+                <div className="text-[11px] text-slate-500">Berpotensi Rugi (HJ &lt; HB)</div>
+                <div className="mt-1 font-mono text-sm font-extrabold text-amber-600 tabular-nums">
+                  {conditionStats.potentialLoss} produk
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+                <div className="text-[11px] text-slate-500">Stok Negatif</div>
+                <div className="mt-1 font-mono text-sm font-extrabold text-rose-600 tabular-nums">
+                  {conditionStats.negativeStock} produk
+                </div>
               </div>
             </div>
-            <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-              <div className="text-[11px] text-slate-500">Produk Nonaktif</div>
-              <div className="mt-1 font-mono text-sm font-extrabold text-slate-700 tabular-nums dark:text-slate-200">
-                {conditionStats.inactive} produk
+            {criticalLowProducts.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
+                <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    <strong className="font-mono">{criticalLowProducts.length}</strong> produk berada pada atau di bawah stok minimal.
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLowStockOnly((v) => !v)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      lowStockOnly
+                        ? 'border-amber-700 bg-amber-700 text-white'
+                        : 'border-amber-300 bg-white text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-300'
+                    }`}
+                  >
+                    {lowStockOnly ? 'Tampilkan Semua' : 'Filter Stok Menipis'}
+                  </button>
+                  {canQuickReorder && (
+                    <button
+                      type="button"
+                      disabled={quickReorderBusy}
+                      onClick={() => void handleQuickReorderCritical()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                    >
+                      <ShoppingBag className="h-3.5 w-3.5" />
+                      <span>
+                        {quickReorderBusy
+                          ? 'Menyiapkan...'
+                          : `1-Klik Rencana Stok Kritis (${criticalLowProducts.length})`}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-            <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-              <div className="text-[11px] text-slate-500">Berpotensi Rugi (HJ &lt; HB)</div>
-              <div className="mt-1 font-mono text-sm font-extrabold text-amber-600 tabular-nums">
-                {conditionStats.potentialLoss} produk
-              </div>
-            </div>
-            <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-              <div className="text-[11px] text-slate-500">Stok Negatif</div>
-              <div className="mt-1 font-mono text-sm font-extrabold text-rose-600 tabular-nums">
-                {conditionStats.negativeStock} produk
-              </div>
-            </div>
-          </div>
+            )}
+          </>
         )}
       </section>
 
@@ -716,10 +894,11 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <div className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
+              ref={stockSearchRef}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama obat, kode, barcode, rak..."
+              placeholder="Cari nama obat, kode, barcode, rak... (F3)"
               className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>

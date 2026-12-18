@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -98,11 +98,12 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
   const {data, user, hasFeature, setActivePage, showToast, askConfirm, refreshBootstrap} =
     useApotek();
 
-  const role = String(user?.role || '').toUpperCase();
-  const canApplyMaster = role === 'ADMIN' || hasFeature('produk');
-  const canCreatePlan = role === 'ADMIN' || hasFeature('rencana');
-  const canConfigure = role === 'ADMIN' || hasFeature('rencana') || hasFeature('produk');
+  const isOwner = Boolean(user?.isLicenseOwner);
+  const canApplyMaster = isOwner || hasFeature('produk');
+  const canCreatePlan = isOwner || hasFeature('rencana');
+  const canConfigure = isOwner || hasFeature('rencana') || hasFeature('produk');
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [analysis, setAnalysis] = useState<InventoryControlAnalysisResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -119,6 +120,22 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
   const [sortField, setSortField] = useState<SortField>('priority');
   const [page, setPage] = useState(1);
   const pageSize = 25;
+
+  useEffect(() => {
+    setStatusFilter(defaultStatusFilter);
+  }, [defaultStatusFilter]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F3') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [applyingMaster, setApplyingMaster] = useState(false);
@@ -259,6 +276,19 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
       });
       return next;
     });
+  };
+
+  const selectAllReorderNeeded = () => {
+    const reorderTargets = filteredItems.filter((it) => it.suggestedOrderQty > 0);
+    if (reorderTargets.length === 0) {
+      showToast('Tidak ada produk pada filter saat ini yang membutuhkan order.', 'info');
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    reorderTargets.forEach((it) => {
+      next[it.ProdukID] = true;
+    });
+    setSelectedIds(next);
   };
 
   const handleSaveConfig = async () => {
@@ -960,10 +990,11 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
           <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
+              ref={searchInputRef}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari obat, kode, batch FEFO, supplier..."
+              placeholder="Cari obat, kode, batch, supplier... (F3)"
               className="w-full rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
@@ -990,6 +1021,18 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {canCreatePlan && filteredItems.some((x) => x.suggestedOrderQty > 0) && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={selectAllReorderNeeded}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-amber-800 transition-colors hover:bg-amber-100 disabled:opacity-40 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-900/50"
+              >
+                <span>
+                  Pilih Perlu Order ({filteredItems.filter((x) => x.suggestedOrderQty > 0).length})
+                </span>
+              </button>
+            )}
             {canApplyMaster && (
               <button
                 type="button"

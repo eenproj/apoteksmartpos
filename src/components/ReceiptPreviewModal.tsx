@@ -139,10 +139,16 @@ export const ThermalReceiptSheet: React.FC<{
       >
         {receipt.items.map((item, idx) => (
           <div key={idx} className="break-inside-avoid">
+            {item.racikanNama && (
+              <div className={`text-[10px] font-bold uppercase ${forPrint ? 'text-black' : 'text-cyan-800'}`}>
+                [Racikan: {item.racikanNama}]
+              </div>
+            )}
             <div className="font-semibold">{item.nama}</div>
             <div className="flex justify-between text-[11px] tabular-nums">
               <span>
                 {item.qty} x {formatRupiah(item.harga)}
+                {Number(item.biayaRacik || 0) > 0 ? ` + Racik ${formatRupiah(item.biayaRacik || 0)}` : ''}
               </span>
               <span className="font-bold">{formatRupiah(item.subtotal)}</span>
             </div>

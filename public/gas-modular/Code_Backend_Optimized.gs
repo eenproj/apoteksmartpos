@@ -53,7 +53,7 @@ const HEADERS = {
   PESANAN: ['ID','NoPesanan','Tanggal','SupplierID','PlanID','ProdukID','Qty','SatuanID','HargaBeli','Status','DibuatOleh','Dibuat'],
   PEMBELIAN: ['ID','Tanggal','NoFaktur','ProdukID','SupplierID','NoBatch','Qty','SatuanID','Expired','HargaBeli','Total','Status','DibuatOleh','Dibuat','NoPesanan'],
   RETUR_BELI: ['ID','Tanggal','NoRetur','NoFaktur','ProdukID','SupplierID','NoBatch','Qty','SatuanID','Expired','HargaBeli','Total','Alasan','Status','DibuatOleh','Dibuat','NoPesanan'],
-  PENJUALAN: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','HargaJual','Subtotal','HargaBeli','Laba','Customer','Status','DibuatOleh','Dibuat','Discount','Tax','GrandTotal','NoBatch','MetodePembayaran','JenisTransaksi','NoResep','LokasiDetail','Expired'],
+  PENJUALAN: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','HargaJual','Subtotal','HargaBeli','Laba','Customer','Status','DibuatOleh','Dibuat','Discount','Tax','GrandTotal','NoBatch','MetodePembayaran','JenisTransaksi','NoResep','LokasiDetail','Expired','RacikanNama','BiayaRacik'],
   RETUR_JUAL: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','Total','Customer','Alasan','Status','DibuatOleh','Dibuat','NoBatch'],
   OPNAME: ['ID','Tanggal','ProdukID','QtySistem','QtyFisik','Penyesuaian','HargaPenyesuaian','Expired','Catatan','DibuatOleh','Dibuat','NoBatch','NoOpname','AlasanSelisih','StatusSelisih','HargaBeli','NilaiSistem','NilaiFisik'],
   LOG: ['ID','Waktu','Username','Nama','Aksi','Modul','Detail'],
@@ -3782,9 +3782,12 @@ function applyInventoryControlRecommendations(token, items){
   }finally{lock.releaseLock();}
 }
 
-function createPurchasePlansFromRecommendations(token, items){
+function createPurchasePlansFromRecommendations(token, items, options){
   const s=requireSession_(token);
   requireFeatureAccess_(s,'rencana','Anda tidak memiliki hak akses Rencana Pembelian.');
+  if(options&&options.fromQuickReorder){
+    requireFeatureAccess_(s,'stokQuickReorder','Anda tidak memiliki hak akses aksi cepat rencana stok kritis.');
+  }
   const list=Array.isArray(items)?items:[];
   if(!list.length)throw new Error('Pilih minimal satu produk untuk dimasukkan ke Rencana Pembelian.');
 
@@ -6284,6 +6287,8 @@ const ACCESS_FEATURES = {
   rencana:'Rencana Pembelian', pesanan:'Pesanan Pembelian', pembelian:'Faktur Pembelian', returBeli:'Retur Pembelian',
   kasir:'Menu Kasir (Transaksi)',
   kasirDiskonManual:'Kasir — Ubah Diskon & Pajak Transaksi',
+  kasirRacikan:'Kasir — Obat Racikan, Komposisi FEFO & Biaya Racik',
+  kasirHoldCart:'Kasir — Tahan & Panggil Ulang Keranjang (Hold)',
   kasirRecent:'Kasir — Kartu Transaksi Terbaru (Lihat Saja)',
   kasirRecentActions:'Aksi Detail & Cetak Ulang — Kartu Transaksi Terbaru',
   salesDetailAction:'Tombol Detail — Daftar Penjualan',
@@ -6293,6 +6298,7 @@ const ACCESS_FEATURES = {
   stok:'Daftar Produk',
   stokKontrolPersediaan:'Persediaan — Tab Kontrol Persediaan (ABC/ROP/Safety Stock)',
   stokMutasiRingkas:'Persediaan — Tab Ringkasan Mutasi Harian/Bulanan',
+  stokQuickReorder:'Persediaan — Aksi 1-Klik Rencana/PO Stok Kritis',
   opname:'Stok Opname',
   stokKebabAction:'Menu Kebab — Daftar Produk/Stok',
   kartuStok:'Buku Kartu Stok Mutasi Obat',
@@ -6433,25 +6439,25 @@ function defaultFeatureAccess_(){
     ADMIN:all,
     APOTEKER:[
       'dashboard','dashboardFilterRentang','dashboardFinanceSummary',
-      'kasir','kasirDiskonManual','kasirRecentActions','penjualan','salesDetailAction','salesKebabAction','returJual',
-      'stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas','opname','kartuStok','kartuStokKebabAction',
+      'kasir','kasirDiskonManual','kasirRacikan','kasirHoldCart','kasirRecentActions','penjualan','salesDetailAction','salesKebabAction','returJual',
+      'stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas','stokQuickReorder','opname','kartuStok','kartuStokKebabAction',
       'rencana','pesanan','pembelian','returBeli',
       'produk','produkImportExport','kategori','satuan','rak','supplier',
       'laporan',...reportKeys,'profilApotek','printerStruk'
     ],
     KASIR:[
       'dashboard','dashboardFilterRentang','dashboardFinanceSummary',
-      'kasir','kasirDiskonManual','penjualan','returJual','stok','stokKebabAction','stokMutasiRingkas',
+      'kasir','kasirDiskonManual','kasirRacikan','kasirHoldCart','penjualan','returJual','stok','stokKebabAction','stokMutasiRingkas',
       'kartuStok','kartuStokKebabAction','profilApotek','kasirRecentActions','salesDetailAction','salesKebabAction'
     ],
     PEMBELIAN:[
       'dashboard','dashboardFilterRentang','dashboardFinanceSummary',
       'produk','produkImportExport','kategori','satuan','rak','supplier','rencana','pesanan','pembelian','returBeli',
-      'stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas','kartuStok','kartuStokKebabAction','profilApotek'
+      'stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas','stokQuickReorder','kartuStok','kartuStokKebabAction','profilApotek'
     ],
     GUDANG:[
       'dashboard','dashboardFinanceSummary',
-      'produk','produkImportExport','kategori','satuan','rak','supplier','stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas',
+      'produk','produkImportExport','kategori','satuan','rak','supplier','stok','stokKebabAction','stokKontrolPersediaan','stokMutasiRingkas','stokQuickReorder',
       'opname','kartuStok','kartuStokKebabAction','profilApotek','kasirRecent','kasirSaleNotify'
     ]
   };
@@ -6459,7 +6465,7 @@ function defaultFeatureAccess_(){
   return config;
 }
 function migrateFeatureAccessV2_(){
-  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='8')return;
+  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='9')return;
   let saved={};
   try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
   const defaults=defaultFeatureAccess_();
@@ -6507,8 +6513,21 @@ function migrateFeatureAccessV2_(){
       if(list.includes('produk'))ensure('produkImportExport');
     });
   }
+  if(ver<9){
+    ['APOTEKER','KASIR','PEMBELIAN','GUDANG'].forEach(role=>{
+      const list=saved[role];
+      const ensure=k=>{if(!list.includes(k))list.push(k);};
+      if(list.includes('kasir')){
+        ensure('kasirRacikan');
+        ensure('kasirHoldCart');
+      }
+      if(list.includes('stok')&&role!=='KASIR'){
+        ensure('stokQuickReorder');
+      }
+    });
+  }
   setSetting_('ACCESS_FEATURES',JSON.stringify(saved));
-  setSetting_('ACCESS_FEATURES_VERSION','8');
+  setSetting_('ACCESS_FEATURES_VERSION','9');
 }
 function getRoleFeatureSet_(role){
   const r=String(role||'').toUpperCase();
@@ -6602,7 +6621,7 @@ function saveFeatureAccess(token, config){
     out[role]=Array.from(new Set(filteredIncoming.concat(preservedHidden)));
   });
   setSetting_('ACCESS_FEATURES',JSON.stringify(out));
-  setSetting_('ACCESS_FEATURES_VERSION','8');
+  setSetting_('ACCESS_FEATURES_VERSION','9');
   nextDataRevision_();
   log_(s,'UBAH_AKSES_FITUR','KONFIGURASI',JSON.stringify({roles:Object.keys(out).filter(r=>r!=='ADMIN').map(r=>({role:r,jumlahFitur:out[r].length}))}));
   return {ok:true,roles:out};
@@ -9910,6 +9929,11 @@ function _ucPerfOriginal_saveSale(token, data) {
   const items = Array.isArray(data.items) ? data.items : [];
   if (!items.length) throw new Error('Minimal satu produk.');
 
+  const hasRacikanItems = items.some(it => Boolean(it && (String(it.RacikanNama || '').trim() || num_(it.BiayaRacik) > 0)));
+  if (hasRacikanItems) {
+    requireFeatureAccess_(s, 'kasirRacikan', 'Anda tidak memiliki hak akses fitur Obat Racikan.');
+  }
+
   const canManualDisc=hasFeatureAccess_(s,'kasirDiskonManual');
   const defaultTaxPct=Math.max(0,Math.min(100,num_(getSetting_('TAX_PERCENT'))));
   const defaultDiscPct=Math.max(0,Math.min(100,num_(getSetting_('DEFAULT_DISCOUNT'))));
@@ -9964,7 +9988,8 @@ function _ucPerfOriginal_saveSale(token, data) {
         items: prior.map(r => ({
           ProdukID: r.ProdukID, nama: (productsById[String(r.ProdukID)] || {}).NamaProduk || r.ProdukID,
           qty: num_(r.Qty), harga: num_(r.HargaJual), subtotal: num_(r.Subtotal),
-          batch: r.NoBatch || '', expired: r.Expired || '', lokasi: r.LokasiDetail || ''
+          batch: r.NoBatch || '', expired: r.Expired || '', lokasi: r.LokasiDetail || '',
+          racikanNama: r.RacikanNama || '', biayaRacik: num_(r.BiayaRacik || 0)
         }))
       };
       txCommit_(txJournalId,priorResult);txJournalId='';priorResult.dataRevision=getDataRevision_();return priorResult;
@@ -10016,6 +10041,11 @@ function _ucPerfOriginal_saveSale(token, data) {
       const pid = String(it.ProdukID || '');
       const p = productById[pid];
       const qty = num_(it.Qty), harga = num_(it.HargaJual);
+      const racikanNama = String(it.RacikanNama || '').trim().slice(0, 100);
+      const rawFee = num_(it.BiayaRacik);
+      if (!Number.isFinite(rawFee) || rawFee < 0 || rawFee > 10000000) {
+        throw new Error('Biaya racik pada item ke-' + (index + 1) + ' tidak valid.');
+      }
       if (!p || qty <= 0 || !Number.isFinite(qty)) throw new Error('Item penjualan ke-' + (index + 1) + ' tidak valid.');
       if (String(p.SifatHarga).toUpperCase() === 'KHUSUS' && harga <= 0) throw new Error('Harga jual khusus harus diisi.');
       if (String(p.JenisObat || 'Bebas').toLowerCase() === 'keras' && jenisTransaksi !== 'Resep') {
@@ -10023,6 +10053,7 @@ function _ucPerfOriginal_saveSale(token, data) {
       }
       requestedByProduct[pid] = (requestedByProduct[pid] || 0) + qty;
       let remain = qty;
+      let feeApplied = false;
       const batches = batchesByProduct[pid] || [];
       batches.forEach(b => {
         if (remain <= 0) return;
@@ -10030,9 +10061,12 @@ function _ucPerfOriginal_saveSale(token, data) {
         const take = Math.min(remain, free);
         if (take <= 0) return;
         reservedByBatch[b.ID] = (reservedByBatch[b.ID] || 0) + take;
+        const feeForAlloc = !feeApplied ? rawFee : 0;
+        feeApplied = true;
         allocations.push({
           p, qty: take, harga, hargaBeli: b.HargaBeli, batch: b.NoBatch,
-          batchId: b.ID, expired: b.Expired, lokasi: b.Lokasi, productId: pid
+          batchId: b.ID, expired: b.Expired, lokasi: b.Lokasi, productId: pid,
+          racikanNama, biayaRacik: feeForAlloc
         });
         remain -= take;
       });
@@ -10048,7 +10082,7 @@ function _ucPerfOriginal_saveSale(token, data) {
     });
 
     let gross = 0;
-    allocations.forEach(x => gross += x.qty * x.harga);
+    allocations.forEach(x => gross += (x.qty * x.harga) + num_(x.biayaRacik));
     const discount = gross * discPct / 100;
     const afterDiscount = gross - discount;
     const tax = afterDiscount * taxPct / 100;
@@ -10092,7 +10126,7 @@ function _ucPerfOriginal_saveSale(token, data) {
     allocations.forEach(x => runningStock[x.productId] = (runningStock[x.productId] || 0) - x.qty);
 
     allocations.forEach(x => {
-      const line = x.qty * x.harga;
+      const line = (x.qty * x.harga) + num_(x.biayaRacik);
       const ratio = gross ? line / gross : 0;
       const lineDiscount = discount * ratio;
       const lineTax = tax * ratio;
@@ -10104,13 +10138,16 @@ function _ucPerfOriginal_saveSale(token, data) {
         Discount: lineDiscount, Tax: lineTax, GrandTotal: line - lineDiscount + lineTax,
         NoBatch: x.batch, MetodePembayaran: metodePembayaran, JenisTransaksi: jenisTransaksi,
         NoResep: jenisTransaksi === 'Resep' ? noResep : '',
-        LokasiDetail: x.lokasi, Expired: x.expired
+        LokasiDetail: x.lokasi, Expired: x.expired,
+        RacikanNama: x.racikanNama || '',
+        BiayaRacik: num_(x.biayaRacik)
       });
       stockObjects.push({
         ID: uid_(), Tanggal: tanggal, Waktu: stamp, ProdukID: x.p.ID, NoBatch: x.batch,
         Jenis: 'PENJUALAN', Ref: noStruk, QtyMasuk: 0, QtyKeluar: x.qty,
         Saldo: runningStock[x.productId] || 0,
-        Keterangan: 'Penjualan kasir | ' + x.lokasi, User: s.username
+        Keterangan: (x.racikanNama ? ('Penjualan racikan: ' + x.racikanNama + ' | ') : 'Penjualan kasir | ') + x.lokasi,
+        User: s.username
       });
     });
 
@@ -10146,7 +10183,8 @@ function _ucPerfOriginal_saveSale(token, data) {
       jenisTransaksi, noResep: jenisTransaksi === 'Resep' ? noResep : '',
       items: allocations.map(x => ({
         ProdukID: x.productId, nama: x.p.NamaProduk, qty: x.qty, harga: x.harga,
-        subtotal: x.qty * x.harga, batch: x.batch, expired: x.expired, lokasi: x.lokasi
+        subtotal: (x.qty * x.harga) + num_(x.biayaRacik), batch: x.batch, expired: x.expired, lokasi: x.lokasi,
+        racikanNama: x.racikanNama || '', biayaRacik: num_(x.biayaRacik)
       })),
       stockChanges: allocations.map(x=>({ProdukID:String(x.productId),NoBatch:String(x.batch||''),delta:-num_(x.qty)}))
     };

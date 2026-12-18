@@ -191,7 +191,12 @@ function playOpnameScanBeep(ok: boolean) {
 }
 
 export const StockOpnameModule: React.FC = () => {
-  const {data, showToast, askConfirm, refreshBootstrap} = useApotek();
+  const {data, user, hasFeature, openStockWithPreset, setActivePage, showToast, askConfirm, refreshBootstrap} =
+    useApotek();
+  const isOwner = Boolean(user?.isLicenseOwner);
+  const canOpenControl = isOwner || hasFeature('stokKontrolPersediaan') || hasFeature('rencana');
+  const wsSearchInputRef = useRef<HTMLInputElement>(null);
+  const [postCommitLowStockCount, setPostCommitLowStockCount] = useState(0);
 
   const [activeTab, setActiveTab] = useState<OpnameWorkspaceTab>('worksheet');
   const [opDate, setOpDate] = useState(todayInputDate());
@@ -1253,6 +1258,12 @@ export const StockOpnameModule: React.FC = () => {
         else void startCamera();
         return;
       }
+      if (e.key === 'F3') {
+        e.preventDefault();
+        wsSearchInputRef.current?.focus();
+        wsSearchInputRef.current?.select();
+        return;
+      }
       if (e.key === 'Escape' && cameraOpenRef.current) {
         e.preventDefault();
         stopCamera();
@@ -1386,6 +1397,12 @@ export const StockOpnameModule: React.FC = () => {
       setCustomBatches([]);
       setLastScannedKey('');
       setScannedProductFocus(null);
+      const lowAfterCount = countedRows.filter((r) => {
+        const prod = productsById.get(String(r.ProdukID));
+        const min = Number(prod?.StokMinimal || 0);
+        return r.qtyFisikNum <= 0 || (min > 0 && r.qtyFisikNum <= min);
+      }).length;
+      setPostCommitLowStockCount(lowAfterCount);
       showToast(
         `${countedRows.length} baris stok opname berhasil diposting (${sessionNo}).`,
       );
@@ -1841,6 +1858,50 @@ export const StockOpnameModule: React.FC = () => {
           </div>
         </div>
 
+        {postCommitLowStockCount > 0 && (canOpenControl || hasFeature('stok')) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
+            <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                Ditemukan <strong className="font-mono">{postCommitLowStockCount}</strong> batch hasil opname dengan stok kosong atau di bawah stok minimal.
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {canOpenControl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openStockWithPreset({
+                      tab: 'control',
+                      controlStatusFilter: 'reorder',
+                    })
+                  }
+                  className="rounded-lg bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800"
+                >
+                  Tinjau Saran Order (ROP)
+                </button>
+              )}
+              {hasFeature('rencana') && (
+                <button
+                  type="button"
+                  onClick={() => setActivePage('rencana')}
+                  className="rounded-lg border border-cyan-700 bg-white px-2.5 py-1 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-50 dark:border-cyan-600 dark:bg-slate-900 dark:text-cyan-300"
+                >
+                  Buka Rencana Pembelian
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPostCommitLowStockCount(0)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label="Tutup pengingat stok kritis"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 4 Summary Metrics */}
         <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
@@ -2079,13 +2140,14 @@ export const StockOpnameModule: React.FC = () => {
               <div className="relative lg:col-span-2">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
+                  ref={wsSearchInputRef}
                   type="search"
                   value={wsSearch}
                   onChange={(e) => {
                     setScannedProductFocus(null);
                     setWsSearch(e.target.value);
                   }}
-                  placeholder="Cari nama obat, kode, barcode, no. batch, rak..."
+                  placeholder="Cari nama obat, kode, barcode, no. batch, rak... (F3)"
                   className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-8 text-xs text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>

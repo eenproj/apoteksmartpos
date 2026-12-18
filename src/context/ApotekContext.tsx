@@ -48,6 +48,7 @@ export interface StockFilterPreset {
   search?: string;
   lowStock?: boolean;
   tab?: 'batches' | 'control' | 'mutations';
+  controlStatusFilter?: 'all' | 'reorder' | 'KRITIS' | 'PERLU_ORDER' | 'OVERSTOCK' | 'AMAN' | 'expiryRisk';
 }
 
 interface ConfirmOptions {
