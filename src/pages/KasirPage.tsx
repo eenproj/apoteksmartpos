@@ -1960,7 +1960,7 @@ export const KasirPage: React.FC = () => {
               <span className="tabular-nums">
                 {activeShift
                   ? `Shift ${activeShift.noShift} · Laci ${formatRupiah(activeShift.kasSeharusnya)}`
-                  : 'Buka Shift Kasir (Alt+S)'}
+                  : 'Shift Kasir'}
               </span>
             </button>
           )}
@@ -1975,7 +1975,7 @@ export const KasirPage: React.FC = () => {
             }`}
           >
             <LayoutGrid className="h-3.5 w-3.5" />
-            <span>{compactMode ? 'Tablet Ringkas: Aktif (F7)' : 'Tablet Ringkas (F7)'}</span>
+            <span>{compactMode ? 'Mode Tablet: Aktif' : 'Mode Tablet'}</span>
           </button>
 
           {canEtiket && (
@@ -2022,7 +2022,7 @@ export const KasirPage: React.FC = () => {
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3 py-1.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
             >
               <FlaskConical className="h-3.5 w-3.5" />
-              <span>Obat Racikan (F6)</span>
+              <span>Obat Racikan</span>
             </button>
           )}
 
