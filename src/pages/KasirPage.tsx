@@ -1,8 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  Barcode,
   Bluetooth,
-  Camera,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -10,12 +8,14 @@ import {
   FlaskConical,
   Keyboard,
   LayoutGrid,
+  Menu,
   Minus,
   PauseCircle,
   Plus,
   Printer,
   RefreshCw,
   Repeat,
+  ScanBarcode,
   Search,
   ShoppingCart,
   Tag,
@@ -205,7 +205,6 @@ export const KasirPage: React.FC = () => {
   });
   const [searchTerm, setSearchTerm] = useState('');
   const [searchCursor, setSearchCursor] = useState(0);
-  const [barcodeInput, setBarcodeInput] = useState('');
   const [lookupBusy, setLookupBusy] = useState(false);
 
   const [tanggal, setTanggal] = useState(todayInputDate());
@@ -228,6 +227,7 @@ export const KasirPage: React.FC = () => {
   const [holdModalOpen, setHoldModalOpen] = useState(false);
   const [racikanOpen, setRacikanOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [toolbarMenuOpen, setToolbarMenuOpen] = useState(false);
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
   const [activeShift, setActiveShift] = useState<CashierShiftRecord | null>(() => {
     try {
@@ -272,8 +272,8 @@ export const KasirPage: React.FC = () => {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const barcodeRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const toolbarMenuRef = useRef<HTMLDivElement | null>(null);
   const noResepRef = useRef<HTMLInputElement | null>(null);
   const cartRef = useRef<CartItem[]>(cart);
   cartRef.current = cart;
@@ -752,8 +752,6 @@ export const KasirPage: React.FC = () => {
       if (!code) {
         return {ok: false, code: '', message: 'Barcode kosong.'};
       }
-      setBarcodeInput('');
-
       // O(1) lookup against prebuilt local barcode & code index
       const localHit = localIndex.findByBarcodeOrCode(code);
       if (localHit) {
@@ -762,7 +760,7 @@ export const KasirPage: React.FC = () => {
           showToast(addRes.message);
         }
         if (!options?.skipFocusInput && !cameraOpenRef.current) {
-          barcodeRef.current?.focus();
+          searchRef.current?.focus();
         }
         return {
           ok: addRes.added,
@@ -809,7 +807,7 @@ export const KasirPage: React.FC = () => {
       } finally {
         setLookupBusy(false);
         if (!options?.skipFocusInput && !cameraOpenRef.current) {
-          barcodeRef.current?.focus();
+          searchRef.current?.focus();
         }
       }
     },
@@ -1521,6 +1519,17 @@ export const KasirPage: React.FC = () => {
 
   useEffect(() => () => stopCamera(), [stopCamera]);
 
+  useEffect(() => {
+    if (!toolbarMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (toolbarMenuRef.current && !toolbarMenuRef.current.contains(e.target as Node)) {
+        setToolbarMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [toolbarMenuOpen]);
+
   // Full keyboard shortcut suite + HID USB barcode buffer listener
   useEffect(() => {
     if (isGudangViewOnly) return;
@@ -1639,6 +1648,11 @@ export const KasirPage: React.FC = () => {
       }
 
       if (e.key === 'Escape') {
+        if (toolbarMenuOpen) {
+          e.preventDefault();
+          setToolbarMenuOpen(false);
+          return;
+        }
         if (etiketReceipt) {
           e.preventDefault();
           setEtiketReceipt(null);
@@ -1721,6 +1735,7 @@ export const KasirPage: React.FC = () => {
     isGudangViewOnly,
     cameraOpen,
     shortcutsOpen,
+    toolbarMenuOpen,
     racikanOpen,
     holdModalOpen,
     cashModalOpen,
@@ -1944,31 +1959,36 @@ export const KasirPage: React.FC = () => {
   return (
     <div className={compactMode ? 'space-y-3' : 'space-y-5'}>
       {/* Toolbar Mode Cepat, Shift Kasir, Auto-Etiket, Racikan, Hold Cart & Pintasan Keyboard */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2">
-          {canShift && (
+      <div className="relative flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-initial sm:flex-wrap">
+          {canShift ? (
             <button
               type="button"
               onClick={() => setShiftModalOpen(true)}
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition whitespace-nowrap shrink-0 ${
+              className={`inline-flex min-h-[38px] min-w-0 max-w-full items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition whitespace-nowrap sm:shrink-0 ${
                 activeShift
                   ? 'border-emerald-600/50 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200'
                   : 'border-amber-500/60 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200'
               }`}
             >
-              <Wallet className="h-3.5 w-3.5" />
-              <span className="tabular-nums">
+              <Wallet className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate tabular-nums">
                 {activeShift
                   ? `Shift ${activeShift.noShift} · Laci ${formatRupiah(activeShift.kasSeharusnya)}`
                   : 'Shift Kasir'}
               </span>
             </button>
+          ) : (
+            <span className="truncate text-xs font-bold text-slate-700 sm:hidden dark:text-slate-200">
+              Menu Kasir
+            </span>
           )}
 
+          {/* Desktop & Tablet Toolbar Buttons */}
           <button
             type="button"
             onClick={() => setCompactMode((v) => !v)}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+            className={`hidden min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 sm:inline-flex ${
               compactMode
                 ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
                 : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
@@ -1985,7 +2005,7 @@ export const KasirPage: React.FC = () => {
                 role="switch"
                 aria-checked={autoEtiket}
                 onClick={() => setAutoEtiket((v) => !v)}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                className={`hidden min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 sm:inline-flex ${
                   autoEtiket
                     ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
                     : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -2006,7 +2026,7 @@ export const KasirPage: React.FC = () => {
                     setEtiketAutoTriggered(false);
                     setEtiketReceipt(target);
                   }}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Etiket Terakhir (Alt+E)</span>
@@ -2019,7 +2039,7 @@ export const KasirPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setRacikanOpen(true)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3 py-1.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+              className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3 py-1.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 sm:inline-flex dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
             >
               <FlaskConical className="h-3.5 w-3.5" />
               <span>Obat Racikan</span>
@@ -2034,7 +2054,7 @@ export const KasirPage: React.FC = () => {
                   onClick={() =>
                     parkCurrentCart(`${customer.trim() || 'Umum'} (${cart.length} item)`)
                   }
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <PauseCircle className="h-3.5 w-3.5" />
                   <span>Tahan (F4)</span>
@@ -2043,7 +2063,7 @@ export const KasirPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setHoldModalOpen(true)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Clock className="h-3.5 w-3.5" />
                 <span>Tertahan ({heldCarts.length})</span>
@@ -2052,14 +2072,189 @@ export const KasirPage: React.FC = () => {
           )}
         </div>
 
+        {/* Desktop & Tablet Pintasan Button */}
         <button
           type="button"
           onClick={() => setShortcutsOpen(true)}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
         >
           <Keyboard className="h-3.5 w-3.5" />
           <span>Pintasan (F1)</span>
         </button>
+
+        {/* Mobile Hamburger Menu Button */}
+        <div ref={toolbarMenuRef} className="relative shrink-0 sm:hidden">
+          <button
+            type="button"
+            onClick={() => setToolbarMenuOpen((v) => !v)}
+            aria-expanded={toolbarMenuOpen}
+            aria-haspopup="menu"
+            aria-label="Menu Aksi Kasir"
+            title="Menu Aksi Kasir"
+            className={`relative inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border transition ${
+              toolbarMenuOpen
+                ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/60 dark:text-cyan-200'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+            }`}
+          >
+            {toolbarMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            {canHoldCart && heldCarts.length > 0 && !toolbarMenuOpen && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-cyan-700 px-1 font-mono text-[10px] font-bold text-white tabular-nums">
+                {heldCarts.length}
+              </span>
+            )}
+          </button>
+
+          {toolbarMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Pilihan Menu Kasir"
+              className="absolute top-full right-0 z-40 mt-2 w-64 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+            >
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={compactMode}
+                onClick={() => {
+                  setCompactMode((v) => !v);
+                  setToolbarMenuOpen(false);
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-2.5">
+                  <LayoutGrid className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                  <span>Mode Tablet</span>
+                </span>
+                <span
+                  className={`text-[11px] font-bold ${
+                    compactMode ? 'text-cyan-700 dark:text-cyan-400' : 'text-slate-400'
+                  }`}
+                >
+                  {compactMode ? 'Aktif' : 'Mati'}
+                </span>
+              </button>
+
+              {canEtiket && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={autoEtiket}
+                    onClick={() => {
+                      setAutoEtiket((v) => !v);
+                      setToolbarMenuOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Tag className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                      <span>Auto-Etiket</span>
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold ${
+                        autoEtiket ? 'text-cyan-700 dark:text-cyan-400' : 'text-slate-400'
+                      }`}
+                    >
+                      {autoEtiket ? 'Aktif' : 'Mati'}
+                    </span>
+                  </button>
+
+                  {(lastCompletedReceipt || recentGroups.length > 0) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolbarMenuOpen(false);
+                        const target =
+                          lastCompletedReceipt ||
+                          (recentGroups[0] ? buildRecentSaleReceipt(recentGroups[0]) : null);
+                        if (!target) return;
+                        setActiveReceipt(null);
+                        setEtiketAutoTriggered(false);
+                        setEtiketReceipt(target);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Printer className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                      <span>Etiket Terakhir</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {canRacikan && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setToolbarMenuOpen(false);
+                    setRacikanOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-bold text-cyan-800 hover:bg-cyan-50 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+                >
+                  <FlaskConical className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
+                  <span>Obat Racikan</span>
+                </button>
+              )}
+
+              {canHoldCart && (
+                <>
+                  {cart.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolbarMenuOpen(false);
+                        parkCurrentCart(`${customer.trim() || 'Umum'} (${cart.length} item)`);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <PauseCircle className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                      <span>Tahan Keranjang</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolbarMenuOpen(false);
+                      setHoldModalOpen(true);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Clock className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                      <span>Tertahan</span>
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-slate-500 tabular-nums dark:text-slate-400">
+                      {heldCarts.length}
+                    </span>
+                  </button>
+                </>
+              )}
+
+              <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setToolbarMenuOpen(false);
+                  setShortcutsOpen(true);
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Keyboard className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+                  <span>Pintasan</span>
+                </span>
+                <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                  F1
+                </kbd>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div
@@ -2084,109 +2279,101 @@ export const KasirPage: React.FC = () => {
                   </p>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={multiScanMode}
-                  onClick={() => setMultiScanMode((v) => !v)}
-                  title="Tetap memindai beruntun tanpa menutup layar pemindai"
-                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
-                    multiScanMode
-                      ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
-                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                  }`}
-                >
-                  <Repeat className="h-3.5 w-3.5" />
-                  <span>Multi-Scan: {multiScanMode ? 'Aktif' : 'Mati'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void startCameraScanner()}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                >
-                  <Camera className="h-3.5 w-3.5" />
-                  <span>Kamera (F2)</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={multiScanMode}
+                onClick={() => setMultiScanMode((v) => !v)}
+                title="Tetap memindai beruntun tanpa menutup layar pemindai"
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  multiScanMode
+                    ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
+                    : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                <span>Multi-Scan: {multiScanMode ? 'Aktif' : 'Mati'}</span>
+              </button>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleBarcodeLookup(barcodeInput);
-                }}
-                className="relative"
-              >
-                <Barcode className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-cyan-700" />
-                <input
-                  ref={barcodeRef}
-                  type="text"
-                  value={barcodeInput}
-                  onChange={(e) => setBarcodeInput(e.target.value)}
-                  disabled={lookupBusy}
-                  placeholder="Scan barcode / tekan Enter..."
-                  className="min-h-[42px] w-full rounded-xl border border-cyan-300 bg-cyan-50/40 py-2 pr-3 pl-10 font-mono text-sm text-slate-900 outline-none focus:border-cyan-700 dark:border-cyan-900 dark:bg-slate-800 dark:text-white"
-                />
-              </form>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const q = searchTerm.trim();
-                  const exactHit = q ? localIndex.findByBarcodeOrCode(q) : null;
-                  const target =
-                    exactHit?.product ||
-                    filteredCatalog[searchCursor] ||
-                    (filteredCatalog.length === 1 ? filteredCatalog[0] : null);
-                  if (target) {
-                    void addProductToCart(target).then((res) => {
-                      if (res.added) {
-                        showToast(res.message);
-                        setSearchTerm('');
-                      }
-                    });
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const q = searchTerm.trim();
+                if (!q) return;
+                const exactHit = localIndex.findByBarcodeOrCode(q);
+                const target =
+                  exactHit?.product ||
+                  filteredCatalog[searchCursor] ||
+                  (filteredCatalog.length === 1 ? filteredCatalog[0] : null);
+                if (target) {
+                  void addProductToCart(target).then((res) => {
+                    if (res.added) {
+                      showToast(res.message);
+                      setSearchTerm('');
+                    }
+                  });
+                  return;
+                }
+                setSearchTerm('');
+                void handleBarcodeLookup(q);
+              }}
+              className="relative mt-3"
+            >
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                ref={searchRef}
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setSearchCursor((prev) =>
+                      filteredCatalog.length ? (prev + 1) % filteredCatalog.length : 0,
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setSearchCursor((prev) =>
+                      filteredCatalog.length
+                        ? (prev - 1 + filteredCatalog.length) % filteredCatalog.length
+                        : 0,
+                    );
                   }
                 }}
-                className="relative"
-              >
-                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  ref={searchRef}
-                  type="search"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setSearchCursor((prev) =>
-                        filteredCatalog.length ? (prev + 1) % filteredCatalog.length : 0,
-                      );
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setSearchCursor((prev) =>
-                        filteredCatalog.length
-                          ? (prev - 1 + filteredCatalog.length) % filteredCatalog.length
-                          : 0,
-                      );
-                    }
-                  }}
-                  placeholder="Cari obat, kode, rak, batch (F3 / Panah+Enter)..."
-                  className="min-h-[42px] w-full rounded-xl border border-slate-300 bg-white py-2 pr-8 pl-10 text-sm text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
+                disabled={lookupBusy}
+                placeholder="Cari obat, kode, rak, batch / scan barcode (F3)..."
+                className={`min-h-[44px] w-full rounded-xl border border-slate-300 bg-white py-2 pl-10 text-sm text-slate-900 outline-none focus:border-cyan-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
+                  searchTerm ? 'pr-20' : 'pr-12'
+                }`}
+              />
+              <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1">
                 {searchTerm && (
                   <button
                     type="button"
-                    onClick={() => setSearchTerm('')}
+                    onClick={() => {
+                      setSearchTerm('');
+                      searchRef.current?.focus();
+                    }}
                     aria-label="Hapus pencarian"
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
-              </form>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => void startCameraScanner()}
+                  title="Pindai Barcode Kamera (F2)"
+                  aria-label="Pindai Barcode Kamera"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-cyan-700 transition hover:bg-cyan-50 dark:text-cyan-400 dark:hover:bg-cyan-950/60"
+                >
+                  <ScanBarcode className="h-4 w-4" />
+                </button>
+              </div>
+            </form>
 
             {/* Mobile & Tablet Card View (always active in compactMode, or < lg in standard mode) */}
             <div
