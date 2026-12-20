@@ -2811,18 +2811,18 @@ export const KasirPage: React.FC = () => {
                             )}
                           </div>
                           {canEtiket && (
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <div className="mt-1 hidden flex-wrap items-center gap-1.5 sm:flex">
                               <button
                                 type="button"
                                 onClick={() => setEditingSignaLineId(isEditingSigna ? null : key)}
                                 className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-cyan-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                               >
-                                <Tag className="h-3 w-3 text-cyan-700 dark:text-cyan-400" />
-                                <span className="truncate max-w-[180px]">
+                                <Tag className="h-3 w-3 shrink-0 text-cyan-700 dark:text-cyan-400" />
+                                <span className="max-w-[180px] truncate">
                                   {item.signa ? item.signa : 'Atur Signa / Etiket'}
                                 </span>
                                 <span
-                                  className={`font-bold ${
+                                  className={`shrink-0 font-bold ${
                                     resolvedType === 'LUAR'
                                       ? 'text-blue-700 dark:text-blue-400'
                                       : 'text-slate-500 dark:text-slate-400'
@@ -2877,6 +2877,30 @@ export const KasirPage: React.FC = () => {
                           </button>
                         </div>
                       </div>
+
+                      {canEtiket && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingSignaLineId(isEditingSigna ? null : key)}
+                          className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-cyan-500 sm:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <Tag className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-400" />
+                            <span className="truncate">
+                              {item.signa ? item.signa : 'Atur Signa / Etiket'}
+                            </span>
+                          </span>
+                          <span
+                            className={`shrink-0 text-[11px] font-bold ${
+                              resolvedType === 'LUAR'
+                                ? 'text-blue-700 dark:text-blue-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {resolvedType === 'LUAR' ? 'Biru' : 'Putih'}
+                          </span>
+                        </button>
+                      )}
 
                       {canEtiket && isEditingSigna && (
                         <div className="mt-2 space-y-2 border-t border-dashed border-slate-200 pt-2 text-[11px] dark:border-slate-700">
