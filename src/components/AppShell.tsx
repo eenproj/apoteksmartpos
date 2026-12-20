@@ -237,6 +237,15 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
     return () => window.clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
   const role = String(user?.role || '').toUpperCase();
   const isAdmin = role === 'ADMIN';
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
@@ -347,7 +356,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
           type="button"
           onClick={() => setMobileMenuOpen(false)}
           aria-label="Tutup menu"
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
         >
           <X className="h-5 w-5" />
         </button>
@@ -452,17 +461,13 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <aside className="no-print hidden w-64 shrink-0 border-r border-slate-200 lg:block dark:border-slate-800">
-        <div className="sticky top-0 h-screen">{sidebarContent}</div>
-      </aside>
-
       {mobileMenuOpen && (
-        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
+        <div className="no-print fixed inset-0 z-50 flex">
           <div
             className="fixed inset-0 bg-slate-950/60"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 h-full w-72 max-w-[85vw]">{sidebarContent}</div>
+          <div className="relative z-10 h-full w-72 max-w-[85vw] shadow-2xl">{sidebarContent}</div>
         </div>
       )}
 
@@ -474,7 +479,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Buka menu navigasi"
-                className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 lg:hidden dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Menu className="h-4 w-4" />
               </button>
