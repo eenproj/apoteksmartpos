@@ -203,6 +203,7 @@ export const KasirPage: React.FC = () => {
     }
   });
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [searchCursor, setSearchCursor] = useState(0);
   const [lookupBusy, setLookupBusy] = useState(false);
 
@@ -528,14 +529,80 @@ export const KasirPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isGudangViewOnly, kasirScope, activeProducts, fefoBatches, data?.dataRevision]);
 
+  const kategoriNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    const list = data?.master?.kategori || [];
+    for (const item of list) {
+      if (item && item.ID != null && item.Nama) {
+        map.set(String(item.ID).trim(), String(item.Nama).trim());
+      }
+    }
+    return map;
+  }, [data?.master?.kategori]);
+
+  const getProductCategoryLabel = useCallback(
+    (p: Product): string => {
+      const fromName = String(p.KategoriNama || '').trim();
+      if (fromName) return fromName;
+      if (p.KategoriID != null && String(p.KategoriID).trim()) {
+        return kategoriNameById.get(String(p.KategoriID).trim()) || '';
+      }
+      return '';
+    },
+    [kategoriNameById],
+  );
+
+  const categoryTabs = useMemo(() => {
+    const bucket = new Map<string, {key: string; label: string; count: number}>();
+    for (const p of activeProducts) {
+      const label = getProductCategoryLabel(p);
+      if (!label) continue;
+      const key = label.toLowerCase();
+      const existing = bucket.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        bucket.set(key, {key, label, count: 1});
+      }
+    }
+    const sorted = Array.from(bucket.values()).sort((a, b) =>
+      a.label.localeCompare(b.label, 'id', {sensitivity: 'base', numeric: true}),
+    );
+    return [{key: 'ALL', label: 'Semua', count: activeProducts.length}, ...sorted];
+  }, [activeProducts, getProductCategoryLabel]);
+
+  useEffect(() => {
+    if (
+      selectedCategory !== 'ALL' &&
+      !categoryTabs.some((tab) => tab.key === selectedCategory)
+    ) {
+      setSelectedCategory('ALL');
+    }
+  }, [categoryTabs, selectedCategory]);
+
+  const categoryProducts = useMemo(() => {
+    if (selectedCategory === 'ALL') return activeProducts;
+    return activeProducts.filter(
+      (p) => getProductCategoryLabel(p).toLowerCase() === selectedCategory,
+    );
+  }, [activeProducts, getProductCategoryLabel, selectedCategory]);
+
   const localIndex = useMemo(
     () => buildKasirLocalIndex(activeProducts, fefoBatchMap),
     [activeProducts, fefoBatchMap],
   );
 
+  const catalogIndex = useMemo(
+    () =>
+      selectedCategory === 'ALL'
+        ? localIndex
+        : buildKasirLocalIndex(categoryProducts, fefoBatchMap),
+    [selectedCategory, localIndex, categoryProducts, fefoBatchMap],
+  );
+
   const filteredCatalog = useMemo(
-    () => localIndex.search(searchTerm, 40),
-    [localIndex, searchTerm],
+    () => catalogIndex.search(searchTerm, 40),
+    [catalogIndex, searchTerm],
   );
 
   // Targeted micro batch pre-fetch for visible search items before full inventory arrives
@@ -2364,6 +2431,46 @@ export const KasirPage: React.FC = () => {
                 </button>
               </div>
             </form>
+
+            {categoryTabs.length > 1 && (
+              <div
+                role="tablist"
+                aria-label="Filter kategori obat"
+                className={`no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 ${
+                  compactMode ? 'mt-2' : 'mt-2.5'
+                }`}
+              >
+                {categoryTabs.map((tab) => {
+                  const isActive = selectedCategory === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        setSelectedCategory(tab.key);
+                        setSearchCursor(0);
+                      }}
+                      className={`inline-flex shrink-0 items-center rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                        isActive
+                          ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-600 dark:bg-cyan-600'
+                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-cyan-600 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`ml-1.5 font-mono text-[10px] tabular-nums ${
+                          isActive ? 'text-cyan-100' : 'text-slate-400 dark:text-slate-400'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Mobile & Tablet Card View (always active in compactMode, or < lg in standard mode) */}
             <div
