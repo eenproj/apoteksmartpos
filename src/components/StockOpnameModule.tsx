@@ -1903,12 +1903,12 @@ export const StockOpnameModule: React.FC = () => {
         )}
 
         {/* 4 Summary Metrics */}
-        <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
             <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               Batch Aktif Dipantau
             </div>
-            <div className="mt-1 font-mono text-xl font-extrabold tabular-nums text-slate-900 dark:text-white">
+            <div className="mt-1 truncate font-mono text-lg font-extrabold tabular-nums text-slate-900 sm:text-xl dark:text-white">
               {formatNumberID(wsStats.totalBatches)}
             </div>
             <div className="mt-0.5 text-[11px] text-slate-500">
@@ -1916,12 +1916,12 @@ export const StockOpnameModule: React.FC = () => {
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              <span>Progres Hitung Fisik</span>
-              <span className="font-mono tabular-nums">{wsStats.progressPct}%</span>
+          <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="flex min-w-0 items-start justify-between gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <span className="min-w-0 leading-tight">Progres Hitung Fisik</span>
+              <span className="shrink-0 font-mono tabular-nums">{wsStats.progressPct}%</span>
             </div>
-            <div className="mt-1 font-mono text-xl font-extrabold tabular-nums text-cyan-700 dark:text-cyan-400">
+            <div className="mt-1 truncate font-mono text-lg font-extrabold tabular-nums text-cyan-700 sm:text-xl dark:text-cyan-400">
               {formatNumberID(wsStats.countedCount)}
               <span className="text-xs font-semibold text-slate-400">
                 {' '}
@@ -1936,26 +1936,32 @@ export const StockOpnameModule: React.FC = () => {
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
-            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="text-[11px] font-semibold leading-tight text-slate-500 dark:text-slate-400">
               Temuan Selisih Kuantitas
             </div>
-            <div className="mt-1 font-mono text-xl font-extrabold tabular-nums text-slate-900 dark:text-white">
+            <div
+              className={`mt-1 break-words font-mono font-extrabold leading-tight text-slate-900 tabular-nums dark:text-white ${
+                blindCount ? 'text-sm sm:text-lg xl:text-xl' : 'text-lg sm:text-xl'
+              }`}
+            >
               {blindCount ? 'Tersembunyi' : `${formatNumberID(wsStats.diffCount)} batch`}
             </div>
-            <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
+            <div className="mt-0.5 break-words font-mono text-[11px] tabular-nums text-slate-500">
               {blindCount
                 ? 'Mode hitung buta aktif'
                 : `+${formatNumberID(wsStats.surplusQty)} lebih · -${formatNumberID(wsStats.shortageQty)} kurang`}
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
-            <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="text-[11px] font-semibold leading-tight text-slate-500 dark:text-slate-400">
               Estimasi Selisih Nilai (HPP)
             </div>
             <div
-              className={`mt-1 font-mono text-xl font-extrabold tabular-nums ${
+              className={`mt-1 break-words font-mono font-extrabold leading-tight tabular-nums ${
+                blindCount ? 'text-sm sm:text-lg xl:text-xl' : 'text-base sm:text-lg xl:text-xl'
+              } ${
                 blindCount
                   ? 'text-slate-700 dark:text-slate-300'
                   : wsStats.netDiffRp > 0
@@ -1969,7 +1975,7 @@ export const StockOpnameModule: React.FC = () => {
                 ? 'Tersembunyi'
                 : `${wsStats.netDiffRp > 0 ? '+' : ''}${formatRupiah(wsStats.netDiffRp)}`}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
+            <div className="mt-0.5 break-words text-[11px] text-slate-500">
               {blindCount
                 ? 'Ditampilkan sebelum posting'
                 : `Nilai fisik: ${formatRupiah(wsStats.totalPhysRp)}`}
@@ -2045,12 +2051,12 @@ export const StockOpnameModule: React.FC = () => {
                 </h3>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+              <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-wrap">
+                <div className="inline-flex min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs sm:flex-initial dark:border-slate-700 dark:bg-slate-800">
                   <button
                     type="button"
                     onClick={() => setScanMode('increment')}
-                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                    className={`flex-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap transition sm:flex-initial sm:px-2.5 sm:py-1 sm:text-xs ${
                       scanMode === 'increment'
                         ? 'bg-cyan-700 text-white'
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -2061,7 +2067,7 @@ export const StockOpnameModule: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setScanMode('focus')}
-                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                    className={`flex-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap transition sm:flex-initial sm:px-2.5 sm:py-1 sm:text-xs ${
                       scanMode === 'focus'
                         ? 'bg-cyan-700 text-white'
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -2073,26 +2079,13 @@ export const StockOpnameModule: React.FC = () => {
 
                 <button
                   type="button"
-                  role="switch"
-                  aria-checked={multiScan}
-                  onClick={() => setMultiScan((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
-                    multiScan
-                      ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
-                      : 'border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                  }`}
-                >
-                  <Repeat className="h-3.5 w-3.5" />
-                  <span>Multi-Scan: {multiScan ? 'Aktif' : 'Mati'}</span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => void startCamera()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-cyan-800"
+                  title="Pindai Kamera (F2)"
+                  aria-label="Pindai Kamera (F2)"
+                  className="inline-flex h-[34px] w-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 text-xs font-bold text-white hover:bg-cyan-800 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2"
                 >
-                  <Camera className="h-3.5 w-3.5" />
-                  <span>Pindai Kamera (F2)</span>
+                  <Camera className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <span className="hidden sm:inline">Pindai Kamera (F2)</span>
                 </button>
               </div>
             </div>
@@ -2227,7 +2220,8 @@ export const StockOpnameModule: React.FC = () => {
                   className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>Tambah Batch Baru</span>
+                  <span className="sm:hidden">Batch Baru</span>
+                  <span className="hidden sm:inline">Tambah Batch Baru</span>
                 </button>
                 <button
                   type="button"
@@ -2271,7 +2265,8 @@ export const StockOpnameModule: React.FC = () => {
                   className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Ekspor CSV</span>
+                  <span className="sm:hidden">CSV</span>
+                  <span className="hidden sm:inline">Ekspor CSV</span>
                 </button>
                 <button
                   type="button"
@@ -2321,7 +2316,8 @@ export const StockOpnameModule: React.FC = () => {
                   className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-cyan-700 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-cyan-800 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
                 >
                   <FileText className="h-3.5 w-3.5" />
-                  <span>Ekspor PDF</span>
+                  <span className="sm:hidden">PDF</span>
+                  <span className="hidden sm:inline">Ekspor PDF</span>
                 </button>
                 {(wsStats.countedCount > 0 || customBatches.length > 0) && (
                   <button
