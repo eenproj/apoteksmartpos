@@ -14,7 +14,6 @@ import {
   Plus,
   Printer,
   RefreshCw,
-  Repeat,
   ScanBarcode,
   Search,
   ShoppingCart,
@@ -471,7 +470,15 @@ export const KasirPage: React.FC = () => {
   }, [data?.master?.produk, initialSnapshot?.products]);
 
   const activeProducts = useMemo(
-    () => rawProducts.filter((p) => String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF'),
+    () =>
+      rawProducts
+        .filter((p) => String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF')
+        .sort((a, b) =>
+          String(a.NamaProduk || '').localeCompare(String(b.NamaProduk || ''), 'id', {
+            sensitivity: 'base',
+            numeric: true,
+          }),
+        ),
     [rawProducts],
   );
 
@@ -2268,32 +2275,15 @@ export const KasirPage: React.FC = () => {
               compactMode ? 'p-3.5' : 'p-5'
             }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Pemindai Barcode &amp; Katalog Obat
-                </h2>
-                {!compactMode && (
-                  <p className="text-[11px] text-slate-500">
-                    Scanner USB/Bluetooth, kamera multi-scan (F2), cari obat (F3 / &apos;/&apos;), dan racikan (F6).
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={multiScanMode}
-                onClick={() => setMultiScanMode((v) => !v)}
-                title="Tetap memindai beruntun tanpa menutup layar pemindai"
-                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
-                  multiScanMode
-                    ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
-                    : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                <Repeat className="h-3.5 w-3.5" />
-                <span>Multi-Scan: {multiScanMode ? 'Aktif' : 'Mati'}</span>
-              </button>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Pemindai Barcode &amp; Katalog Obat
+              </h2>
+              {!compactMode && (
+                <p className="text-[11px] text-slate-500">
+                  Scanner USB/Bluetooth, kamera multi-scan (F2), cari obat (F3 / &apos;/&apos;), dan racikan (F6).
+                </p>
+              )}
             </div>
 
             <form
