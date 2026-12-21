@@ -1417,7 +1417,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                   onClick={() => setActivePage('dataIntegrity')}
                   className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
                 >
-                  Integrity Engine
+                  Buka Integrity Engine
                 </button>
               )}
               {canRunFullDashboardScan && (
