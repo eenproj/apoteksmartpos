@@ -8,8 +8,8 @@ import {
   FlaskConical,
   Keyboard,
   LayoutGrid,
-  Menu,
   Minus,
+  MoreVertical,
   PauseCircle,
   Plus,
   Printer,
@@ -2034,12 +2034,12 @@ export const KasirPage: React.FC = () => {
     <div className={compactMode ? 'space-y-3' : 'space-y-5'}>
       {/* Toolbar Mode Cepat, Shift Kasir, Auto-Etiket, Racikan, Hold Cart & Pintasan Keyboard */}
       <div className="relative flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2.5 sm:px-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex min-w-0 flex-1 items-center gap-2 sm:flex-initial sm:flex-wrap">
+        <div className="flex min-w-0 flex-1 items-center gap-2 xl:flex-initial xl:flex-wrap">
           {canShift ? (
             <button
               type="button"
               onClick={() => setShiftModalOpen(true)}
-              className={`inline-flex min-h-[38px] min-w-0 max-w-full items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition whitespace-nowrap sm:shrink-0 ${
+              className={`inline-flex min-h-[38px] min-w-0 max-w-full items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition whitespace-nowrap xl:shrink-0 ${
                 activeShift
                   ? 'border-emerald-600/50 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200'
                   : 'border-amber-500/60 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200'
@@ -2053,16 +2053,16 @@ export const KasirPage: React.FC = () => {
               </span>
             </button>
           ) : (
-            <span className="truncate text-xs font-bold text-slate-700 sm:hidden dark:text-slate-200">
+            <span className="truncate text-xs font-bold text-slate-700 xl:hidden dark:text-slate-200">
               Menu Kasir
             </span>
           )}
 
-          {/* Desktop & Tablet Toolbar Buttons */}
+          {/* Desktop Toolbar Buttons */}
           <button
             type="button"
             onClick={() => setCompactMode((v) => !v)}
-            className={`hidden min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 sm:inline-flex ${
+            className={`hidden min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 xl:inline-flex ${
               compactMode
                 ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
                 : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
@@ -2079,7 +2079,7 @@ export const KasirPage: React.FC = () => {
                 role="switch"
                 aria-checked={autoEtiket}
                 onClick={() => setAutoEtiket((v) => !v)}
-                className={`hidden min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 sm:inline-flex ${
+                className={`hidden min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 xl:inline-flex ${
                   autoEtiket
                     ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200'
                     : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -2100,7 +2100,7 @@ export const KasirPage: React.FC = () => {
                     setEtiketAutoTriggered(false);
                     setEtiketReceipt(target);
                   }}
-                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 xl:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Etiket Terakhir (Alt+E)</span>
@@ -2113,7 +2113,7 @@ export const KasirPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setRacikanOpen(true)}
-              className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3 py-1.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 sm:inline-flex dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+              className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3 py-1.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 xl:inline-flex dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
             >
               <FlaskConical className="h-3.5 w-3.5" />
               <span>Obat Racikan</span>
@@ -2128,7 +2128,7 @@ export const KasirPage: React.FC = () => {
                   onClick={() =>
                     parkCurrentCart(`${customer.trim() || 'Umum'} (${cart.length} item)`)
                   }
-                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 xl:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <PauseCircle className="h-3.5 w-3.5" />
                   <span>Tahan (F4)</span>
@@ -2137,7 +2137,7 @@ export const KasirPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setHoldModalOpen(true)}
-                className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 xl:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Clock className="h-3.5 w-3.5" />
                 <span>Tertahan ({heldCarts.length})</span>
@@ -2146,32 +2146,32 @@ export const KasirPage: React.FC = () => {
           )}
         </div>
 
-        {/* Desktop & Tablet Pintasan Button */}
+        {/* Desktop Pintasan Button */}
         <button
           type="button"
           onClick={() => setShortcutsOpen(true)}
-          className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 xl:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
         >
           <Keyboard className="h-3.5 w-3.5" />
           <span>Pintasan (F1)</span>
         </button>
 
-        {/* Mobile Hamburger Menu Button */}
-        <div ref={toolbarMenuRef} className="relative shrink-0 sm:hidden">
+        {/* Mobile & Tablet Options Menu Button */}
+        <div ref={toolbarMenuRef} className="relative shrink-0 xl:hidden">
           <button
             type="button"
             onClick={() => setToolbarMenuOpen((v) => !v)}
             aria-expanded={toolbarMenuOpen}
             aria-haspopup="menu"
-            aria-label="Menu Aksi Kasir"
-            title="Menu Aksi Kasir"
+            aria-label="Menu Opsi Kasir"
+            title="Menu Opsi Kasir"
             className={`relative inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border transition ${
               toolbarMenuOpen
                 ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/60 dark:text-cyan-200'
                 : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
             }`}
           >
-            {toolbarMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            {toolbarMenuOpen ? <X className="h-4 w-4" /> : <MoreVertical className="h-4 w-4" />}
             {canHoldCart && heldCarts.length > 0 && !toolbarMenuOpen && (
               <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-cyan-700 px-1 font-mono text-[10px] font-bold text-white tabular-nums">
                 {heldCarts.length}
