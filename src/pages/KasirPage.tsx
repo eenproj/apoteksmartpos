@@ -2811,7 +2811,11 @@ export const KasirPage: React.FC = () => {
                             )}
                           </div>
                           {canEtiket && (
-                            <div className="mt-1 hidden flex-wrap items-center gap-1.5 sm:flex">
+                            <div
+                              className={`mt-1 hidden flex-wrap items-center gap-1.5 ${
+                                compactMode ? 'xl:flex' : 'sm:flex'
+                              }`}
+                            >
                               <button
                                 type="button"
                                 onClick={() => setEditingSignaLineId(isEditingSigna ? null : key)}
@@ -2882,7 +2886,9 @@ export const KasirPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setEditingSignaLineId(isEditingSigna ? null : key)}
-                          className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-cyan-500 sm:hidden dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          className={`mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-cyan-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 ${
+                            compactMode ? 'xl:hidden' : 'sm:hidden'
+                          }`}
                         >
                           <span className="flex min-w-0 items-center gap-1.5">
                             <Tag className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-400" />
