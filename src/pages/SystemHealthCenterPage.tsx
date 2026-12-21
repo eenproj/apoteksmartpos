@@ -1365,7 +1365,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
 
   return (
     <div className="space-y-6">
-      <div className="max-w-full overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
+      <div className="no-scrollbar max-w-full overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex w-max min-w-full gap-1.5">
           {topTabs.map((t) => {
             const Icon = t.icon;
@@ -1928,7 +1928,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
+              <div className="no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 sm:flex-wrap dark:border-slate-800 dark:bg-slate-900">
                 {(
                   [
                     {id: 'scan', label: '01 · Integrity Scan', allowed: canIeScan},
@@ -1944,7 +1944,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                       key={t.id}
                       type="button"
                       onClick={() => setIeTab(t.id)}
-                      className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                      className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap transition ${
                         ieTab === t.id
                           ? 'bg-cyan-700 text-white'
                           : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -2069,7 +2069,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           {/* Tab 2: Diagnosis & Repair */}
           {ieTab === 'diagnosis' && canIeDiagnosis && (
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+              <div className="no-scrollbar flex w-full flex-nowrap gap-2 overflow-x-auto border-b border-slate-100 pb-3 sm:flex-wrap dark:border-slate-800">
                 {(
                   [
                     {id: 'analysis', label: 'Root Cause & Rekomendasi', ownerOnly: false},
@@ -2083,7 +2083,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                       key={s.id}
                       type="button"
                       onClick={() => setDiagSubTab(s.id)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                      className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
                         diagSubTab === s.id
                           ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                           : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
@@ -2502,7 +2502,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           {/* Tab 3: Rekonsiliasi Stok */}
           {ieTab === 'stockReconciliation' && canIeStockRecon && (
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap gap-2">
+              <div className="no-scrollbar flex w-full flex-nowrap gap-2 overflow-x-auto sm:flex-wrap">
                 {(
                   [
                     {id: 'stockCore', label: 'Master, Batch & Kartu Stok', ownerOnly: false},
@@ -2518,7 +2518,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                       key={s.id}
                       type="button"
                       onClick={() => setStockSubTab(s.id)}
-                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                      className={`shrink-0 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap ${
                         stockSubTab === s.id
                           ? 'bg-cyan-700 text-white'
                           : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
@@ -2546,7 +2546,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           {/* Tab 4: Backup & Recovery */}
           {ieTab === 'recovery' && canIeRecovery && (
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap gap-2">
+              <div className="no-scrollbar flex w-full flex-nowrap gap-2 overflow-x-auto sm:flex-wrap">
                 {(
                   [
                     {id: 'backupStatus', label: 'Status Backup', ownerOnly: false},
@@ -2562,7 +2562,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                       key={s.id}
                       type="button"
                       onClick={() => setRecSubTab(s.id)}
-                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                      className={`shrink-0 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap ${
                         recSubTab === s.id
                           ? 'bg-cyan-700 text-white'
                           : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
@@ -2647,7 +2647,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
           {/* Tab 5: Prevention & Test */}
           {ieTab === 'prevention' && canIePrevention && (
             <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex flex-wrap gap-2">
+              <div className="no-scrollbar flex w-full flex-nowrap gap-2 overflow-x-auto sm:flex-wrap">
                 {(
                   [
                     {id: 'spreadsheetHealth', label: 'Kapasitas Spreadsheet', ownerOnly: false},
@@ -2663,7 +2663,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                       key={s.id}
                       type="button"
                       onClick={() => setPrevSubTab(s.id)}
-                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                      className={`shrink-0 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap ${
                         prevSubTab === s.id
                           ? 'bg-cyan-700 text-white'
                           : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'

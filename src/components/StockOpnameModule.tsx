@@ -1798,7 +1798,7 @@ export const StockOpnameModule: React.FC = () => {
   }, [filteredHistoryRows]);
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${activeTab === 'worksheet' ? 'pb-20 sm:pb-0' : ''}`}>
       {/* Top Header & KPI Strip */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1814,8 +1814,8 @@ export const StockOpnameModule: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div>
+          <div className="flex w-full flex-nowrap items-center gap-1.5 sm:w-auto sm:flex-wrap sm:gap-2">
+            <div className="min-w-0 flex-1 sm:flex-initial">
               <label htmlFor="opnameSessionDate" className="sr-only">
                 Tanggal Opname
               </label>
@@ -1824,22 +1824,23 @@ export const StockOpnameModule: React.FC = () => {
                 type="date"
                 value={opDate}
                 onChange={(e) => setOpDate(e.target.value)}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs font-semibold text-slate-900 sm:w-auto sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </div>
             <button
               type="button"
               onClick={() => setBlindCount((v) => !v)}
               aria-pressed={blindCount}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold whitespace-nowrap transition sm:h-auto sm:px-3 sm:py-1.5 ${
                 blindCount
                   ? 'border-amber-500 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-300'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
               title="Sembunyikan stok sistem di kertas kerja saat menghitung fisik"
             >
-              {blindCount ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              <span>{blindCount ? 'Hitung Buta: Aktif' : 'Hitung Buta'}</span>
+              {blindCount ? <EyeOff className="h-3.5 w-3.5 shrink-0" /> : <Eye className="h-3.5 w-3.5 shrink-0" />}
+              <span className="sm:hidden">{blindCount ? 'Buta: On' : 'Buta'}</span>
+              <span className="hidden sm:inline">{blindCount ? 'Hitung Buta: Aktif' : 'Hitung Buta'}</span>
             </button>
             <button
               type="button"
@@ -1848,12 +1849,14 @@ export const StockOpnameModule: React.FC = () => {
                 void loadOpnameHistory(true);
               }}
               disabled={opInvLoading || historyLoading}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              title="Sinkron Batch"
+              aria-label="Sinkron Batch"
+              className="inline-flex h-[34px] w-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:h-auto sm:w-auto sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${opInvLoading || historyLoading ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 shrink-0 ${opInvLoading || historyLoading ? 'animate-spin' : ''}`}
               />
-              <span>Sinkron Batch</span>
+              <span className="hidden sm:inline">Sinkron Batch</span>
             </button>
           </div>
         </div>
@@ -2039,7 +2042,7 @@ export const StockOpnameModule: React.FC = () => {
             <button
               type="button"
               onClick={() => setReviewOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-cyan-800"
+              className="hidden items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-cyan-800 sm:inline-flex"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               <span>Tinjau &amp; Posting Opname ({wsStats.countedCount})</span>
@@ -2105,9 +2108,9 @@ export const StockOpnameModule: React.FC = () => {
                 e.preventDefault();
                 void handleBarcodeScan(barcodeInput, {source: 'hid'});
               }}
-              className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center"
+              className="mt-3 flex flex-row items-center gap-2"
             >
-              <div className="relative flex-1">
+              <div className="relative min-w-0 flex-1">
                 <Barcode className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-cyan-700" />
                 <input
                   ref={barcodeInputRef}
@@ -2132,9 +2135,10 @@ export const StockOpnameModule: React.FC = () => {
               <button
                 type="submit"
                 disabled={!barcodeInput.trim() || lookupBusy}
-                className="rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+                className="shrink-0 rounded-xl border border-cyan-700 px-3 py-2 text-xs font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 sm:px-4 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
               >
-                {lookupBusy ? 'Mencari...' : 'Pindai / Hitung'}
+                <span className="sm:hidden">{lookupBusy ? '...' : 'Hitung'}</span>
+                <span className="hidden sm:inline">{lookupBusy ? 'Mencari...' : 'Pindai / Hitung'}</span>
               </button>
             </form>
 
@@ -2223,26 +2227,29 @@ export const StockOpnameModule: React.FC = () => {
                 <span>Tampilkan batch dengan stok sistem 0</span>
               </label>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap sm:gap-2">
                 <button
                   type="button"
                   onClick={() => setAddBatchOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:h-auto sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
                   <span className="sm:hidden">Batch Baru</span>
                   <span className="hidden sm:inline">Tambah Batch Baru</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void fillVisibleWithSystem()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:h-auto sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Isi Sisa Sesuai Sistem</span>
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span className="sm:hidden">Isi Sistem</span>
+                  <span className="hidden sm:inline">Isi Sisa Sesuai Sistem</span>
                 </button>
                 <button
                   type="button"
+                  title="Ekspor CSV"
+                  aria-label="Ekspor CSV"
                   onClick={() => {
                     exportRowsToCsv(
                       `kertas_kerja_opname_${opDate}.csv`,
@@ -2272,14 +2279,15 @@ export const StockOpnameModule: React.FC = () => {
                       ]),
                     );
                   }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:h-auto sm:w-auto sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span className="sm:hidden">CSV</span>
+                  <Download className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Ekspor CSV</span>
                 </button>
                 <button
                   type="button"
+                  title="Ekspor PDF"
+                  aria-label="Ekspor PDF"
                   disabled={filteredWorksheetRows.length === 0}
                   onClick={() => {
                     const sourceRows = countedRows.length > 0 ? countedRows : filteredWorksheetRows;
@@ -2323,20 +2331,21 @@ export const StockOpnameModule: React.FC = () => {
                     });
                     showToast(`PDF "${filename}" berhasil diunduh.`);
                   }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-cyan-700 bg-white px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-cyan-800 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-cyan-700 bg-white text-xs font-semibold whitespace-nowrap text-cyan-800 hover:bg-cyan-50 disabled:opacity-40 sm:h-auto sm:w-auto sm:px-3 sm:py-1.5 dark:border-cyan-500 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
                 >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span className="sm:hidden">PDF</span>
+                  <FileText className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Ekspor PDF</span>
                 </button>
                 {(wsStats.countedCount > 0 || customBatches.length > 0) && (
                   <button
                     type="button"
+                    title="Reset Hitungan"
+                    aria-label="Reset Hitungan"
                     onClick={() => void resetAllCounts()}
-                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-800"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-white text-xs font-semibold whitespace-nowrap text-rose-600 hover:bg-rose-50 sm:h-auto sm:w-auto sm:px-3 sm:py-1.5 dark:border-rose-900 dark:bg-slate-800"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Reset Hitungan</span>
+                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Reset Hitungan</span>
                   </button>
                 )}
               </div>
@@ -4070,6 +4079,44 @@ export const StockOpnameModule: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* MOBILE STICKY ONE-HANDED ACTION DOCK */}
+      {activeTab === 'worksheet' && (
+        <div className="no-print fixed right-3 bottom-[68px] left-3 z-20 flex items-center gap-2 rounded-2xl border border-slate-200/90 bg-white/95 p-2 shadow-lg backdrop-blur-md sm:hidden dark:border-slate-700 dark:bg-slate-900/95">
+          <button
+            type="button"
+            onClick={() => void startCamera()}
+            title="Pindai Kamera (F2)"
+            aria-label="Pindai Kamera (F2)"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-cyan-700 bg-cyan-50 px-3 text-xs font-bold text-cyan-800 hover:bg-cyan-100 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-200"
+          >
+            <Camera className="h-4 w-4 shrink-0" />
+            <span>Kamera</span>
+          </button>
+          {wsStats.countedCount > 0 ? (
+            <button
+              type="button"
+              onClick={() => setReviewOpen(true)}
+              className="inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3 text-xs font-bold text-white shadow-xs hover:bg-cyan-800"
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span className="truncate">Tinjau &amp; Posting ({wsStats.countedCount})</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                barcodeInputRef.current?.scrollIntoView({behavior: 'smooth', block: 'center'});
+                barcodeInputRef.current?.focus();
+              }}
+              className="inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800 dark:bg-cyan-700 dark:hover:bg-cyan-800"
+            >
+              <Barcode className="h-4 w-4 shrink-0" />
+              <span className="truncate">Fokus Input Barcode</span>
+            </button>
+          )}
         </div>
       )}
 
