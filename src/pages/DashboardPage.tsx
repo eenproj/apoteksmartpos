@@ -1438,12 +1438,12 @@ export const DashboardPage: React.FC = () => {
           )}
         </div>
 
-        <div className="flex max-w-full flex-wrap items-center gap-2.5">
+        <div className="flex w-full max-w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
           {canFilterRange && (
             <div
               role="group"
               aria-label="Filter rentang tanggal penjualan"
-              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800"
+              className="no-scrollbar flex w-full max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 sm:inline-flex sm:w-auto dark:border-slate-700 dark:bg-slate-800"
             >
               {QUICK_RANGE_OPTIONS.map((opt) => {
                 const active = dateRange === opt.id;
@@ -1473,7 +1473,7 @@ export const DashboardPage: React.FC = () => {
             <button
               type="button"
               onClick={handleOpenKasir}
-              className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800"
+              className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:w-auto sm:py-2"
             >
               <span>Buka Menu Kasir</span>
               <ArrowRight className="h-3.5 w-3.5" />

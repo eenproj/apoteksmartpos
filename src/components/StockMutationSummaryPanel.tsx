@@ -468,11 +468,11 @@ export const StockMutationSummaryPanel: React.FC<{
         </div>
 
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
-          <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs sm:inline-flex sm:w-auto sm:flex-nowrap dark:border-slate-700 dark:bg-slate-800">
+          <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs sm:inline-flex sm:w-auto dark:border-slate-700 dark:bg-slate-800">
             <button
               type="button"
               onClick={() => setPeriodMode('daily')}
-              className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
+              className={`shrink-0 flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
                 periodMode === 'daily'
                   ? 'bg-cyan-700 text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -483,7 +483,7 @@ export const StockMutationSummaryPanel: React.FC<{
             <button
               type="button"
               onClick={() => setPeriodMode('monthly')}
-              className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
+              className={`shrink-0 flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
                 periodMode === 'monthly'
                   ? 'bg-cyan-700 text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -689,11 +689,11 @@ export const StockMutationSummaryPanel: React.FC<{
 
       {/* Detail View Switcher */}
       <div className="mt-4 flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs sm:inline-flex sm:w-auto sm:flex-nowrap dark:border-slate-700 dark:bg-slate-800">
+        <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs sm:inline-flex sm:w-auto dark:border-slate-700 dark:bg-slate-800">
           <button
             type="button"
             onClick={() => setViewSection('products')}
-            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
+            className={`shrink-0 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
               viewSection === 'products'
                 ? 'bg-slate-900 text-white dark:bg-cyan-700'
                 : 'text-slate-600 dark:text-slate-300'
@@ -704,7 +704,7 @@ export const StockMutationSummaryPanel: React.FC<{
           <button
             type="button"
             onClick={() => setViewSection('daily')}
-            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
+            className={`shrink-0 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
               viewSection === 'daily'
                 ? 'bg-slate-900 text-white dark:bg-cyan-700'
                 : 'text-slate-600 dark:text-slate-300'
@@ -716,7 +716,7 @@ export const StockMutationSummaryPanel: React.FC<{
           <button
             type="button"
             onClick={() => setViewSection('feed')}
-            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
+            className={`shrink-0 rounded-lg px-2.5 py-1.5 text-center font-semibold whitespace-nowrap transition sm:flex-none sm:px-3 ${
               viewSection === 'feed'
                 ? 'bg-slate-900 text-white dark:bg-cyan-700'
                 : 'text-slate-600 dark:text-slate-300'

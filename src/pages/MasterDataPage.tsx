@@ -1109,8 +1109,8 @@ export const MasterDataPage: React.FC<{
       <div className="space-y-4">
         <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="relative">
+            <div className="grid w-full flex-1 grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
+              <div className="relative col-span-2 sm:col-span-1">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="search"
@@ -1125,12 +1125,12 @@ export const MasterDataPage: React.FC<{
                 value={barcodeFilter}
                 onChange={(e) => setBarcodeFilter(e.target.value)}
                 placeholder="Filter cepat barcode..."
-                className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
+                className="col-span-2 rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-700 sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
               />
               <select
                 value={catFilter}
                 onChange={(e) => setCatFilter(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Semua Kategori</option>
                 {(data?.master?.kategori || []).map((c) => (
@@ -1142,7 +1142,7 @@ export const MasterDataPage: React.FC<{
               <select
                 value={kindFilter}
                 onChange={(e) => setKindFilter(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Semua Jenis Obat</option>
                 {['Bebas', 'Bebas Terbatas', 'Keras', 'Narkotika', 'Psikotropika'].map((k) => (
@@ -1153,18 +1153,21 @@ export const MasterDataPage: React.FC<{
               </select>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap sm:gap-2">
               {Object.keys(selectedProducts).length > 0 && (
                 <button
                   type="button"
                   onClick={() => setSelectedProducts({})}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-300 px-2.5 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 sm:h-auto sm:px-3 sm:py-2 dark:border-slate-700 dark:text-slate-300"
                 >
-                  <span>Batal Pilih ({Object.keys(selectedProducts).length})</span>
+                  <span className="sm:hidden">Batal ({Object.keys(selectedProducts).length})</span>
+                  <span className="hidden sm:inline">Batal Pilih ({Object.keys(selectedProducts).length})</span>
                 </button>
               )}
               <button
                 type="button"
+                title="Cetak Label QR/Barcode"
+                aria-label="Cetak Label QR/Barcode"
                 disabled={products.length === 0 && Object.keys(selectedProducts).length === 0}
                 onClick={() => {
                   const chosen =
@@ -1177,10 +1180,15 @@ export const MasterDataPage: React.FC<{
                   }
                   setLabelModalSeeds(chosen.map(productToMasterSeed));
                 }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-600 px-3 py-2 text-xs font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-cyan-600 px-2.5 text-xs font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 sm:h-auto sm:px-3 sm:py-2 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
               >
-                <QrCode className="h-3.5 w-3.5" />
-                <span>
+                <QrCode className="h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">
+                  {Object.keys(selectedProducts).length > 0
+                    ? `Label (${Object.keys(selectedProducts).length})`
+                    : 'Label'}
+                </span>
+                <span className="hidden sm:inline">
                   {Object.keys(selectedProducts).length > 0
                     ? `Cetak Label (${Object.keys(selectedProducts).length})`
                     : 'Cetak Label QR/Barcode'}
@@ -1190,11 +1198,13 @@ export const MasterDataPage: React.FC<{
                 <>
                   <button
                     type="button"
+                    title="Template Excel"
+                    aria-label="Template Excel"
                     onClick={() => void handleDownloadTemplate()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
                   >
-                    <FileSpreadsheet className="h-3.5 w-3.5" />
-                    <span>Template Excel</span>
+                    <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Template Excel</span>
                   </button>
                   <input
                     ref={importInputRef}
@@ -1205,22 +1215,28 @@ export const MasterDataPage: React.FC<{
                   />
                   <button
                     type="button"
+                    title="Impor Excel"
+                    aria-label="Impor Excel"
                     onClick={() => importInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
                   >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>Impor Excel</span>
+                    <Upload className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Impor Excel</span>
                   </button>
                   <button
                     type="button"
+                    title="Ekspor Excel"
+                    aria-label="Ekspor Excel"
                     onClick={handleExportProductsXlsx}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Ekspor Excel</span>
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Ekspor Excel</span>
                   </button>
                   <button
                     type="button"
+                    title="Ekspor CSV"
+                    aria-label="Ekspor CSV"
                     onClick={() =>
                       exportRowsToCsv(
                         'master-produk.csv',
@@ -1236,10 +1252,10 @@ export const MasterDataPage: React.FC<{
                         ]),
                       )
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>CSV</span>
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">CSV</span>
                   </button>
                 </>
               )}
@@ -1260,10 +1276,11 @@ export const MasterDataPage: React.FC<{
                     Status: 'AKTIF',
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-cyan-800"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:px-3.5 sm:py-2"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Tambah Obat</span>
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">Tambah</span>
+                <span className="hidden sm:inline">Tambah Obat</span>
               </button>
             </div>
           </div>
@@ -1829,25 +1846,27 @@ export const MasterDataPage: React.FC<{
                 Kelola akun pegawai apotek dan matriks akses per peran.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
+            <div className="flex w-full flex-nowrap items-center gap-1.5 sm:w-auto sm:flex-wrap sm:gap-2">
+              <div className="relative min-w-0 flex-1 sm:flex-none">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   type="search"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   placeholder="Cari nama/email/username..."
-                  className="rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-8 text-xs sm:w-56 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
               {canManageRbac && (
                 <button
                   type="button"
+                  title="Manajemen Akses"
+                  aria-label="Manajemen Akses"
                   onClick={() => void openRbacModal()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
                 >
-                  <Shield className="h-3.5 w-3.5 text-cyan-700" />
-                  <span>Manajemen Akses</span>
+                  <Shield className="h-3.5 w-3.5 shrink-0 text-cyan-700" />
+                  <span className="hidden sm:inline">Manajemen Akses</span>
                 </button>
               )}
               {canManageUsers && (
@@ -1863,10 +1882,11 @@ export const MasterDataPage: React.FC<{
                       Password: '',
                     })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white sm:h-auto sm:px-3.5 sm:py-2"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Tambah Pengguna</span>
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">Tambah</span>
+                  <span className="hidden sm:inline">Tambah Pengguna</span>
                 </button>
               )}
             </div>
@@ -2441,7 +2461,7 @@ export const MasterDataPage: React.FC<{
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Master Supplier ({suppliers.length})
           </h2>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="flex w-full flex-nowrap items-center gap-2 sm:w-auto sm:flex-wrap">
             <input
               type="search"
               value={supSearch}
@@ -2462,10 +2482,11 @@ export const MasterDataPage: React.FC<{
                   Status: 'AKTIF',
                 })
               }
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:px-3.5 sm:py-2"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah Supplier</span>
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span className="sm:hidden">Tambah</span>
+              <span className="hidden sm:inline">Tambah Supplier</span>
             </button>
           </div>
         </div>
@@ -2929,11 +2950,11 @@ export const MasterDataPage: React.FC<{
 
                 {/* Tab & Product Search */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                  <div className="no-scrollbar flex w-full flex-nowrap overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs sm:inline-flex sm:w-auto dark:border-slate-700 dark:bg-slate-800">
                     <button
                       type="button"
                       onClick={() => setSupDetailTab('products')}
-                      className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                      className={`shrink-0 rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap transition ${
                         supDetailTab === 'products'
                           ? 'bg-cyan-700 text-white'
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -2944,7 +2965,7 @@ export const MasterDataPage: React.FC<{
                     <button
                       type="button"
                       onClick={() => setSupDetailTab('invoices')}
-                      className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                      className={`shrink-0 rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap transition ${
                         supDetailTab === 'invoices'
                           ? 'bg-cyan-700 text-white'
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'

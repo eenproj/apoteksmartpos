@@ -1548,18 +1548,21 @@ export const PembelianPage: React.FC<{
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
                 Tambah Rencana Pembelian
               </h2>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-wrap">
                 <button
                   type="button"
                   onClick={() => setShowRopSuggestions((v) => !v)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:w-auto sm:py-1.5 ${
                     showRopSuggestions
                       ? 'border-cyan-700 bg-cyan-50 text-cyan-800 dark:border-cyan-500 dark:bg-cyan-950/50 dark:text-cyan-300'
                       : 'border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">
+                    {showRopSuggestions ? 'Tutup Saran Order' : 'Saran Order (ABC/ROP)'}
+                  </span>
+                  <span className="hidden sm:inline">
                     {showRopSuggestions
                       ? 'Tutup Saran Order (ABC & ROP)'
                       : 'Ambil Saran Order (ABC & ROP)'}
@@ -1712,8 +1715,8 @@ export const PembelianPage: React.FC<{
                   </strong>
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <div className="relative">
+              <div className="flex w-full flex-nowrap items-center gap-2 sm:w-auto sm:flex-wrap">
+                <div className="relative min-w-0 flex-1 sm:flex-none">
                   <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     ref={planSearchRef}
@@ -1721,7 +1724,7 @@ export const PembelianPage: React.FC<{
                     value={planSearch}
                     onChange={(e) => setPlanSearch(e.target.value)}
                     placeholder="Cari produk/supplier... (F3)"
-                    className="rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-8 text-xs sm:w-56 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
                 <select
@@ -1729,9 +1732,9 @@ export const PembelianPage: React.FC<{
                   onChange={(e) =>
                     setPlanStatusFilter(e.target.value as 'ALL' | 'RENCANA' | 'DIPESAN')
                   }
-                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="shrink-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800"
                 >
-                  <option value="ALL">Semua Status</option>
+                  <option value="ALL">Semua</option>
                   <option value="RENCANA">RENCANA</option>
                   <option value="DIPESAN">DIPESAN</option>
                 </select>
@@ -1827,28 +1830,30 @@ export const PembelianPage: React.FC<{
       {mode === 'pesanan' && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
-            <div className="flex gap-2">
+            <div className="no-scrollbar flex w-full flex-nowrap gap-2 overflow-x-auto sm:w-auto sm:flex-wrap">
               <button
                 type="button"
                 onClick={() => setPoTab('create')}
-                className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap sm:px-4 ${
                   poTab === 'create'
                     ? 'bg-cyan-700 text-white'
                     : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
                 }`}
               >
-                Buat Pesanan dari Rencana ({openPlanOptions.length})
+                <span className="sm:hidden">Buat SP ({openPlanOptions.length})</span>
+                <span className="hidden sm:inline">Buat Pesanan dari Rencana ({openPlanOptions.length})</span>
               </button>
               <button
                 type="button"
                 onClick={() => setPoTab('history')}
-                className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap sm:px-4 ${
                   poTab === 'history'
                     ? 'bg-cyan-700 text-white'
                     : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
                 }`}
               >
-                Riwayat Surat Pesanan ({groupedPos.length})
+                <span className="sm:hidden">Riwayat SP ({groupedPos.length})</span>
+                <span className="hidden sm:inline">Riwayat Surat Pesanan ({groupedPos.length})</span>
               </button>
             </div>
           </div>
@@ -1880,9 +1885,9 @@ export const PembelianPage: React.FC<{
               </div>
 
               {openPlansBySupplier.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40">
-                  <span className="font-semibold text-slate-600 dark:text-slate-300">
-                    1-Klik Pilih per Supplier:
+                <div className="no-scrollbar flex w-full flex-nowrap items-center gap-2 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs sm:flex-wrap dark:border-slate-800 dark:bg-slate-800/40">
+                  <span className="shrink-0 font-semibold whitespace-nowrap text-slate-600 dark:text-slate-300">
+                    1-Klik Supplier:
                   </span>
                   {openPlansBySupplier.map((grp) => {
                     const isExactGroup =
@@ -1893,7 +1898,7 @@ export const PembelianPage: React.FC<{
                         key={grp.supplierId}
                         type="button"
                         onClick={() => setSelectedPlanIds(isExactGroup ? [] : grp.planIds)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                           isExactGroup
                             ? 'border-cyan-700 bg-cyan-700 text-white'
                             : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
@@ -2015,21 +2020,21 @@ export const PembelianPage: React.FC<{
             </form>
           ) : (
             <div className="mt-4 space-y-3">
-              <div className="flex flex-wrap gap-2">
+              <div className="flex w-full flex-nowrap items-center gap-2">
                 <input
                   ref={poSearchRef}
                   type="search"
                   value={poSearch}
                   onChange={(e) => setPoSearch(e.target.value)}
                   placeholder="Cari No. PO, supplier, atau obat... (F3)"
-                  className="min-w-[220px] flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:py-1.5 dark:border-slate-700 dark:bg-slate-800"
                 />
                 <select
                   value={poStatusFilter}
                   onChange={(e) => setPoStatusFilter(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="shrink-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800"
                 >
-                  <option value="ALL">Semua Status</option>
+                  <option value="ALL">Semua</option>
                   <option value="DIPESAN">DIPESAN</option>
                   <option value="SELESAI">SELESAI</option>
                   <option value="POSTED">POSTED</option>
@@ -2401,11 +2406,11 @@ export const PembelianPage: React.FC<{
                 })()}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                 <button
                   type="button"
                   onClick={addInvoiceItemToCart}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-400"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2.5 text-xs font-bold text-cyan-700 hover:bg-cyan-50 sm:w-auto sm:py-2 dark:border-cyan-500 dark:text-cyan-400"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Tambahkan ke Daftar Faktur</span>
@@ -2413,7 +2418,7 @@ export const PembelianPage: React.FC<{
                 <button
                   type="submit"
                   disabled={!invCart.length || invBusy}
-                  className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                  className="w-full rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:w-auto sm:py-2"
                 >
                   {invBusy
                     ? 'Memposting...'
@@ -2652,12 +2657,12 @@ export const PembelianPage: React.FC<{
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                 <button
                   type="button"
                   disabled={!retInvoiceNo}
                   onClick={addPurchaseReturnToCart}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold text-cyan-700 disabled:opacity-40 dark:border-cyan-500 dark:text-cyan-400"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2.5 text-xs font-bold text-cyan-700 disabled:opacity-40 sm:w-auto sm:py-2 dark:border-cyan-500 dark:text-cyan-400"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Tambah ke Daftar Retur</span>
@@ -2665,7 +2670,7 @@ export const PembelianPage: React.FC<{
                 <button
                   type="submit"
                   disabled={!retCart.length || retBusy}
-                  className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                  className="w-full rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:w-auto sm:py-2"
                 >
                   {retBusy
                     ? 'Memposting...'

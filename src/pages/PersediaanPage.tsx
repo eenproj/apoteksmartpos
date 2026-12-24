@@ -494,11 +494,11 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     return (
       <div className="min-w-0 max-w-full space-y-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto sm:flex-nowrap dark:bg-slate-800">
+          <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto dark:bg-slate-800">
             <button
               type="button"
               onClick={() => setKartuTab('summary')}
-              className={`flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+              className={`shrink-0 flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
                 kartuTab === 'summary'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -509,7 +509,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             <button
               type="button"
               onClick={() => setKartuTab('history')}
-              className={`flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+              className={`shrink-0 flex-1 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
                 kartuTab === 'history'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -532,8 +532,8 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           />
         ) : (
           <section className="min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="relative">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-5">
+          <div className="relative col-span-2 sm:col-span-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               ref={ksSearchRef}
@@ -547,7 +547,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <select
             value={ksProdId}
             onChange={(e) => setKsProdId(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            className="col-span-2 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
           >
             <option value="">Semua Produk ({filteredKsProducts.length})</option>
             {filteredKsProducts.map((p) => (
@@ -560,15 +560,15 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             type="date"
             value={ksFrom}
             onChange={(e) => setKsFrom(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
           />
           <input
             type="date"
             value={ksTo}
             onChange={(e) => setKsTo(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
           />
-          <div className="flex gap-2">
+          <div className="col-span-2 flex gap-2 lg:col-span-1">
             <button
               type="button"
               onClick={() => void loadStockCard(1, true)}
@@ -687,11 +687,11 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   return (
     <div className="min-w-0 max-w-full space-y-4">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex w-full max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto sm:flex-nowrap dark:bg-slate-800">
+        <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto dark:bg-slate-800">
           <button
             type="button"
             onClick={() => setStokTab('batches')}
-            className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+            className={`shrink-0 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
               stokTab === 'batches'
                 ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -703,7 +703,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             <button
               type="button"
               onClick={() => setStokTab('control')}
-              className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+              className={`shrink-0 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
                 stokTab === 'control'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -716,7 +716,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             <button
               type="button"
               onClick={() => setStokTab('mutations')}
-              className={`flex-1 rounded-lg px-2.5 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
+              className={`shrink-0 rounded-lg px-3 py-1.5 text-center text-xs font-semibold whitespace-nowrap transition-colors sm:flex-none sm:px-3.5 ${
                 stokTab === 'mutations'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -728,14 +728,15 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         </div>
 
         {stokTab === 'batches' && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-nowrap items-center gap-2 sm:w-auto sm:flex-wrap">
             {Object.keys(selectedBatches).length > 0 && (
               <button
                 type="button"
                 onClick={() => setSelectedBatches({})}
-                className="shrink-0 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                Batal Pilih ({Object.keys(selectedBatches).length})
+                <span className="sm:hidden">Batal ({Object.keys(selectedBatches).length})</span>
+                <span className="hidden sm:inline">Batal Pilih ({Object.keys(selectedBatches).length})</span>
               </button>
             )}
             <button
@@ -770,10 +771,15 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                 });
                 setLabelModalSeeds(seeds);
               }}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-40"
+              className="inline-flex min-w-0 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-40 sm:flex-none"
             >
-              <QrCode className="h-3.5 w-3.5" />
-              <span>
+              <QrCode className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate sm:hidden">
+                {Object.keys(selectedBatches).length > 0
+                  ? `Cetak Label (${Object.keys(selectedBatches).length})`
+                  : 'Cetak Label FEFO'}
+              </span>
+              <span className="hidden sm:inline">
                 {Object.keys(selectedBatches).length > 0
                   ? `Cetak Label FEFO (${Object.keys(selectedBatches).length})`
                   : 'Cetak Label QR/Barcode FEFO'}
@@ -890,8 +896,8 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="relative lg:col-span-2">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-6">
+          <div className="relative col-span-2 lg:col-span-2">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               ref={stockSearchRef}
@@ -905,7 +911,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <select
             value={expiryFilter}
             onChange={(e) => setExpiryFilter(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
           >
             <option value="all">Semua Masa Berlaku</option>
             <option value="expired">Sudah Kadaluarsa</option>
@@ -917,7 +923,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+            className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
           >
             <option value="all">Semua Status Stok</option>
             <option value="POSITIF">Positif</option>
@@ -925,13 +931,13 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             <option value="KOSONG">Kosong</option>
             <option value="NEGATIF">Negatif</option>
           </select>
-          <label className="flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800">
+          <label className="flex min-w-0 items-center gap-2 rounded-xl border border-slate-300 px-2.5 py-2 text-xs whitespace-nowrap sm:px-3 dark:border-slate-700 dark:bg-slate-800">
             <input
               type="checkbox"
               checked={lowStockOnly}
               onChange={(e) => setLowStockOnly(e.target.checked)}
             />
-            <span>Stok Menipis</span>
+            <span className="truncate">Stok Menipis</span>
           </label>
           <button
             type="button"
