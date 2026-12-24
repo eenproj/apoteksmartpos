@@ -213,25 +213,41 @@ export const MasterDataPage: React.FC<{
     [hasFeature, isOwner],
   );
 
+  const masterTabListRef = useRef<HTMLDivElement | null>(null);
+  const activeMasterTabRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const container = masterTabListRef.current;
+    const activeEl = activeMasterTabRef.current;
+    if (!container || !activeEl) return;
+    const targetLeft = activeEl.offsetLeft - (container.clientWidth - activeEl.offsetWidth) / 2;
+    container.scrollTo({
+      left: Math.max(0, targetLeft),
+      behavior: 'smooth',
+    });
+  }, [mode, masterNavTabs.length]);
+
   const renderMasterTabs = () =>
     masterNavTabs.length > 1 ? (
       <div
+        ref={masterTabListRef}
         role="tablist"
         aria-label="Navigasi Master Data"
-        className="no-scrollbar max-w-full overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 sm:p-2 dark:border-slate-800 dark:bg-slate-900"
+        className="no-scrollbar w-full max-w-full overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 sm:rounded-2xl sm:p-2 dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="flex w-max min-w-full gap-1 sm:gap-1.5">
+        <div className="flex w-max min-w-full flex-nowrap items-center gap-0.5 sm:gap-1.5">
           {masterNavTabs.map((t) => {
             const Icon = t.icon;
             const active = mode === t.id;
             return (
               <button
                 key={t.id}
+                ref={active ? activeMasterTabRef : undefined}
                 type="button"
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActivePage(t.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap transition sm:gap-2 sm:px-3.5 ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition sm:gap-2 sm:rounded-xl sm:px-3.5 sm:py-2 sm:text-xs ${
                   active
                     ? 'bg-cyan-700 text-white'
                     : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -1907,9 +1923,9 @@ export const MasterDataPage: React.FC<{
 
   if (mode === 'users') {
     return (
-      <div className="min-w-0 max-w-full space-y-4 sm:space-y-6">
+      <div className="min-w-0 max-w-full space-y-3 sm:space-y-6">
         {renderMasterTabs()}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
@@ -2093,7 +2109,7 @@ export const MasterDataPage: React.FC<{
         </section>
 
         {isNonOwnerAdmin && canManageRbac && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-cyan-700" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -2318,7 +2334,7 @@ export const MasterDataPage: React.FC<{
                   />
                 </div>
               </div>
-              <div className="overflow-y-auto p-6">
+              <div className="overflow-x-auto overflow-y-auto p-3 sm:p-6">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                     <tr>
@@ -2479,7 +2495,7 @@ export const MasterDataPage: React.FC<{
                   </tbody>
                 </table>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3.5 py-3 sm:px-6 sm:py-4 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => {
@@ -2537,9 +2553,9 @@ export const MasterDataPage: React.FC<{
         : true,
     );
     return (
-      <div className="min-w-0 max-w-full space-y-4">
+      <div className="min-w-0 max-w-full space-y-3 sm:space-y-4">
         {renderMasterTabs()}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Master Supplier ({suppliers.length})
@@ -2899,21 +2915,21 @@ export const MasterDataPage: React.FC<{
               </div>
 
               {/* Body */}
-              <div className="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6">
+              <div className="flex-1 space-y-3 overflow-y-auto p-3.5 sm:space-y-4 sm:p-6">
                 {/* Filter Periode */}
-                <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between dark:border-slate-800 dark:bg-slate-800/40">
-                  <div className="space-y-1.5">
+                <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-3 sm:p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="min-w-0 space-y-1.5">
                     <div className="text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
                       Periode Pembelian
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto sm:w-auto sm:flex-wrap sm:gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
                           setSupDetailFrom('');
                           setSupDetailTo('');
                         }}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition sm:px-2.5 sm:text-xs ${
                           !supDetailFrom && !supDetailTo
                             ? 'border-cyan-700 bg-cyan-700 text-white'
                             : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
@@ -2928,7 +2944,7 @@ export const MasterDataPage: React.FC<{
                           setSupDetailFrom(`${today.slice(0, 7)}-01`);
                           setSupDetailTo(today);
                         }}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition sm:px-2.5 sm:text-xs ${
                           supDetailFrom === `${todayInputDate().slice(0, 7)}-01` &&
                           supDetailTo === todayInputDate()
                             ? 'border-cyan-700 bg-cyan-700 text-white'
@@ -2944,7 +2960,7 @@ export const MasterDataPage: React.FC<{
                           setSupDetailFrom(addDaysInputDate(-29));
                           setSupDetailTo(today);
                         }}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition sm:px-2.5 sm:text-xs ${
                           supDetailFrom === addDaysInputDate(-29) &&
                           supDetailTo === todayInputDate()
                             ? 'border-cyan-700 bg-cyan-700 text-white'
@@ -2960,7 +2976,7 @@ export const MasterDataPage: React.FC<{
                           setSupDetailFrom(`${today.slice(0, 4)}-01-01`);
                           setSupDetailTo(today);
                         }}
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition sm:px-2.5 sm:text-xs ${
                           supDetailFrom === `${todayInputDate().slice(0, 4)}-01-01` &&
                           supDetailTo === todayInputDate()
                             ? 'border-cyan-700 bg-cyan-700 text-white'
@@ -3037,11 +3053,11 @@ export const MasterDataPage: React.FC<{
 
                 {/* Tab & Product Search */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="no-scrollbar flex w-full flex-nowrap overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs sm:inline-flex sm:w-auto dark:border-slate-700 dark:bg-slate-800">
+                  <div className="no-scrollbar flex w-full max-w-full flex-nowrap gap-0.5 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] sm:inline-flex sm:w-auto sm:gap-1 sm:text-xs dark:border-slate-700 dark:bg-slate-800">
                     <button
                       type="button"
                       onClick={() => setSupDetailTab('products')}
-                      className={`shrink-0 rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap transition ${
+                      className={`shrink-0 rounded-lg px-2.5 py-1.5 font-semibold whitespace-nowrap transition sm:px-3 ${
                         supDetailTab === 'products'
                           ? 'bg-cyan-700 text-white'
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
@@ -3052,7 +3068,7 @@ export const MasterDataPage: React.FC<{
                     <button
                       type="button"
                       onClick={() => setSupDetailTab('invoices')}
-                      className={`shrink-0 rounded-lg px-3 py-1.5 font-semibold whitespace-nowrap transition ${
+                      className={`shrink-0 rounded-lg px-2.5 py-1.5 font-semibold whitespace-nowrap transition sm:px-3 ${
                         supDetailTab === 'invoices'
                           ? 'bg-cyan-700 text-white'
                           : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
