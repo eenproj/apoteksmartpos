@@ -26,7 +26,7 @@ const CHART_BAR_PAIRS: Array<{a: string; b: string; hideOnMobile?: boolean}> = [
 
 export const DashboardKpiGridSkeleton: React.FC = React.memo(() => (
   <div
-    className="grid grid-cols-2 gap-3.5 md:grid-cols-3 xl:grid-cols-5"
+    className="grid grid-cols-2 gap-2.5 sm:gap-3.5 md:grid-cols-3 xl:grid-cols-5"
     aria-busy="true"
     aria-label="Memuat ringkasan statistik apotek"
   >
@@ -34,14 +34,14 @@ export const DashboardKpiGridSkeleton: React.FC = React.memo(() => (
       <div
         key={idx}
         aria-hidden="true"
-        className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+        className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="skeleton-shimmer h-3.5 w-24 rounded-md" />
-          {slot.hasTrend && <div className="skeleton-shimmer h-3.5 w-11 rounded-md" />}
+          <div className="skeleton-shimmer h-3 w-20 rounded-md sm:h-3.5 sm:w-24" />
+          {slot.hasTrend && <div className="skeleton-shimmer h-3 w-10 rounded-md sm:h-3.5 sm:w-11" />}
         </div>
-        <div className={`skeleton-shimmer mt-2 h-7 rounded-lg ${slot.valueWidth}`} />
-        {slot.hasAction && <div className="skeleton-shimmer mt-1.5 h-3.5 w-20 rounded-md" />}
+        <div className={`skeleton-shimmer mt-1.5 h-5 rounded-lg sm:mt-2 sm:h-7 ${slot.valueWidth}`} />
+        {slot.hasAction && <div className="skeleton-shimmer mt-1 hidden h-3.5 w-20 rounded-md sm:block" />}
       </div>
     ))}
   </div>
@@ -114,7 +114,7 @@ DashboardChartBodySkeleton.displayName = 'DashboardChartBodySkeleton';
 
 export const DashboardTableCardSkeleton: React.FC = React.memo(() => (
   <section
-    className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+    className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
     aria-busy="true"
     aria-hidden="true"
   >
@@ -152,7 +152,7 @@ DashboardTableCardSkeleton.displayName = 'DashboardTableCardSkeleton';
 
 export const DashboardTopListCardSkeleton: React.FC = React.memo(() => (
   <section
-    className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+    className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900"
     aria-busy="true"
     aria-hidden="true"
   >

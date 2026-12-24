@@ -6,11 +6,14 @@ import {
   Edit3,
   Eye,
   FileText,
+  FolderKanban,
+  PackageCheck,
   Plus,
   Printer,
   RefreshCw,
   RotateCcw,
   Search,
+  ShoppingBag,
   SlidersHorizontal,
   Trash2,
   X,
@@ -349,6 +352,9 @@ export const PembelianPage: React.FC<{
     askConfirm,
     refreshBootstrap,
     refreshSidebarCounts,
+    hasFeature,
+    pendingOrdersCount,
+    setActivePage,
   } = useApotek();
 
   const [loading, setLoading] = useState(false);
@@ -1539,8 +1545,59 @@ export const PembelianPage: React.FC<{
     }
   };
 
+  const pembelianNavTabs = [
+    {id: 'rencana' as const, label: 'Rencana Pembelian', mobileLabel: 'Rencana', icon: FolderKanban},
+    {id: 'pesanan' as const, label: 'Pesanan (PO)', mobileLabel: 'Pesanan', icon: ShoppingBag, badge: pendingOrdersCount},
+    {id: 'pembelian' as const, label: 'Faktur Pembelian', mobileLabel: 'Faktur Beli', icon: PackageCheck},
+    {id: 'returBeli' as const, label: 'Retur Pembelian', mobileLabel: 'Retur Beli', icon: RotateCcw},
+  ].filter((t) => hasFeature(t.id));
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
+      {pembelianNavTabs.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Navigasi menu pembelian"
+          className="no-scrollbar max-w-full overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 sm:p-2 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="flex w-max min-w-full gap-1 sm:gap-1.5">
+            {pembelianNavTabs.map((t) => {
+              const Icon = t.icon;
+              const active = mode === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActivePage(t.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap transition sm:gap-2 sm:px-3.5 ${
+                    active
+                      ? 'bg-cyan-700 text-white'
+                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span className="sm:hidden">{t.mobileLabel}</span>
+                  <span className="hidden sm:inline">{t.label}</span>
+                  {t.badge && t.badge > 0 ? (
+                    <span
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      }`}
+                    >
+                      {t.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {mode === 'rencana' && (
         <>
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">

@@ -249,22 +249,22 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
     }, []);
 
     return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">{title}</h3>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">{title}</h3>
+            <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
               {loading ? 'Memuat periode...' : response?.title || 'Periode aktif'}
             </p>
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+          <div className="no-scrollbar flex w-full items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 sm:w-auto dark:bg-slate-800">
             {CHART_MODES.map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => onModeChange(m)}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition ${
+                className={`flex-1 shrink-0 rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition sm:flex-none sm:py-1 ${
                   mode === m
                     ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -276,23 +276,23 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-4 text-slate-600 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-teal-500" />
+        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] sm:mt-3 sm:text-xs">
+          <div className="flex items-center gap-2.5 text-slate-600 sm:gap-4 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap sm:gap-1.5">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-xs bg-teal-500" />
               Pembelian
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-cyan-700" />
+            <span className="inline-flex items-center gap-1 whitespace-nowrap sm:gap-1.5">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-xs bg-cyan-700" />
               Penjualan
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={() => onMoveOffset(-1)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200 px-2 py-1 font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:gap-1 sm:px-2.5 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               <span>Prev</span>
@@ -300,7 +300,7 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
             <button
               type="button"
               onClick={() => onMoveOffset(1)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200 px-2 py-1 font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:gap-1 sm:px-2.5 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <span>Next</span>
               <ChevronRight className="h-3.5 w-3.5" />
@@ -308,7 +308,7 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
           </div>
         </div>
 
-        <div className="relative mt-4">
+        <div className="relative mt-3 sm:mt-4">
           {loading ? (
             <DashboardChartBodySkeleton />
           ) : !geometry ? (
@@ -353,6 +353,9 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
                       height={bar.hA}
                       rx={3}
                       className="cursor-pointer fill-teal-500 transition-opacity hover:opacity-80"
+                      onClick={() =>
+                        setHovered({label: bar.tooltipLabel, series: 'Pembelian', value: bar.a})
+                      }
                       onMouseEnter={() =>
                         setHovered({label: bar.tooltipLabel, series: 'Pembelian', value: bar.a})
                       }
@@ -365,6 +368,9 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
                       height={bar.hB}
                       rx={3}
                       className="cursor-pointer fill-cyan-700 transition-opacity hover:opacity-80"
+                      onClick={() =>
+                        setHovered({label: bar.tooltipLabel, series: 'Penjualan', value: bar.b})
+                      }
                       onMouseEnter={() =>
                         setHovered({label: bar.tooltipLabel, series: 'Penjualan', value: bar.b})
                       }
@@ -414,14 +420,14 @@ interface DashboardKpiGridProps {
 
 const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
   ({cards, salesTrend, profitTrend, showFinance, onOpenNegatif, onOpenNear90d, onOpenExpired}) => (
-    <div className="grid grid-cols-2 gap-3.5 md:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 md:grid-cols-3 xl:grid-cols-5">
       {showFinance && (
         <>
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span>Total Penjualan</span>
+          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+              <span className="min-w-0 truncate">Total Penjualan</span>
               <span
-                className={`inline-flex items-center gap-0.5 font-mono font-semibold ${
+                className={`inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] font-semibold sm:text-xs ${
                   salesTrend.direction === 'up'
                     ? 'text-emerald-600'
                     : salesTrend.direction === 'down'
@@ -437,23 +443,25 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
                 {salesTrend.label}
               </span>
             </div>
-            <div className="mt-2 font-mono text-lg font-extrabold text-cyan-700 tabular-nums dark:text-cyan-400">
+            <div className="mt-1 truncate font-mono text-sm font-extrabold text-cyan-700 tabular-nums sm:mt-2 sm:text-lg dark:text-cyan-400">
               {formatRupiah(cards.totalSales)}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-xs text-slate-500 dark:text-slate-400">Total Pembelian</div>
-            <div className="mt-2 font-mono text-lg font-extrabold text-slate-900 tabular-nums dark:text-white">
+          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+              Total Pembelian
+            </div>
+            <div className="mt-1 truncate font-mono text-sm font-extrabold text-slate-900 tabular-nums sm:mt-2 sm:text-lg dark:text-white">
               {formatRupiah(cards.totalPurch)}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span>Total Keuntungan</span>
+          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+              <span className="min-w-0 truncate">Total Keuntungan</span>
               <span
-                className={`inline-flex items-center gap-0.5 font-mono font-semibold ${
+                className={`inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] font-semibold sm:text-xs ${
                   profitTrend.direction === 'up'
                     ? 'text-emerald-600'
                     : profitTrend.direction === 'down'
@@ -469,37 +477,45 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
                 {profitTrend.label}
               </span>
             </div>
-            <div className="mt-2 font-mono text-lg font-extrabold text-emerald-600 tabular-nums dark:text-emerald-400">
+            <div className="mt-1 truncate font-mono text-sm font-extrabold text-emerald-600 tabular-nums sm:mt-2 sm:text-lg dark:text-emerald-400">
               {formatRupiah(cards.profit)}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-xs text-slate-500 dark:text-slate-400">Retur Penjualan</div>
-            <div className="mt-2 font-mono text-lg font-extrabold text-amber-600 tabular-nums dark:text-amber-400">
+          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+              Retur Penjualan
+            </div>
+            <div className="mt-1 truncate font-mono text-sm font-extrabold text-amber-600 tabular-nums sm:mt-2 sm:text-lg dark:text-amber-400">
               {formatRupiah(cards.totalReturSales)}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <div className="text-xs text-slate-500 dark:text-slate-400">Retur Pembelian</div>
-            <div className="mt-2 font-mono text-lg font-extrabold text-amber-600 tabular-nums dark:text-amber-400">
+          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+              Retur Pembelian
+            </div>
+            <div className="mt-1 truncate font-mono text-sm font-extrabold text-amber-600 tabular-nums sm:mt-2 sm:text-lg dark:text-amber-400">
               {formatRupiah(cards.totalReturPurch)}
             </div>
           </div>
         </>
       )}
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="text-xs text-slate-500 dark:text-slate-400">Jenis Produk</div>
-        <div className="mt-2 font-mono text-lg font-extrabold text-slate-900 tabular-nums dark:text-white">
+      <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+          Jenis Produk
+        </div>
+        <div className="mt-1 truncate font-mono text-sm font-extrabold text-slate-900 tabular-nums sm:mt-2 sm:text-lg dark:text-white">
           {formatNumberID(cards.totalJenis)}
         </div>
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="text-xs text-slate-500 dark:text-slate-400">Total Unit Stok</div>
-        <div className="mt-2 font-mono text-lg font-extrabold text-slate-900 tabular-nums dark:text-white">
+      <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+          Total Unit Stok
+        </div>
+        <div className="mt-1 truncate font-mono text-sm font-extrabold text-slate-900 tabular-nums sm:mt-2 sm:text-lg dark:text-white">
           {formatNumberID(cards.totalProduk)}
         </div>
       </div>
@@ -507,42 +523,54 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
       <button
         type="button"
         onClick={onOpenNegatif}
-        className="rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-rose-300 dark:border-slate-800 dark:bg-slate-900"
+        className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-rose-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="text-xs text-slate-500 dark:text-slate-400">Stok Negatif</div>
-        <div className="mt-2 font-mono text-lg font-extrabold text-rose-600 tabular-nums dark:text-rose-400">
-          {formatNumberID(cards.negative)}
+        <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+          Stok Negatif
         </div>
-        <div className="mt-1 text-[11px] font-semibold text-rose-700 dark:text-rose-400">
-          Lihat detail →
+        <div className="mt-1 flex items-baseline justify-between gap-1 sm:mt-2 sm:block">
+          <span className="font-mono text-sm font-extrabold text-rose-600 tabular-nums sm:text-lg dark:text-rose-400">
+            {formatNumberID(cards.negative)}
+          </span>
+          <span className="shrink-0 text-[10px] font-semibold text-rose-700 sm:mt-1 sm:block sm:text-[11px] dark:text-rose-400">
+            Detail →
+          </span>
         </div>
       </button>
 
       <button
         type="button"
         onClick={onOpenNear90d}
-        className="rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-amber-300 dark:border-slate-800 dark:bg-slate-900"
+        className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-amber-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="text-xs text-slate-500 dark:text-slate-400">Dekat Kadaluarsa &lt;90h</div>
-        <div className="mt-2 font-mono text-lg font-extrabold text-amber-600 tabular-nums dark:text-amber-400">
-          {formatNumberID(cards.near)}
+        <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+          Dekat ED &lt;90h
         </div>
-        <div className="mt-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-          Lihat detail →
+        <div className="mt-1 flex items-baseline justify-between gap-1 sm:mt-2 sm:block">
+          <span className="font-mono text-sm font-extrabold text-amber-600 tabular-nums sm:text-lg dark:text-amber-400">
+            {formatNumberID(cards.near)}
+          </span>
+          <span className="shrink-0 text-[10px] font-semibold text-amber-700 sm:mt-1 sm:block sm:text-[11px] dark:text-amber-400">
+            Detail →
+          </span>
         </div>
       </button>
 
       <button
         type="button"
         onClick={onOpenExpired}
-        className="rounded-2xl border border-slate-200 bg-white p-4 text-left transition hover:border-rose-300 dark:border-slate-800 dark:bg-slate-900"
+        className={`${showFinance ? '' : 'col-span-2 sm:col-span-1'} min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-rose-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900`}
       >
-        <div className="text-xs text-slate-500 dark:text-slate-400">Sudah Kadaluarsa</div>
-        <div className="mt-2 font-mono text-lg font-extrabold text-rose-600 tabular-nums dark:text-rose-400">
-          {formatNumberID(cards.expired)}
+        <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+          Sudah Kadaluarsa
         </div>
-        <div className="mt-1 text-[11px] font-semibold text-rose-700 dark:text-rose-400">
-          Lihat detail →
+        <div className="mt-1 flex items-baseline justify-between gap-1 sm:mt-2 sm:block">
+          <span className="font-mono text-sm font-extrabold text-rose-600 tabular-nums sm:text-lg dark:text-rose-400">
+            {formatNumberID(cards.expired)}
+          </span>
+          <span className="shrink-0 text-[10px] font-semibold text-rose-700 sm:mt-1 sm:block sm:text-[11px] dark:text-rose-400">
+            Lihat detail →
+          </span>
         </div>
       </button>
     </div>
@@ -578,24 +606,24 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
   }, [alerts]);
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-amber-600" />
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            Peringatan Stok Produk ({alerts.length})
+    <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-nowrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+          <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+            Peringatan Stok ({alerts.length})
           </h3>
         </div>
         <button
           type="button"
           onClick={handleExport}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:gap-1.5 sm:py-1 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
         >
           <Download className="h-3.5 w-3.5" />
           <span>CSV</span>
         </button>
       </div>
-      <div className="mt-3 overflow-x-auto">
+      <div className="mt-2.5 overflow-x-auto sm:mt-3">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
             <tr>
@@ -688,24 +716,24 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
   }, [alerts]);
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-rose-600" />
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            Peringatan Batch Kedaluwarsa ({alerts.length})
+    <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-nowrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+          <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+            Batch Kedaluwarsa ({alerts.length})
           </h3>
         </div>
         <button
           type="button"
           onClick={handleExport}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:gap-1.5 sm:py-1 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
         >
           <Download className="h-3.5 w-3.5" />
           <span>CSV</span>
         </button>
       </div>
-      <div className="mt-3 overflow-x-auto">
+      <div className="mt-2.5 overflow-x-auto sm:mt-3">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
             <tr>
@@ -776,25 +804,25 @@ const TopProductsCard: React.FC<{
   items: Array<{nama: string; qty: number}>;
   periodLabel?: string;
 }> = React.memo(({items, periodLabel}) => (
-  <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
     <div className="flex items-center justify-between gap-2">
-      <h3 className="text-sm font-bold text-slate-900 dark:text-white">10 Produk Terlaris</h3>
+      <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">10 Produk Terlaris</h3>
       {periodLabel && (
-        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+        <span className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
           {periodLabel}
         </span>
       )}
     </div>
-    <ul className="mt-3 divide-y divide-slate-100 text-xs dark:divide-slate-800">
+    <ul className="mt-2.5 divide-y divide-slate-100 text-xs sm:mt-3 dark:divide-slate-800">
       {items.length === 0 ? (
         <li className="py-4 text-slate-500">Belum ada data penjualan.</li>
       ) : (
         items.map((item, idx) => (
-          <li key={`${item.nama}-${idx}`} className="flex items-center justify-between py-2.5">
-            <span className="font-medium text-slate-700 dark:text-slate-200">
+          <li key={`${item.nama}-${idx}`} className="flex items-center justify-between gap-2 py-2 sm:py-2.5">
+            <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-200">
               {idx + 1}. {item.nama}
             </span>
-            <span className="font-mono font-bold text-slate-900 tabular-nums dark:text-white">
+            <span className="shrink-0 font-mono font-bold text-slate-900 tabular-nums dark:text-white">
               {formatNumberID(item.qty)} unit
             </span>
           </li>
@@ -810,25 +838,25 @@ const TopCustomersCard: React.FC<{
   items: Array<{nama: string; total: number}>;
   periodLabel?: string;
 }> = React.memo(({items, periodLabel}) => (
-  <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
     <div className="flex items-center justify-between gap-2">
-      <h3 className="text-sm font-bold text-slate-900 dark:text-white">10 Pelanggan Terloyal</h3>
+      <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">10 Pelanggan Terloyal</h3>
       {periodLabel && (
-        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+        <span className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
           {periodLabel}
         </span>
       )}
     </div>
-    <ul className="mt-3 divide-y divide-slate-100 text-xs dark:divide-slate-800">
+    <ul className="mt-2.5 divide-y divide-slate-100 text-xs sm:mt-3 dark:divide-slate-800">
       {items.length === 0 ? (
         <li className="py-4 text-slate-500">Belum ada data pelanggan.</li>
       ) : (
         items.map((item, idx) => (
-          <li key={`${item.nama}-${idx}`} className="flex items-center justify-between py-2.5">
-            <span className="font-medium text-slate-700 dark:text-slate-200">
+          <li key={`${item.nama}-${idx}`} className="flex items-center justify-between gap-2 py-2 sm:py-2.5">
+            <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-200">
               {idx + 1}. {item.nama}
             </span>
-            <span className="font-mono font-bold text-cyan-700 tabular-nums dark:text-cyan-400">
+            <span className="shrink-0 font-mono font-bold text-cyan-700 tabular-nums dark:text-cyan-400">
               {formatRupiah(item.total)}
             </span>
           </li>
@@ -1399,7 +1427,7 @@ export const DashboardPage: React.FC = () => {
     !effectiveActivityChart && (Boolean(loadingChartKeys[activityCacheKey]) || isInitialLoading);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0">
           <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
@@ -1498,7 +1526,7 @@ export const DashboardPage: React.FC = () => {
       )}
 
       {/* Interactive Dual Charts */}
-      <div className={`grid grid-cols-1 gap-5 ${canFinanceSummary ? 'xl:grid-cols-2' : ''}`}>
+      <div className={`grid grid-cols-1 gap-3.5 sm:gap-5 ${canFinanceSummary ? 'xl:grid-cols-2' : ''}`}>
         {canFinanceSummary && (
           <DualBarChart
             title="Nilai Penjualan & Pembelian"
@@ -1523,12 +1551,12 @@ export const DashboardPage: React.FC = () => {
 
       {/* Warning Tables */}
       {isInitialLoading ? (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 sm:gap-5 xl:grid-cols-2">
           <DashboardTableCardSkeleton />
           <DashboardTableCardSkeleton />
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 sm:gap-5 xl:grid-cols-2">
           <StockAlertsCard alerts={notifications.lowStock} />
           <ExpiryAlertsCard alerts={expiryAlerts} />
         </div>
@@ -1536,12 +1564,12 @@ export const DashboardPage: React.FC = () => {
 
       {/* Top 10 Lists */}
       {isInitialLoading || isRangeLoading ? (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 sm:gap-5 md:grid-cols-2">
           <DashboardTopListCardSkeleton />
           <DashboardTopListCardSkeleton />
         </div>
       ) : (
-        <div className={`grid grid-cols-1 gap-5 ${canFinanceSummary ? 'md:grid-cols-2' : ''}`}>
+        <div className={`grid grid-cols-1 gap-3.5 sm:gap-5 ${canFinanceSummary ? 'md:grid-cols-2' : ''}`}>
           <TopProductsCard
             items={topProducts}
             periodLabel={dateRange === 'all' ? undefined : activeRangeLabel}
