@@ -1171,17 +1171,17 @@ export const MasterDataPage: React.FC<{
     return (
       <div className="min-w-0 max-w-full space-y-4">
         {renderMasterTabs()}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="grid w-full flex-1 grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
-              <div className="relative col-span-2 sm:col-span-1">
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-col gap-3">
+            <div className="grid w-full grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
+              <div className="relative col-span-2 min-w-0 sm:col-span-1">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Cari kode atau nama..."
-                  className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
+                  className="w-full min-w-0 rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
               <input
@@ -1189,12 +1189,12 @@ export const MasterDataPage: React.FC<{
                 value={barcodeFilter}
                 onChange={(e) => setBarcodeFilter(e.target.value)}
                 placeholder="Filter cepat barcode..."
-                className="col-span-2 rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-700 sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
+                className="col-span-2 w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-700 sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
               />
               <select
                 value={catFilter}
                 onChange={(e) => setCatFilter(e.target.value)}
-                className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+                className="w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Semua Kategori</option>
                 {(data?.master?.kategori || []).map((c) => (
@@ -1206,7 +1206,7 @@ export const MasterDataPage: React.FC<{
               <select
                 value={kindFilter}
                 onChange={(e) => setKindFilter(e.target.value)}
-                className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+                className="w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Semua Jenis Obat</option>
                 {['Bebas', 'Bebas Terbatas', 'Keras', 'Narkotika', 'Psikotropika'].map((k) => (
@@ -1217,7 +1217,7 @@ export const MasterDataPage: React.FC<{
               </select>
             </div>
 
-            <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap sm:gap-2">
+            <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:justify-start sm:gap-2 lg:justify-end">
               {Object.keys(selectedProducts).length > 0 && (
                 <button
                   type="button"

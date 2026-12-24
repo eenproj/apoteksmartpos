@@ -383,17 +383,84 @@ export const LaporanConfigPage: React.FC<{
     const currencyCols = new Set(repData?.currencyIndexes || []);
     const isPriceHistory = repType === 'pricehistory';
 
+    const summaryStats: Array<{
+      key: string;
+      label: string;
+      inlineLabel: string;
+      value: string;
+      toneClass: string;
+      labelClass: string;
+    }> = [];
+    if (repData) {
+      if (repData.totalProducts != null) {
+        const formatted = formatNumberID(repData.totalProducts);
+        summaryStats.push({
+          key: 'products',
+          label: 'Produk',
+          inlineLabel: '',
+          value: `${formatted} Produk`,
+          toneClass:
+            'border-slate-200 bg-slate-50 text-slate-900 sm:border-transparent sm:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100',
+          labelClass: 'text-slate-500 dark:text-slate-400',
+        });
+      }
+      if (repData.totalAssets != null) {
+        summaryStats.push({
+          key: 'assets',
+          label: 'Total Aset',
+          inlineLabel: 'Aset: ',
+          value: formatRupiah(repData.totalAssets),
+          toneClass:
+            'border-emerald-200/80 bg-emerald-50 text-emerald-800 sm:border-transparent dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300',
+          labelClass: 'text-emerald-700/80 dark:text-emerald-400',
+        });
+      }
+      if (repData.totalSales != null) {
+        summaryStats.push({
+          key: 'sales',
+          label: 'Penjualan',
+          inlineLabel: 'Penjualan: ',
+          value: formatRupiah(repData.totalSales),
+          toneClass:
+            'border-cyan-200/80 bg-cyan-50 text-cyan-900 sm:border-transparent dark:border-cyan-900/60 dark:bg-cyan-950/40 dark:text-cyan-300',
+          labelClass: 'text-cyan-700/80 dark:text-cyan-400',
+        });
+      }
+      if (repData.totalPurchase != null) {
+        summaryStats.push({
+          key: 'purchase',
+          label: 'Pembelian',
+          inlineLabel: 'Pembelian: ',
+          value: formatRupiah(repData.totalPurchase),
+          toneClass:
+            'border-indigo-200/80 bg-indigo-50 text-indigo-900 sm:border-transparent dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-300',
+          labelClass: 'text-indigo-700/80 dark:text-indigo-400',
+        });
+      }
+      if (repData.totalLoss != null) {
+        summaryStats.push({
+          key: 'loss',
+          label: 'Kerugian',
+          inlineLabel: 'Kerugian: ',
+          value: formatRupiah(repData.totalLoss),
+          toneClass:
+            'border-rose-200/80 bg-rose-50 text-rose-800 sm:border-transparent dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300',
+          labelClass: 'text-rose-700/80 dark:text-rose-400',
+        });
+      }
+    }
+
     return (
-      <div className="space-y-4">
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+      <div className="min-w-0 max-w-full space-y-3 sm:space-y-4">
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <select
               value={repType}
               onChange={(e) => {
                 setRepType(e.target.value);
                 setRepPage(1);
               }}
-              className="col-span-2 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
+              className="col-span-2 w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
             >
               {reportOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -403,20 +470,22 @@ export const LaporanConfigPage: React.FC<{
             </select>
             <input
               type="date"
+              aria-label="Tanggal awal"
               value={repFrom}
               onChange={(e) => setRepFrom(e.target.value)}
-              className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+              className="w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
             />
             <input
               type="date"
+              aria-label="Tanggal akhir"
               value={repTo}
               onChange={(e) => setRepTo(e.target.value)}
-              className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+              className="w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
             />
             <select
               value={repProduct}
               onChange={(e) => setRepProduct(e.target.value)}
-              className="col-span-2 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
+              className="col-span-2 w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
             >
               <option value="">Semua Produk</option>
               {(data?.master?.produk || []).map((p) => (
@@ -427,7 +496,7 @@ export const LaporanConfigPage: React.FC<{
             </select>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="mt-3 flex flex-col gap-3 sm:mt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
             <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap sm:gap-2">
               <button
                 type="button"
@@ -464,33 +533,39 @@ export const LaporanConfigPage: React.FC<{
               </button>
             </div>
 
-            {repData && (
-              <div className="flex flex-wrap gap-2 text-xs font-semibold tabular-nums">
-                {repData.totalProducts != null && (
-                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800">
-                    {formatNumberID(repData.totalProducts)} Produk
-                  </span>
-                )}
-                {repData.totalAssets != null && (
-                  <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-                    Aset: {formatRupiah(repData.totalAssets)}
-                  </span>
-                )}
-                {repData.totalSales != null && (
-                  <span className="rounded-lg bg-cyan-50 px-2.5 py-1 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300">
-                    Penjualan: {formatRupiah(repData.totalSales)}
-                  </span>
-                )}
-                {repData.totalPurchase != null && (
-                  <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300">
-                    Pembelian: {formatRupiah(repData.totalPurchase)}
-                  </span>
-                )}
-                {repData.totalLoss != null && (
-                  <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
-                    Kerugian: {formatRupiah(repData.totalLoss)}
-                  </span>
-                )}
+            {summaryStats.length > 0 && (
+              <div className="grid w-full grid-cols-2 gap-2 tabular-nums sm:flex sm:w-auto sm:flex-wrap sm:gap-2">
+                {summaryStats.map((stat, idx) => {
+                  const isOrphanLast =
+                    summaryStats.length % 2 === 1 && idx === summaryStats.length - 1;
+                  return (
+                    <div
+                      key={stat.key}
+                      className={`min-w-0 rounded-xl border px-3 py-2 sm:inline-flex sm:items-center sm:rounded-lg sm:border-0 sm:px-2.5 sm:py-1 ${stat.toneClass} ${
+                        isOrphanLast ? 'col-span-2 sm:col-span-1' : ''
+                      }`}
+                    >
+                      <div
+                        className={`truncate text-[10px] font-semibold uppercase tracking-wide sm:hidden ${stat.labelClass}`}
+                      >
+                        {stat.label}
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-xs font-extrabold sm:mt-0 sm:font-sans sm:text-xs sm:font-semibold">
+                        <span className="hidden sm:inline">{stat.inlineLabel}</span>
+                        {stat.key === 'products' ? (
+                          <>
+                            <span className="sm:hidden">
+                              {formatNumberID(repData?.totalProducts ?? 0)}
+                            </span>
+                            <span className="hidden sm:inline">{stat.value}</span>
+                          </>
+                        ) : (
+                          stat.value
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
