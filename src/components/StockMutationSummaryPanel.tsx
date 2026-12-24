@@ -4,7 +4,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Calendar,
-  Download,
+  FileDown,
   RefreshCw,
   Search,
 } from 'lucide-react';
@@ -577,7 +577,7 @@ export const StockMutationSummaryPanel: React.FC<{
             onClick={handleExportSummaryCsv}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
-            <Download className="h-3.5 w-3.5" />
+            <FileDown className="h-3.5 w-3.5" />
             <span>Ekspor Ringkasan CSV</span>
           </button>
         </div>

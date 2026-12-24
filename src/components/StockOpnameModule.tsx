@@ -8,9 +8,12 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileDown,
   FileSpreadsheet,
   FileText,
+  FileUp,
   History,
+  LayoutTemplate,
   Minus,
   Pause,
   Play,
@@ -21,7 +24,6 @@ import {
   RotateCcw,
   Search,
   Share2,
-  Upload,
   X,
   Zap,
 } from 'lucide-react';
@@ -2281,7 +2283,7 @@ export const StockOpnameModule: React.FC = () => {
                   }}
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:h-auto sm:w-auto sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  <Download className="h-3.5 w-3.5 shrink-0" />
+                  <FileDown className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Ekspor CSV</span>
                 </button>
                 <button
@@ -2855,7 +2857,7 @@ export const StockOpnameModule: React.FC = () => {
                 aria-label="Template Contoh"
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700 dark:text-slate-200"
               >
-                <FileSpreadsheet className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <LayoutTemplate className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 <span className="hidden sm:inline">Template Contoh</span>
               </button>
               <input
@@ -2872,7 +2874,7 @@ export const StockOpnameModule: React.FC = () => {
                 aria-label="Impor File Excel"
                 className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-xs font-semibold text-white hover:bg-slate-800 sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:bg-slate-700"
               >
-                <Upload className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <FileUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 <span className="hidden sm:inline">Impor File Excel</span>
               </button>
             </div>
@@ -3213,7 +3215,7 @@ export const StockOpnameModule: React.FC = () => {
                   aria-label="Ekspor CSV"
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-40 sm:h-auto sm:w-auto sm:px-3 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
-                  <Download className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <FileDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   <span className="hidden sm:inline">Ekspor CSV</span>
                 </button>
                 <button
@@ -3466,7 +3468,7 @@ export const StockOpnameModule: React.FC = () => {
                               title="Unduh langsung laporan opname sebagai file PDF"
                               className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                             >
-                              <Download className="h-3 w-3" />
+                              <FileText className="h-3 w-3" />
                               <span>PDF</span>
                             </button>
                             <button

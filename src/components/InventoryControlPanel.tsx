@@ -4,7 +4,7 @@ import {
   ArrowUpDown,
   Calculator,
   CheckCircle2,
-  Download,
+  FileDown,
   RefreshCw,
   Search,
   ShoppingBag,
@@ -586,7 +586,7 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
               disabled={loading || filteredItems.length === 0}
               className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40 sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
-              <Download className="h-3.5 w-3.5 shrink-0" />
+              <FileDown className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">Ekspor CSV</span>
             </button>
             <button

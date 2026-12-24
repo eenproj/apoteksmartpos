@@ -5,6 +5,9 @@ import {
   Cable,
   CheckCircle2,
   Download,
+  FileDown,
+  FileSpreadsheet,
+  FileText,
   ImagePlus,
   Printer,
   RefreshCw,
@@ -431,7 +434,7 @@ export const LaporanConfigPage: React.FC<{
                 onClick={() => void downloadServerReport('pdf')}
                 className="inline-flex flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3 py-2 text-xs font-bold whitespace-nowrap text-white sm:flex-none sm:px-4"
               >
-                <Download className="h-3.5 w-3.5 shrink-0" />
+                <FileText className="h-3.5 w-3.5 shrink-0" />
                 <span className="sm:hidden">PDF</span>
                 <span className="hidden sm:inline">Unduh PDF</span>
               </button>
@@ -440,7 +443,7 @@ export const LaporanConfigPage: React.FC<{
                 onClick={() => void downloadServerReport('xlsx')}
                 className="inline-flex flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold whitespace-nowrap text-white sm:flex-none sm:px-4"
               >
-                <Download className="h-3.5 w-3.5 shrink-0" />
+                <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
                 <span className="sm:hidden">Excel</span>
                 <span className="hidden sm:inline">Unduh Excel</span>
               </button>
@@ -455,6 +458,7 @@ export const LaporanConfigPage: React.FC<{
                 }
                 className="inline-flex flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold whitespace-nowrap sm:flex-none sm:px-4 dark:border-slate-700"
               >
+                <FileDown className="h-3.5 w-3.5 shrink-0" />
                 <span className="sm:hidden">CSV</span>
                 <span className="hidden sm:inline">Ekspor CSV</span>
               </button>

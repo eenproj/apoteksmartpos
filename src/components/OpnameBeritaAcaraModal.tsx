@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Download, FileText, Printer, Share2, X} from 'lucide-react';
+import {FileText, Printer, Share2, X} from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
 import {downloadOpnamePdf, shareOpnamePdf} from '../services/opnamePdf';
 import {formatDateID, formatNumberID, formatRupiah, sanitizeImageSrc} from '../services/security';
@@ -318,7 +318,7 @@ export const OpnameBeritaAcaraModal: React.FC<{
                 }}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-700 bg-white px-3 py-1.5 text-xs font-bold whitespace-nowrap text-cyan-800 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
               >
-                <Download className="h-3.5 w-3.5" />
+                <FileText className="h-3.5 w-3.5" />
                 <span>Unduh PDF</span>
               </button>
               <button
