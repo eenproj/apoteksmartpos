@@ -1237,14 +1237,18 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
       )}
 
       {locModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
           <form
             onSubmit={saveLocation}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">Atur Lokasi Batch</h3>
-              <button type="button" onClick={() => setLocModal(null)} className="text-slate-400">
+              <button
+                type="button"
+                onClick={() => setLocModal(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -1255,20 +1259,20 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
               value={locModal.detail}
               onChange={(e) => setLocModal({...locModal, detail: e.target.value})}
               placeholder="Contoh: Baris 2, Kotak B"
-              className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+              className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm sm:py-2 dark:border-slate-700 dark:bg-slate-800"
             />
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-4 flex gap-2 sm:justify-end">
               <button
                 type="button"
                 onClick={() => setLocModal(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={locSaving}
-                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
               >
                 {locSaving ? 'Menyimpan...' : 'Simpan'}
               </button>
@@ -1278,14 +1282,18 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
       )}
 
       {quickOpModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
           <form
             onSubmit={submitQuickOpname}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h3 className="text-sm font-bold">Opname Cepat · {quickOpModal.NamaProduk}</h3>
-              <button type="button" onClick={() => setQuickOpModal(null)} className="text-slate-400">
+              <button
+                type="button"
+                onClick={() => setQuickOpModal(null)}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -1374,18 +1382,18 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                 />
               </div>
             </div>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-4 flex gap-2 sm:justify-end">
               <button
                 type="button"
                 onClick={() => setQuickOpModal(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={quickOpSaving}
-                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
               >
                 {quickOpSaving ? 'Menyimpan...' : 'Simpan Penyesuaian'}
               </button>

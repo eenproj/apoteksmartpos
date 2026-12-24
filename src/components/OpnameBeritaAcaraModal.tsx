@@ -265,13 +265,13 @@ export const OpnameBeritaAcaraModal: React.FC<{
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs print:hidden"
+        className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4 print:hidden"
         role="dialog"
         aria-modal="true"
         aria-label="Pratinjau Berita Acara Stok Opname"
       >
-        <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+        <div className="flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-4 py-3 sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
             <div className="flex items-center gap-2.5">
               <FileText className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
               <div>

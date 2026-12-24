@@ -1384,9 +1384,9 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
 
       {/* Modal Review & Kirim ke Rencana Pembelian */}
       {planDraftModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[88vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="flex max-h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:max-h-[88vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Review &amp; Kirim ke Rencana Pembelian ({planDraftModal.length} Produk)
@@ -1532,7 +1532,7 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setPlanDraftModal(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="min-h-[40px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   Batal
                 </button>
@@ -1540,7 +1540,7 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
                   type="button"
                   disabled={postingPlans || activeSuppliers.length === 0}
                   onClick={() => void submitPlanDrafts()}
-                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                  className="min-h-[40px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-0 sm:flex-none"
                 >
                   {postingPlans ? 'Mengirim...' : 'Posting ke Rencana Pembelian'}
                 </button>
@@ -1550,7 +1550,7 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
                     setPlanDraftModal(null);
                     setActivePage('rencana');
                   }}
-                  className="rounded-xl border border-cyan-700 px-3.5 py-2 text-xs font-semibold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
+                  className="min-h-[40px] w-full rounded-xl border border-cyan-700 px-3.5 py-2 text-xs font-semibold text-cyan-700 hover:bg-cyan-50 sm:min-h-0 sm:w-auto dark:border-cyan-500 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
                 >
                   Buka Menu Rencana
                 </button>
@@ -1562,10 +1562,10 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
 
       {/* Modal Edit Kebijakan Stok Per Produk */}
       {policyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
           <form
             onSubmit={saveSingleProductPolicy}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -1701,18 +1701,18 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
               </div>
             </div>
 
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 flex gap-2 sm:justify-end">
               <button
                 type="button"
                 onClick={() => setPolicyModal(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:text-slate-200"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={savingPolicy}
-                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-0 sm:flex-none"
               >
                 {savingPolicy ? 'Menyimpan...' : 'Simpan Kebijakan'}
               </button>

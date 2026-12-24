@@ -725,20 +725,20 @@ export const BatchLabelPrintModal: React.FC<{
   return (
     <>
       <div
-        className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-4 backdrop-blur-xs"
+        className="no-print fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
         role="dialog"
         aria-modal="true"
       >
-        <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex h-[96dvh] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[94vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
           {/* Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-            <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
+            <div className="flex min-w-0 items-center gap-2.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300">
                 <QrCode className="h-4 w-4" />
               </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">{title}</h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">{title}</h3>
+                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                   {orderedQueue.length} item · Total {totalLabels} stiker siap cetak ({activeSpec.label})
                 </p>
               </div>
@@ -747,17 +747,17 @@ export const BatchLabelPrintModal: React.FC<{
               type="button"
               onClick={onClose}
               aria-label="Tutup modal cetak label"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
           {/* Body: Left Controls + Queue, Right Live Sheet Preview */}
-          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-12">
+          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
             {/* Left panel */}
-            <div className="flex min-h-0 flex-col border-b border-slate-200 lg:col-span-6 lg:border-r lg:border-b-0 dark:border-slate-800">
-              <div className="space-y-4 overflow-y-auto p-4 sm:p-5">
+            <div className="flex flex-col border-b border-slate-200 lg:col-span-6 lg:min-h-0 lg:border-r lg:border-b-0 dark:border-slate-800">
+              <div className="space-y-4 p-4 sm:p-5 lg:overflow-y-auto">
                 {/* Paper & Format settings */}
                 <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-800/40">
                   <div>
@@ -1151,19 +1151,19 @@ export const BatchLabelPrintModal: React.FC<{
           </div>
 
           {/* Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3.5 dark:border-slate-800">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
+            <p className="hidden text-[11px] text-slate-500 sm:block dark:text-slate-400">
               Tips cetak thermal: pastikan ukuran kertas di dialog printer disetel ke{' '}
               <strong className="font-mono">
                 {activeSpec.widthMm}×{activeSpec.heightMm}mm
               </strong>{' '}
               tanpa margin tambahan.
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex w-full items-center gap-2 sm:w-auto">
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:text-slate-300"
               >
                 Tutup
               </button>
@@ -1171,7 +1171,7 @@ export const BatchLabelPrintModal: React.FC<{
                 type="button"
                 disabled={expandedLabels.length === 0}
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-40"
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-40 sm:min-h-0 sm:flex-none"
               >
                 <Printer className="h-3.5 w-3.5" />
                 <span>Cetak {expandedLabels.length} Label</span>

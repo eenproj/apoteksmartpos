@@ -1544,20 +1544,24 @@ export const MasterDataPage: React.FC<{
         </section>
 
         {prodModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
             <form
               onSubmit={handleSaveProduct}
-              className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+              className="flex max-h-[96dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:border-0 sm:px-6 sm:pt-6 sm:pb-0 dark:border-slate-800">
                 <h3 className="text-base font-bold">
                   {prodModal.ID ? 'Edit Produk Obat' : 'Tambah Produk Baru'}
                 </h3>
-                <button type="button" onClick={() => setProdModal(null)} className="text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => setProdModal(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div className="grid flex-1 grid-cols-1 gap-3.5 overflow-y-auto px-4 py-4 sm:grid-cols-2 sm:px-6">
                 <div>
                   <label className="block text-xs font-semibold">Kode Produk *</label>
                   <input
@@ -1789,18 +1793,18 @@ export const MasterDataPage: React.FC<{
                   </div>
                 )}
               </div>
-              <div className="mt-5 flex justify-end gap-2">
+              <div className="flex shrink-0 gap-2 border-t border-slate-100 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-end sm:border-0 sm:px-6 sm:pt-1 sm:pb-6 dark:border-slate-800 dark:bg-slate-900">
                 <button
                   type="button"
                   onClick={() => setProdModal(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                  className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                  className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan Produk'}
                 </button>
@@ -1810,11 +1814,15 @@ export const MasterDataPage: React.FC<{
         )}
 
         {scanModalOpen && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 p-4">
-            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/75 p-0 sm:items-center sm:p-4">
+            <div className="max-h-[92dvh] w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold">Scan Barcode Produk</h3>
-                <button type="button" onClick={stopScanCamera} className="text-slate-400">
+                <button
+                  type="button"
+                  onClick={stopScanCamera}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -1829,8 +1837,8 @@ export const MasterDataPage: React.FC<{
         )}
 
         {importPreviewModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+            <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900">
               <h3 className="text-base font-bold">Pratinjau Impor Master Produk</h3>
               <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
                 Total baris ditemukan: <strong>{importPreviewModal.total}</strong> produk.
@@ -1866,11 +1874,11 @@ export const MasterDataPage: React.FC<{
                   </label>
                 </div>
               )}
-              <div className="mt-5 flex justify-end gap-2">
+              <div className="mt-5 flex gap-2 sm:justify-end">
                 <button
                   type="button"
                   onClick={() => setImportPreviewModal(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                  className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
                 >
                   Batal
                 </button>
@@ -1878,7 +1886,7 @@ export const MasterDataPage: React.FC<{
                   type="button"
                   disabled={importBusy}
                   onClick={() => void confirmUploadProducts()}
-                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                  className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
                 >
                   {importBusy ? 'Mengimpor...' : 'Mulai Impor Produk'}
                 </button>
@@ -2162,16 +2170,20 @@ export const MasterDataPage: React.FC<{
         )}
 
         {userModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
             <form
               onSubmit={handleSaveUser}
-              className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+              className="max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold">
                   {userModal.ID ? 'Edit Pengguna' : 'Tambah Pengguna Baru'}
                 </h3>
-                <button type="button" onClick={() => setUserModal(null)} className="text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => setUserModal(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -2254,18 +2266,18 @@ export const MasterDataPage: React.FC<{
                   </div>
                 </div>
               </div>
-              <div className="mt-5 flex justify-end gap-2">
+              <div className="mt-5 flex gap-2 sm:justify-end">
                 <button
                   type="button"
                   onClick={() => setUserModal(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                  className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                  className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan Pengguna'}
                 </button>
@@ -2275,9 +2287,9 @@ export const MasterDataPage: React.FC<{
         )}
 
         {rbacOpen && rbacConfig && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-            <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+            <div className="flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4 dark:border-slate-800">
                 <div>
                   <h3 className="text-base font-bold">Manajemen Hak Akses Fitur per Peran</h3>
                   <p className="mt-0.5 text-xs text-slate-500">
@@ -2286,11 +2298,15 @@ export const MasterDataPage: React.FC<{
                       : 'Perubahan centang langsung menyinkronkan izin tampilan aplikasi dan validasi API server. Peran ADMIN toko mengikuti batas modul Tenant.'}
                   </p>
                 </div>
-                <button type="button" onClick={() => setRbacOpen(false)} className="text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => setRbacOpen(false)}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="border-b border-slate-100 px-6 py-3 dark:border-slate-800">
+              <div className="border-b border-slate-100 px-4 py-2.5 sm:px-6 sm:py-3 dark:border-slate-800">
                 <div className="relative max-w-sm">
                   <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
@@ -2486,11 +2502,11 @@ export const MasterDataPage: React.FC<{
                 >
                   Reset ke Default
                 </button>
-                <div className="flex gap-2">
+                <div className="flex w-full gap-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] sm:w-auto sm:pb-0">
                   <button
                     type="button"
                     onClick={() => setRbacOpen(false)}
-                    className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                    className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
                   >
                     Batal
                   </button>
@@ -2498,7 +2514,7 @@ export const MasterDataPage: React.FC<{
                     type="button"
                     disabled={rbacSaving}
                     onClick={() => void saveRbac()}
-                    className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                    className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
                   >
                     {rbacSaving ? 'Menyimpan...' : 'Simpan Hak Akses'}
                   </button>
@@ -2727,16 +2743,20 @@ export const MasterDataPage: React.FC<{
         </div>
 
         {supModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
             <form
               onSubmit={handleSaveSupplier}
-              className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+              className="max-h-[94dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold">
                   {supModal.ID ? 'Edit Supplier' : 'Tambah Supplier Baru'}
                 </h3>
-                <button type="button" onClick={() => setSupModal(null)} className="text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => setSupModal(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -2805,18 +2825,18 @@ export const MasterDataPage: React.FC<{
                   />
                 </div>
               </div>
-              <div className="mt-5 flex justify-end gap-2">
+              <div className="mt-5 flex gap-2 sm:justify-end">
                 <button
                   type="button"
                   onClick={() => setSupModal(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+                  className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                  className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan Supplier'}
                 </button>
@@ -2827,14 +2847,14 @@ export const MasterDataPage: React.FC<{
 
         {supDetailModal && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label={`Detail Supplier ${supDetailModal.Nama}`}
           >
-            <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
               {/* Header */}
-              <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6 dark:border-slate-800">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4 dark:border-slate-800">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-400">
@@ -3243,11 +3263,11 @@ export const MasterDataPage: React.FC<{
               </div>
 
               {/* Footer */}
-              <div className="flex items-center justify-end border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="flex items-center justify-end border-t border-slate-200 bg-slate-50 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800 dark:bg-slate-800/40">
                 <button
                   type="button"
                   onClick={() => setSupDetailModal(null)}
-                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 dark:bg-cyan-700 dark:hover:bg-cyan-800"
+                  className="min-h-[42px] w-full rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 sm:min-h-0 sm:w-auto dark:bg-cyan-700 dark:hover:bg-cyan-800"
                 >
                   Tutup
                 </button>
@@ -3326,10 +3346,10 @@ export const MasterDataPage: React.FC<{
       </div>
 
       {simpleModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
           <form
             onSubmit={handleSaveSimple}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
           >
             <h3 className="text-sm font-bold capitalize">
               {simpleModal.ID ? `Edit ${mode}` : `Tambah ${mode}`}
@@ -3341,29 +3361,29 @@ export const MasterDataPage: React.FC<{
                 value={simpleModal.Nama}
                 onChange={(e) => setSimpleModal({...simpleModal, Nama: e.target.value})}
                 placeholder={`Nama ${mode}`}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs sm:py-2 dark:border-slate-700 dark:bg-slate-800"
               />
               <select
                 value={simpleModal.Status}
                 onChange={(e) => setSimpleModal({...simpleModal, Status: e.target.value})}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs sm:py-2 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="AKTIF">AKTIF</option>
                 <option value="NONAKTIF">NONAKTIF</option>
               </select>
             </div>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-4 flex gap-2 sm:justify-end">
               <button
                 type="button"
                 onClick={() => setSimpleModal(null)}
-                className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold"
+                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
               >
                 Simpan
               </button>
