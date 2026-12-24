@@ -45,6 +45,29 @@ interface LocalStorageEntryInfo {
   storage: 'localStorage' | 'sessionStorage';
 }
 
+const REVISION_DOMAIN_LABELS: Record<string, string> = {
+  master: 'Master Data',
+  product: 'Produk',
+  masterProduct: 'Master Produk',
+  kategori: 'Kategori',
+  satuan: 'Satuan',
+  rak: 'Rak',
+  supplier: 'Supplier',
+  stock: 'Stok',
+  sales: 'Penjualan',
+  purchase: 'Pembelian',
+  salesReturn: 'Retur Penjualan',
+  purchaseReturn: 'Retur Pembelian',
+  plan: 'Rencana Pembelian',
+  stockCard: 'Kartu Stok',
+  dashboard: 'Dashboard',
+  priceHistory: 'Riwayat Harga',
+  archive: 'Arsip',
+  global: 'Global',
+  tenantModules: 'Modul Tenant',
+  auth: 'Autentikasi',
+};
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -694,26 +717,6 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
               </div>
             </div>
 
-            {Object.keys(cacheStats.revisionDomains).length > 0 && (
-              <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
-                <div className="mb-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Token Revisi Sinkronisasi Data
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-                  {Object.entries(cacheStats.revisionDomains).map(([domain, rev]) => (
-                    <div
-                      key={domain}
-                      className="flex min-w-0 items-center justify-between gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-800"
-                    >
-                      <span className="truncate text-slate-500 dark:text-slate-400">{domain}</span>
-                      <span className="shrink-0 font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-                        {rev}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </section>
 
           <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -768,6 +771,53 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
           </section>
         </div>
+
+        {/* Token Revisi Sinkronisasi Data */}
+        {Object.keys(cacheStats.revisionDomains).length > 0 && (() => {
+          const revisionEntries = Object.entries(cacheStats.revisionDomains).sort(([a], [b]) =>
+            a.localeCompare(b),
+          );
+          return (
+            <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Database className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-400" />
+                  <h3 className="min-w-0 break-words text-sm font-bold text-slate-900 dark:text-white">
+                    Token Revisi Sinkronisasi Data
+                  </h3>
+                </div>
+                <span className="shrink-0 text-xs font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                  {revisionEntries.length} domain
+                </span>
+              </div>
+              <div className="mt-3 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {revisionEntries.map(([domain, rev]) => {
+                  const label = REVISION_DOMAIN_LABELS[domain];
+                  return (
+                    <div
+                      key={domain}
+                      className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                    >
+                      <div className="min-w-0">
+                        <div className="break-words font-semibold text-slate-800 dark:text-slate-100">
+                          {label || domain}
+                        </div>
+                        {label && (
+                          <div className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            {domain}
+                          </div>
+                        )}
+                      </div>
+                      <span className="min-w-0 max-w-full break-all font-mono text-xs font-bold tabular-nums text-cyan-800 dark:text-cyan-300">
+                        {rev}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })()}
       </div>
     );
   }
