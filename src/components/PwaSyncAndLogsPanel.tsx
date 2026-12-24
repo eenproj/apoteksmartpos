@@ -382,26 +382,26 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
 
   if (mode === 'pwaOfflineSync') {
     return (
-      <div className="space-y-6">
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+      <div className="min-w-0 max-w-full space-y-4 sm:space-y-6">
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0">
+              <h2 className="break-words text-base font-bold text-slate-900 dark:text-white">
                 Sinkronisasi Offline PWA &amp; Cache Lokal
               </h2>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">
                 Pantau konektivitas endpoint GAS · kelola antrean transaksi offline · periksa Service Worker dan CacheStorage.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:w-auto sm:gap-2">
               {canOpenDbHealth && (
                 <button
                   type="button"
                   onClick={() => setActivePage('systemHealth')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 sm:flex-none sm:px-3.5 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
-                  <Database className="h-3.5 w-3.5" />
-                  <span>Cek Integritas DB</span>
+                  <Database className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Cek Integritas DB</span>
                 </button>
               )}
               {canPwaDiagnostics && (
@@ -409,10 +409,10 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   type="button"
                   disabled={pingBusy}
                   onClick={() => void handlePingGateway()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 disabled:opacity-50 sm:flex-none sm:px-3.5 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
-                  <Activity className="h-3.5 w-3.5" />
-                  <span>{pingBusy ? 'Menguji...' : 'Uji Latensi GAS'}</span>
+                  <Activity className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{pingBusy ? 'Menguji...' : 'Uji Latensi GAS'}</span>
                 </button>
               )}
               {canPwaQueueActions && (
@@ -424,10 +424,10 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     offlineCounts.pending + offlineCounts.failed === 0
                   }
                   onClick={() => void syncOfflineQueue(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-4 py-2 text-xs font-bold text-white whitespace-nowrap shrink-0 hover:bg-cyan-800 disabled:opacity-50"
+                  className="inline-flex w-full min-w-0 items-center justify-center gap-1.5 rounded-lg bg-cyan-700 px-4 py-2 text-xs font-bold text-white whitespace-nowrap hover:bg-cyan-800 disabled:opacity-50 sm:w-auto"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
-                  <span>
+                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+                  <span className="truncate">
                     {isSyncingOffline
                       ? 'Menyinkronkan...'
                       : `Sinkronkan Antrean (${offlineCounts.pending + offlineCounts.failed})`}
@@ -437,9 +437,9 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-800">
-            <div className="bg-white p-4 dark:bg-slate-900">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:mt-5 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-800">
+            <div className="min-w-0 bg-white p-3 sm:p-4 dark:bg-slate-900">
+              <div className="break-words text-[11px] font-medium text-slate-500 sm:text-xs dark:text-slate-400">
                 Status Koneksi &amp; Gateway
               </div>
               <div className="mt-1.5 flex items-center gap-2 text-sm font-bold">
@@ -455,7 +455,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   </>
                 )}
               </div>
-              <div className="mt-1 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+              <div className="mt-1 break-words font-mono text-[11px] text-slate-500 tabular-nums sm:text-xs dark:text-slate-400">
                 {pingResult
                   ? `Latensi ${pingResult.latencyMs} ms (${pingResult.mode})`
                   : cacheStats.isGasHosted
@@ -464,38 +464,38 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
               </div>
             </div>
 
-            <div className="bg-white p-4 dark:bg-slate-900">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="min-w-0 bg-white p-3 sm:p-4 dark:bg-slate-900">
+              <div className="break-words text-[11px] font-medium text-slate-500 sm:text-xs dark:text-slate-400">
                 Antrean Transaksi Offline
               </div>
-              <div className="mt-1.5 font-mono text-lg font-bold text-slate-900 tabular-nums dark:text-white">
+              <div className="mt-1.5 break-words font-mono text-base font-bold text-slate-900 tabular-nums sm:text-lg dark:text-white">
                 {offlineCounts.pending + offlineCounts.failed} tertunda
               </div>
-              <div className="mt-1 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+              <div className="mt-1 break-words font-mono text-[11px] text-slate-500 tabular-nums sm:text-xs dark:text-slate-400">
                 {offlineCounts.pending} pending · {offlineCounts.failed} gagal · {offlineCounts.synced} tersinkron
               </div>
             </div>
 
-            <div className="bg-white p-4 dark:bg-slate-900">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="min-w-0 bg-white p-3 sm:p-4 dark:bg-slate-900">
+              <div className="break-words text-[11px] font-medium text-slate-500 sm:text-xs dark:text-slate-400">
                 Service Worker &amp; CacheStorage
               </div>
-              <div className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
+              <div className="mt-1.5 break-words text-sm font-bold text-slate-900 dark:text-white">
                 {swInfo.registrations.length > 0 ? 'Terdaftar' : 'Belum Terdaftar'}
               </div>
-              <div className="mt-1 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+              <div className="mt-1 break-words font-mono text-[11px] text-slate-500 tabular-nums sm:text-xs dark:text-slate-400">
                 {swInfo.cacheBuckets.length} bucket · {swInfo.controllerState}
               </div>
             </div>
 
-            <div className="bg-white p-4 dark:bg-slate-900">
-              <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="min-w-0 bg-white p-3 sm:p-4 dark:bg-slate-900">
+              <div className="break-words text-[11px] font-medium text-slate-500 sm:text-xs dark:text-slate-400">
                 Memori &amp; Penyimpanan Lokal
               </div>
-              <div className="mt-1.5 font-mono text-lg font-bold text-slate-900 tabular-nums dark:text-white">
+              <div className="mt-1.5 break-words font-mono text-base font-bold text-slate-900 tabular-nums sm:text-lg dark:text-white">
                 {formatBytes(totalStorageBytes)}
               </div>
-              <div className="mt-1 font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+              <div className="mt-1 break-words font-mono text-[11px] text-slate-500 tabular-nums sm:text-xs dark:text-slate-400">
                 {storageKeys.length} kunci browser · {cacheStats.readCacheEntries} cache API
               </div>
             </div>
@@ -503,13 +503,13 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
         </section>
 
         {/* Antrean Transaksi Offline */}
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            <div className="min-w-0">
+              <h3 className="break-words text-sm font-bold text-slate-900 dark:text-white">
                 Antrean Penjualan Offline ({offlineCounts.total})
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="break-words text-xs text-slate-500 dark:text-slate-400">
                 Transaksi kasir yang disimpan sementara saat koneksi terputus akan disinkronkan otomatis saat perangkat kembali online.
               </p>
             </div>
@@ -638,18 +638,18 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
         </section>
 
         {/* Service Worker, CacheStorage & Storage Browser */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="grid min-w-0 grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
+          <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              <h3 className="min-w-0 break-words text-sm font-bold text-slate-900 dark:text-white">
                 Service Worker &amp; Cache API
               </h3>
               {canPwaDiagnostics && (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex w-full min-w-0 flex-wrap gap-1.5 sm:w-auto sm:gap-2">
                   <button
                     type="button"
                     onClick={() => void handleClearApiReadCache()}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 sm:flex-none dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     Segarkan Cache API
                   </button>
@@ -657,7 +657,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     type="button"
                     disabled={swBusy}
                     onClick={() => void handleUpdateServiceWorker()}
-                    className="rounded-lg border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 whitespace-nowrap shrink-0 hover:bg-cyan-50 disabled:opacity-50 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/30"
+                    className="min-w-0 flex-1 rounded-lg border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 whitespace-nowrap hover:bg-cyan-50 disabled:opacity-50 sm:flex-none dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/30"
                   >
                     {swBusy ? 'Memeriksa...' : 'Cek Update SW'}
                   </button>
@@ -666,27 +666,27 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
 
             <div className="mt-4 divide-y divide-slate-100 text-xs dark:divide-slate-800">
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <span className="text-slate-500 dark:text-slate-400">Controller Tab Saat Ini</span>
-                <span className="font-mono font-semibold text-slate-900 dark:text-white">
+              <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <span className="shrink-0 text-slate-500 dark:text-slate-400">Controller Tab Saat Ini</span>
+                <span className="min-w-0 break-words font-mono font-semibold text-slate-900 sm:text-right dark:text-white">
                   {swInfo.controllerState}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <span className="text-slate-500 dark:text-slate-400">Endpoint Backend</span>
-                <span className="max-w-xs truncate font-mono text-slate-700 dark:text-slate-300">
+              <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <span className="shrink-0 text-slate-500 dark:text-slate-400">Endpoint Backend</span>
+                <span className="min-w-0 break-all font-mono text-slate-700 sm:max-w-[60%] sm:truncate sm:text-right dark:text-slate-300">
                   {cacheStats.endpoint}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <span className="text-slate-500 dark:text-slate-400">Cache Memori API / In-Flight</span>
-                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+              <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <span className="shrink-0 text-slate-500 dark:text-slate-400">Cache Memori API / In-Flight</span>
+                <span className="min-w-0 break-words font-mono font-semibold tabular-nums text-slate-900 sm:text-right dark:text-white">
                   {cacheStats.readCacheEntries} entri · {cacheStats.inflightReads} inflight
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <span className="text-slate-500 dark:text-slate-400">Bucket CacheStorage Offline</span>
-                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+              <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <span className="shrink-0 text-slate-500 dark:text-slate-400">Bucket CacheStorage Offline</span>
+                <span className="min-w-0 break-all font-mono font-semibold tabular-nums text-slate-900 sm:text-right dark:text-white">
                   {swInfo.cacheBuckets.length > 0
                     ? swInfo.cacheBuckets.map((b) => `${b.name} (${b.entryCount})`).join(', ')
                     : 'Belum ada bucket cache statis'}
@@ -703,10 +703,10 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   {Object.entries(cacheStats.revisionDomains).map(([domain, rev]) => (
                     <div
                       key={domain}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-800"
+                      className="flex min-w-0 items-center justify-between gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-800"
                     >
-                      <span className="text-slate-500 dark:text-slate-400">{domain}</span>
-                      <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                      <span className="truncate text-slate-500 dark:text-slate-400">{domain}</span>
+                      <span className="shrink-0 font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                         {rev}
                       </span>
                     </div>
@@ -716,29 +716,29 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             )}
           </section>
 
-          <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <HardDrive className="h-4 w-4 text-slate-500" />
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+          <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <HardDrive className="h-4 w-4 shrink-0 text-slate-500" />
+                <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
                   Penyimpanan Cache Browser ({storageKeys.length} kunci)
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => void collectStorageAndSwInfo()}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 Muat Ulang
               </button>
             </div>
-            <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
+            <div className="mt-3 max-h-64 overflow-x-auto overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                   <tr>
                     <th className="px-3 py-2 font-semibold">Kunci Storage</th>
-                    <th className="px-3 py-2 font-semibold">Scope</th>
-                    <th className="px-3 py-2 font-semibold text-right">Ukuran</th>
+                    <th className="px-3 py-2 font-semibold whitespace-nowrap">Scope</th>
+                    <th className="px-3 py-2 font-semibold text-right whitespace-nowrap">Ukuran</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -751,13 +751,13 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   ) : (
                     storageKeys.map((entry) => (
                       <tr key={`${entry.storage}_${entry.key}`}>
-                        <td className="max-w-[220px] truncate px-3 py-2 font-mono text-slate-800 dark:text-slate-200">
+                        <td className="max-w-[150px] truncate px-3 py-2 font-mono text-slate-800 sm:max-w-[220px] dark:text-slate-200">
                           {entry.key}
                         </td>
-                        <td className="px-3 py-2 text-slate-500 dark:text-slate-400">
+                        <td className="px-3 py-2 whitespace-nowrap text-slate-500 dark:text-slate-400">
                           {entry.storage === 'localStorage' ? 'Lokal' : 'Sesi Tab'}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        <td className="px-3 py-2 text-right font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300">
                           {formatBytes(entry.bytes)}
                         </td>
                       </tr>
@@ -774,11 +774,11 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
 
   // ================= REAL-TIME LOG DIAGNOSTICS VIEW =================
   return (
-    <div className="space-y-6">
-      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5">
+    <div className="min-w-0 max-w-full space-y-4 sm:space-y-6">
+      <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
                 Diagnostik Log Real-Time
               </h2>
@@ -790,13 +790,13 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 </span>
               )}
             </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">
               Pantau lalu lintas gateway API GAS · cache hit lokal · kesalahan autentikasi · dan Audit Log server secara langsung.
             </p>
           </div>
 
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
-            <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 sm:w-auto dark:bg-slate-800">
+            <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 sm:w-auto dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => setLogView('gateway')}
@@ -986,17 +986,17 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
           </div>
         </section>
       ) : (
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+              <div className="relative w-full sm:w-auto">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   type="search"
                   value={auditQuery}
                   onChange={(e) => setAuditQuery(e.target.value)}
                   placeholder="Cari aksi, pengguna, modul..."
-                  className="w-60 rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 sm:w-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
               <span className="text-xs text-slate-500 dark:text-slate-400">

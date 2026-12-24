@@ -463,43 +463,53 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap gap-1.5">
+    <div className="min-w-0 max-w-full space-y-4 sm:space-y-6">
+      <div className="flex flex-nowrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 sm:p-2 dark:border-slate-800 dark:bg-slate-900">
+        <div
+          role="tablist"
+          aria-label="Navigasi Lisensi dan Tenant"
+          className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto sm:gap-1.5"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'licenses'}
             onClick={() => setActivePage('licenses')}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap transition sm:gap-2 sm:px-4 ${
               mode === 'licenses'
                 ? 'bg-cyan-700 text-white'
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
             }`}
           >
-            <KeyRound className="h-4 w-4" />
+            <KeyRound className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
             <span>Lisensi Penggunaan</span>
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mode === 'tenants'}
             onClick={() => setActivePage('tenants')}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap transition sm:gap-2 sm:px-4 ${
               mode === 'tenants'
                 ? 'bg-cyan-700 text-white'
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
             }`}
           >
-            <Store className="h-4 w-4" />
+            <Store className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
             <span>Manajemen Toko (Tenant)</span>
           </button>
         </div>
 
         <button
           type="button"
+          title="Muat Ulang"
+          aria-label="Muat Ulang"
           disabled={loading}
           onClick={() => void (mode === 'licenses' ? loadLicenses() : loadTenants())}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100 sm:h-auto sm:w-auto sm:px-3 sm:py-1.5 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Muat Ulang</span>
+          <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+          <span className="hidden sm:inline">Muat Ulang</span>
         </button>
       </div>
 
@@ -1182,24 +1192,24 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       {/* Tenant Module & Feature Management Modal */}
       {modModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+          <div className="flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4 dark:border-slate-800">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-bold text-slate-900 sm:text-base dark:text-white">
                   Manajemen Modul &amp; Fitur Tenant
                 </h3>
                 {modData ? (
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500 sm:text-xs">
                     {modData.tenantName || modData.tenantCode} ·{' '}
                     <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
                       {modData.tenantCode}
                     </span>
                     {modData.updatedAt && (
-                      <span>
+                      <span className="hidden sm:inline">
                         {' '}
                         · Diperbarui {formatShortDate(modData.updatedAt)}
                         {modData.updatedBy ? ` oleh ${modData.updatedBy}` : ''}
@@ -1207,7 +1217,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                     )}
                   </p>
                 ) : (
-                  <p className="mt-0.5 text-xs text-slate-500">
+                  <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs">
                     Tentukan modul dan fitur yang dapat diakses oleh pengguna Tenant ini.
                   </p>
                 )}
@@ -1215,7 +1225,8 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
               <button
                 type="button"
                 onClick={() => setModModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Tutup modal manajemen modul tenant"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1273,22 +1284,23 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
 
                 return (
                   <>
-                    <div className="space-y-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-800/80">
+                    <div className="shrink-0 space-y-2.5 border-b border-slate-100 px-4 py-3 sm:space-y-3 sm:px-6 sm:py-4 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                        <div className="no-scrollbar flex w-full flex-nowrap items-center overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 sm:inline-flex sm:w-auto dark:border-slate-800 dark:bg-slate-800/80">
                           <button
                             type="button"
                             onClick={() => {
                               setModMode('ALL');
                               setModPresetId('');
                             }}
-                            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition ${
+                            className={`flex-1 shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition sm:flex-none sm:px-3.5 sm:text-xs ${
                               modMode === 'ALL'
                                 ? 'bg-white text-cyan-700 shadow-xs dark:bg-slate-900 dark:text-cyan-300'
                                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                             }`}
                           >
-                            Semua Modul (Full)
+                            <span className="sm:hidden">Semua Modul</span>
+                            <span className="hidden sm:inline">Semua Modul (Full)</span>
                           </button>
                           <button
                             type="button"
@@ -1300,30 +1312,72 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                                 }
                               }
                             }}
-                            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold whitespace-nowrap transition ${
+                            className={`flex-1 shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition sm:flex-none sm:px-3.5 sm:text-xs ${
                               modMode === 'CUSTOM'
                                 ? 'bg-white text-amber-700 shadow-xs dark:bg-slate-900 dark:text-amber-300'
                                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                             }`}
                           >
-                            Batasi Modul &amp; Sub-Fitur
+                            <span className="sm:hidden">Batasi Modul</span>
+                            <span className="hidden sm:inline">Batasi Modul &amp; Sub-Fitur</span>
                           </button>
                         </div>
 
-                        <div className="text-xs font-semibold text-slate-600 tabular-nums dark:text-slate-300">
+                        <div className="w-full text-[11px] font-semibold text-slate-600 tabular-nums sm:w-auto sm:text-xs dark:text-slate-300">
                           {activeCount} / {allKeys.length} fitur &amp; sub-fitur aktif
                         </div>
                       </div>
 
-                      <p className="text-xs text-slate-500">
+                      <p className="hidden text-xs text-slate-500 sm:block">
                         {modMode === 'ALL'
                           ? 'Seluruh modul & sub-fitur (termasuk System Health Center terisolasi Tenant) terbuka untuk Admin toko ini. Admin Pemilik Skrip tidak pernah dibatasi.'
                           : 'Batas ini berlaku ketat per Modul dan Sub-Fitur untuk seluruh pengguna di dalam Tenant ini—termasuk Admin toko. Sub-fitur System Health Center hanya memindai database Tenant sendiri.'}
                       </p>
 
                       {modMode === 'CUSTOM' && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-col gap-2 pt-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:pt-1">
+                          {/* Mobile dropdown selector for quick presets */}
+                          <div className="flex items-center gap-2 sm:hidden">
+                            <label
+                              htmlFor="tenant-preset-select"
+                              className="shrink-0 text-[11px] font-semibold text-slate-500"
+                            >
+                              Paket cepat
+                            </label>
+                            <select
+                              id="tenant-preset-select"
+                              value={modPresetId}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                if (val === 'all_custom') {
+                                  setModPresetId('all_custom');
+                                  setModAllowedSet(new Set(allKeys));
+                                  return;
+                                }
+                                if (val === 'minimal') {
+                                  setModPresetId('minimal');
+                                  setModAllowedSet(new Set(['dashboard']));
+                                  return;
+                                }
+                                const found = TENANT_MODULE_PRESETS.find((p) => p.id === val);
+                                if (found) applyTenantModulePreset(found.id, found.keys);
+                              }}
+                              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            >
+                              <option value="">Pilih paket cepat...</option>
+                              {TENANT_MODULE_PRESETS.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.label}
+                                </option>
+                              ))}
+                              <option value="all_custom">Centang Semua</option>
+                              <option value="minimal">Minimal (Dashboard)</option>
+                            </select>
+                          </div>
+
+                          {/* Tablet/Desktop preset pill buttons */}
+                          <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
                             <span className="mr-1 text-[11px] font-semibold text-slate-500">
                               Paket cepat:
                             </span>
@@ -1332,7 +1386,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                                 key={p.id}
                                 type="button"
                                 onClick={() => applyTenantModulePreset(p.id, p.keys)}
-                                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition ${
+                                className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition ${
                                   modPresetId === p.id
                                     ? 'border-cyan-600 bg-cyan-50 text-cyan-800 dark:border-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300'
                                     : 'border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -1347,7 +1401,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                                 setModPresetId('all_custom');
                                 setModAllowedSet(new Set(allKeys));
                               }}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                             >
                               Centang Semua
                             </button>
@@ -1357,7 +1411,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                                 setModPresetId('minimal');
                                 setModAllowedSet(new Set(['dashboard']));
                               }}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                             >
                               Minimal (Dashboard)
                             </button>
@@ -1370,14 +1424,14 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                               value={modSearch}
                               onChange={(e) => setModSearch(e.target.value)}
                               placeholder="Cari modul, sub-fitur, atau kode..."
-                              className="w-full rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-8 text-xs sm:py-1.5 dark:border-slate-700 dark:bg-slate-800"
                             />
                           </div>
                         </div>
                       )}
                     </div>
 
-                    <div className="flex-1 overflow-y-auto p-6">
+                    <div className="flex-1 overflow-y-auto p-3.5 sm:p-6">
                       {modMode === 'ALL' ? (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                           {groups.map((grp) => (
@@ -1545,21 +1599,21 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                       )}
                     </div>
 
-                    <div className="border-t border-slate-200 px-6 py-4 dark:border-slate-800">
+                    <div className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4 dark:border-slate-800 dark:bg-slate-900">
                       {modError && (
-                        <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                        <div className="mb-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 sm:mb-3 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
                           {modError}
                         </div>
                       )}
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-[11px] text-slate-500">
+                        <div className="hidden text-[11px] text-slate-500 sm:block">
                           Perubahan langsung berlaku saat sinkronisasi revisi dan login berikutnya.
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex w-full gap-2 sm:w-auto">
                           <button
                             type="button"
                             onClick={() => setModModalOpen(false)}
-                            className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+                            className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
                           >
                             Batal
                           </button>
@@ -1567,7 +1621,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                             type="button"
                             disabled={modSaving}
                             onClick={() => void handleSaveTenantModules()}
-                            className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                            className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-0 sm:flex-none"
                           >
                             {modSaving ? 'Menyimpan...' : 'Simpan Akses Modul'}
                           </button>

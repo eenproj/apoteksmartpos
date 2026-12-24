@@ -1364,9 +1364,9 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
   const gaugeDashOffset = 251.3 - (gaugePct / 100) * 251.3;
 
   return (
-    <div className="space-y-6">
-      <div className="no-scrollbar max-w-full overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex w-max min-w-full gap-1.5">
+    <div className="min-w-0 max-w-full space-y-4 sm:space-y-6">
+      <div className="no-scrollbar w-full max-w-full overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 sm:p-2 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex w-max min-w-full gap-1 sm:gap-1.5">
           {topTabs.map((t) => {
             const Icon = t.icon;
             const active = mode === t.id;
@@ -1919,7 +1919,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
 
       {/* ================= 3. DATA INTEGRITY ENGINE ================= */}
       {mode === 'dataIntegrity' && (
-        <div className="space-y-6">
+        <div className="min-w-0 max-w-full space-y-4 sm:space-y-6">
           {renderTenantPicker()}
 
           {allowedIeTabs.length === 0 ? (
@@ -1928,7 +1928,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             </div>
           ) : (
             <>
-              <div className="no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 sm:flex-wrap dark:border-slate-800 dark:bg-slate-900">
+              <div className="no-scrollbar flex w-full max-w-full flex-nowrap gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 sm:flex-wrap sm:p-2 dark:border-slate-800 dark:bg-slate-900">
                 {(
                   [
                     {id: 'scan', label: '01 · Integrity Scan', allowed: canIeScan},
