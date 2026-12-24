@@ -8,6 +8,7 @@ import {
   FlaskConical,
   Keyboard,
   LayoutGrid,
+  ListFilter,
   Minus,
   MoreVertical,
   PauseCircle,
@@ -204,8 +205,24 @@ export const KasirPage: React.FC = () => {
   });
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [catPickerOpen, setCatPickerOpen] = useState(false);
+  const [catPickerQuery, setCatPickerQuery] = useState('');
+  const catChipRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [searchCursor, setSearchCursor] = useState(0);
   const [lookupBusy, setLookupBusy] = useState(false);
+
+  const selectCategory = useCallback((key: string, scrollChip = false) => {
+    setSelectedCategory(key);
+    setSearchCursor(0);
+    setCatPickerOpen(false);
+    setCatPickerQuery('');
+    if (scrollChip) {
+      window.requestAnimationFrame(() => {
+        const chipEl = catChipRefs.current.get(key);
+        chipEl?.scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'});
+      });
+    }
+  }, []);
 
   const [tanggal, setTanggal] = useState(todayInputDate());
   const [noStruk, setNoStruk] = useState('');
@@ -1604,6 +1621,18 @@ export const KasirPage: React.FC = () => {
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [toolbarMenuOpen]);
 
+  useEffect(() => {
+    if (!catPickerOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCatPickerOpen(false);
+        setCatPickerQuery('');
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [catPickerOpen]);
+
   // Full keyboard shortcut suite + HID USB barcode buffer listener
   useEffect(() => {
     if (isGudangViewOnly) return;
@@ -2339,18 +2368,39 @@ export const KasirPage: React.FC = () => {
         <div className={compactMode ? 'space-y-3 md:col-span-7' : 'space-y-4 xl:col-span-7'}>
           <section
             className={`rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ${
-              compactMode ? 'p-3.5' : 'p-5'
+              compactMode ? 'p-3 sm:p-3.5' : 'p-3 sm:p-5'
             }`}
           >
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Pemindai Barcode &amp; Katalog Obat
-              </h2>
-              {!compactMode && (
-                <p className="text-[11px] text-slate-500">
-                  Scanner USB/Bluetooth, kamera multi-scan (F2), cari obat (F3 / &apos;/&apos;), dan racikan (F6).
-                </p>
-              )}
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                  <span className="sm:hidden">Katalog &amp; Scan</span>
+                  <span className="hidden sm:inline">Pemindai Barcode &amp; Katalog Obat</span>
+                </h2>
+                {!compactMode && (
+                  <p className="hidden text-[11px] text-slate-500 sm:block">
+                    Scanner USB/Bluetooth, kamera multi-scan (F2), cari obat (F3 / &apos;/&apos;), dan racikan (F6).
+                  </p>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {(selectedCategory !== 'ALL' || searchTerm.trim()) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchTerm('');
+                      selectCategory('ALL', true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Reset</span>
+                  </button>
+                )}
+                <span className="rounded-lg bg-slate-100 px-2 py-1 font-mono text-[11px] font-semibold text-slate-600 tabular-nums dark:bg-slate-800 dark:text-slate-300">
+                  {filteredCatalog.length}
+                </span>
+              </div>
             </div>
 
             <form
@@ -2375,9 +2425,9 @@ export const KasirPage: React.FC = () => {
                 setSearchTerm('');
                 void handleBarcodeLookup(q);
               }}
-              className="relative mt-3"
+              className="relative mt-2 sm:mt-3"
             >
-              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400 sm:left-3.5" />
               <input
                 ref={searchRef}
                 type="text"
@@ -2401,12 +2451,12 @@ export const KasirPage: React.FC = () => {
                   }
                 }}
                 disabled={lookupBusy}
-                placeholder="Cari obat, kode, rak, batch / scan barcode (F3)..."
-                className={`min-h-[44px] w-full rounded-xl border border-slate-300 bg-white py-2 pl-10 text-sm text-slate-900 outline-none focus:border-cyan-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
-                  searchTerm ? 'pr-20' : 'pr-12'
+                placeholder="Cari obat, kode, rak / scan barcode (F3)..."
+                className={`min-h-[42px] w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 text-sm text-slate-900 outline-none focus:border-cyan-700 disabled:opacity-60 sm:min-h-[44px] sm:pl-10 dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
+                  searchTerm ? 'pr-[5.25rem]' : 'pr-12'
                 }`}
               />
-              <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1">
+              <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-1 sm:right-1.5">
                 {searchTerm && (
                   <button
                     type="button"
@@ -2415,9 +2465,9 @@ export const KasirPage: React.FC = () => {
                       searchRef.current?.focus();
                     }}
                     aria-label="Hapus pencarian"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:h-8 sm:w-8 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                   </button>
                 )}
                 <button
@@ -2425,7 +2475,7 @@ export const KasirPage: React.FC = () => {
                   onClick={() => void startCameraScanner()}
                   title="Pindai Barcode Kamera (F2)"
                   aria-label="Pindai Barcode Kamera"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-cyan-700 transition hover:bg-cyan-50 dark:text-cyan-400 dark:hover:bg-cyan-950/60"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-50 text-cyan-700 transition hover:bg-cyan-100 sm:h-8 sm:w-8 sm:bg-transparent sm:hover:bg-cyan-50 dark:bg-cyan-950/60 dark:text-cyan-300 dark:hover:bg-cyan-900/60 sm:dark:bg-transparent sm:dark:text-cyan-400 sm:dark:hover:bg-cyan-950/60"
                 >
                   <ScanBarcode className="h-4 w-4" />
                 </button>
@@ -2434,47 +2484,149 @@ export const KasirPage: React.FC = () => {
 
             {categoryTabs.length > 1 && (
               <div
-                role="tablist"
-                aria-label="Filter kategori obat"
-                className={`no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 ${
-                  compactMode ? 'mt-2' : 'mt-2.5'
-                }`}
+                className={`flex items-center gap-1.5 ${compactMode ? 'mt-2' : 'mt-2 sm:mt-2.5'}`}
               >
-                {categoryTabs.map((tab) => {
-                  const isActive = selectedCategory === tab.key;
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => {
-                        setSelectedCategory(tab.key);
-                        setSearchCursor(0);
-                      }}
-                      className={`inline-flex shrink-0 items-center rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                        isActive
-                          ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-600 dark:bg-cyan-600'
-                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-cyan-600 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span
-                        className={`ml-1.5 font-mono text-[10px] tabular-nums ${
-                          isActive ? 'text-cyan-100' : 'text-slate-400 dark:text-slate-400'
+                <div
+                  role="tablist"
+                  aria-label="Filter kategori obat"
+                  className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5"
+                >
+                  {categoryTabs.map((tab) => {
+                    const isActive = selectedCategory === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        ref={(el) => {
+                          if (el) catChipRefs.current.set(tab.key, el);
+                          else catChipRefs.current.delete(tab.key);
+                        }}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => selectCategory(tab.key)}
+                        className={`inline-flex shrink-0 items-center rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition sm:px-3 sm:text-xs ${
+                          isActive
+                            ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-600 dark:bg-cyan-600'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-cyan-600 dark:hover:bg-slate-700'
                         }`}
                       >
-                        {tab.count}
-                      </span>
+                        <span>{tab.label}</span>
+                        <span
+                          className={`ml-1 font-mono text-[10px] tabular-nums sm:ml-1.5 ${
+                            isActive ? 'text-cyan-100' : 'text-slate-400 dark:text-slate-400'
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {categoryTabs.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCatPickerQuery('');
+                      setCatPickerOpen(true);
+                    }}
+                    title="Pilih Kategori"
+                    aria-label="Pilih semua kategori"
+                    aria-expanded={catPickerOpen}
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition sm:hidden ${
+                      selectedCategory !== 'ALL'
+                        ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-600 dark:bg-cyan-600'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-400 hover:bg-cyan-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    <ListFilter className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Mobile bottom-sheet quick category picker */}
+            {catPickerOpen && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Pilih Kategori Obat"
+                onClick={() => {
+                  setCatPickerOpen(false);
+                  setCatPickerQuery('');
+                }}
+                className="fixed inset-0 z-50 flex items-end bg-slate-900/45 sm:hidden"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex max-h-[72vh] w-full flex-col rounded-t-2xl border-t border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Pilih Kategori ({categoryTabs.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCatPickerOpen(false);
+                        setCatPickerQuery('');
+                      }}
+                      aria-label="Tutup daftar kategori"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                    >
+                      <X className="h-4 w-4" />
                     </button>
-                  );
-                })}
+                  </div>
+                  {categoryTabs.length > 6 && (
+                    <div className="relative mt-2.5">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="search"
+                        value={catPickerQuery}
+                        onChange={(e) => setCatPickerQuery(e.target.value)}
+                        placeholder="Cari kategori..."
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white pr-3 pl-9 text-xs text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+                  )}
+                  <div className="mt-3 grid grid-cols-2 gap-2 overflow-y-auto pr-0.5">
+                    {categoryTabs
+                      .filter((t) => {
+                        const q = catPickerQuery.trim().toLowerCase();
+                        return !q || t.label.toLowerCase().includes(q);
+                      })
+                      .map((tab) => {
+                        const isActive = selectedCategory === tab.key;
+                        return (
+                          <button
+                            key={tab.key}
+                            type="button"
+                            onClick={() => selectCategory(tab.key, true)}
+                            className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                              isActive
+                                ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-600 dark:bg-cyan-600'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 active:bg-cyan-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            <span className="truncate">{tab.label}</span>
+                            <span
+                              className={`shrink-0 font-mono text-[10px] tabular-nums ${
+                                isActive ? 'text-cyan-100' : 'text-slate-400'
+                              }`}
+                            >
+                              {tab.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
               </div>
             )}
 
             {/* Mobile & Tablet Card View (always active in compactMode, or < lg in standard mode) */}
             <div
-              className={`mt-3 overflow-y-auto pr-0.5 ${
+              className={`mt-2.5 overflow-y-auto pr-0.5 sm:mt-3 ${
                 compactMode ? 'max-h-[540px]' : 'max-h-[420px] lg:hidden'
               }`}
             >
