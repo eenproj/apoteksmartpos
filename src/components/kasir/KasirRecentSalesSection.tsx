@@ -84,7 +84,7 @@ export const KasirRecentSalesSection: React.FC<{
 }) => {
   return (
     <>
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -177,14 +177,14 @@ export const KasirRecentSalesSection: React.FC<{
                       ))}
                     </div>
                     {(canShowRecentActions || canEtiket) && (
-                      <div className="mt-2 flex flex-wrap justify-end gap-2">
+                      <div className="mt-2.5 flex flex-nowrap items-center gap-1.5 sm:flex-wrap sm:justify-end sm:gap-2">
                         {canShowRecentActions && (
                           <button
                             type="button"
                             onClick={() => onSelectDetail(g)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200"
+                            className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1 dark:border-slate-700 dark:text-slate-200"
                           >
-                            <Eye className="h-3 w-3" />
+                            <Eye className="h-3 w-3 shrink-0" />
                             <span>Detail</span>
                           </button>
                         )}
@@ -192,20 +192,22 @@ export const KasirRecentSalesSection: React.FC<{
                           <button
                             type="button"
                             onClick={() => onPrintEtiket(buildRecentSaleReceipt(g))}
-                            className="inline-flex items-center gap-1 rounded-lg border border-cyan-600/40 bg-cyan-50/70 px-2.5 py-1 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+                            className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-cyan-600/40 bg-cyan-50/70 px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap text-cyan-800 hover:bg-cyan-100 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
                           >
-                            <Tag className="h-3 w-3" />
-                            <span>Etiket Obat</span>
+                            <Tag className="h-3 w-3 shrink-0" />
+                            <span className="sm:hidden">Etiket</span>
+                            <span className="hidden sm:inline">Etiket Obat</span>
                           </button>
                         )}
                         {canShowRecentActions && (
                           <button
                             type="button"
                             onClick={() => onPrintReceipt(buildRecentSaleReceipt(g))}
-                            className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-cyan-800 whitespace-nowrap shrink-0"
+                            className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg bg-cyan-700 px-2 py-1.5 text-[11px] font-semibold whitespace-nowrap text-white hover:bg-cyan-800 sm:min-h-0 sm:flex-none sm:px-2.5 sm:py-1"
                           >
-                            <Printer className="h-3 w-3" />
-                            <span>Cetak Struk</span>
+                            <Printer className="h-3 w-3 shrink-0" />
+                            <span className="sm:hidden">Struk</span>
+                            <span className="hidden sm:inline">Cetak Struk</span>
                           </button>
                         )}
                       </div>

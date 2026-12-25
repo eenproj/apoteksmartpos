@@ -1184,33 +1184,46 @@ export const MasterDataPage: React.FC<{
   };
 
   if (mode === 'produk') {
+    const hasProductFilter = Boolean(search || barcodeFilter || catFilter || kindFilter);
     return (
-      <div className="min-w-0 max-w-full space-y-4">
+      <div className="min-w-0 max-w-full space-y-3 sm:space-y-4">
         {renderMasterTabs()}
-        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-col gap-3">
-            <div className="grid w-full grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
+        <section className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-col gap-2.5 sm:gap-3">
+            <div className="grid w-full grid-cols-2 gap-1.5 sm:gap-2.5 lg:grid-cols-4">
               <div className="relative col-span-2 min-w-0 sm:col-span-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 sm:left-3 sm:h-4 sm:w-4" />
                 <input
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Cari kode atau nama..."
-                  className="w-full min-w-0 rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
+                  className={`w-full min-w-0 rounded-xl border border-slate-300 py-1.5 pl-8 text-xs outline-none focus:border-cyan-700 sm:py-2 sm:pl-9 dark:border-slate-700 dark:bg-slate-800 ${
+                    search ? 'pr-8' : 'pr-3'
+                  }`}
                 />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="Hapus pencarian"
+                    onClick={() => setSearch('')}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
               <input
                 type="text"
                 value={barcodeFilter}
                 onChange={(e) => setBarcodeFilter(e.target.value)}
                 placeholder="Filter cepat barcode..."
-                className="col-span-2 w-full min-w-0 rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-cyan-700 sm:col-span-1 dark:border-slate-700 dark:bg-slate-800"
+                className="col-span-2 w-full min-w-0 rounded-xl border border-slate-300 px-3 py-1.5 font-mono text-xs outline-none focus:border-cyan-700 sm:col-span-1 sm:py-2 dark:border-slate-700 dark:bg-slate-800"
               />
               <select
                 value={catFilter}
                 onChange={(e) => setCatFilter(e.target.value)}
-                className="w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+                className="w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Semua Kategori</option>
                 {(data?.master?.kategori || []).map((c) => (
@@ -1222,7 +1235,7 @@ export const MasterDataPage: React.FC<{
               <select
                 value={kindFilter}
                 onChange={(e) => setKindFilter(e.target.value)}
-                className="w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+                className="w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Semua Jenis Obat</option>
                 {['Bebas', 'Bebas Terbatas', 'Keras', 'Narkotika', 'Psikotropika'].map((k) => (
@@ -1233,12 +1246,27 @@ export const MasterDataPage: React.FC<{
               </select>
             </div>
 
-            <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:justify-start sm:gap-2 lg:justify-end">
+            <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto sm:flex-wrap sm:justify-start sm:gap-2 lg:justify-end">
+              {hasProductFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setBarcodeFilter('');
+                    setCatFilter('');
+                    setKindFilter('');
+                  }}
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-300 px-2 text-[11px] font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 sm:h-auto sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs dark:border-slate-700 dark:text-slate-300"
+                >
+                  <X className="h-3 w-3 shrink-0" />
+                  <span>Reset</span>
+                </button>
+              )}
               {Object.keys(selectedProducts).length > 0 && (
                 <button
                   type="button"
                   onClick={() => setSelectedProducts({})}
-                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-slate-300 px-2.5 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 sm:h-auto sm:px-3 sm:py-2 dark:border-slate-700 dark:text-slate-300"
+                  className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-300 px-2 text-[11px] font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 sm:h-auto sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs dark:border-slate-700 dark:text-slate-300"
                 >
                   <span className="sm:hidden">Batal ({Object.keys(selectedProducts).length})</span>
                   <span className="hidden sm:inline">Batal Pilih ({Object.keys(selectedProducts).length})</span>
@@ -1260,7 +1288,7 @@ export const MasterDataPage: React.FC<{
                   }
                   setLabelModalSeeds(chosen.map(productToMasterSeed));
                 }}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-cyan-600 px-2.5 text-xs font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 sm:h-auto sm:px-3 sm:py-2 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-cyan-600 px-2 text-[11px] font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 sm:h-auto sm:gap-1.5 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
               >
                 <QrCode className="h-3.5 w-3.5 shrink-0" />
                 <span className="sm:hidden">
@@ -1281,7 +1309,7 @@ export const MasterDataPage: React.FC<{
                     title="Template Excel"
                     aria-label="Template Excel"
                     onClick={() => void handleDownloadTemplate()}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-slate-700"
                   >
                     <LayoutTemplate className="h-3.5 w-3.5 shrink-0" />
                     <span className="hidden sm:inline">Template Excel</span>
@@ -1298,7 +1326,7 @@ export const MasterDataPage: React.FC<{
                     title="Impor Excel"
                     aria-label="Impor Excel"
                     onClick={() => importInputRef.current?.click()}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-slate-700"
                   >
                     <FileUp className="h-3.5 w-3.5 shrink-0" />
                     <span className="hidden sm:inline">Impor Excel</span>
@@ -1308,7 +1336,7 @@ export const MasterDataPage: React.FC<{
                     title="Ekspor Excel"
                     aria-label="Ekspor Excel"
                     onClick={handleExportProductsXlsx}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-slate-700"
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
                     <span className="hidden sm:inline">Ekspor Excel</span>
@@ -1332,7 +1360,7 @@ export const MasterDataPage: React.FC<{
                         ]),
                       )
                     }
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:px-3 sm:py-2 dark:border-slate-700"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-slate-700"
                   >
                     <FileDown className="h-3.5 w-3.5 shrink-0" />
                     <span className="hidden sm:inline">CSV</span>
@@ -1356,7 +1384,7 @@ export const MasterDataPage: React.FC<{
                     Status: 'AKTIF',
                   })
                 }
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:px-3.5 sm:py-2"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-cyan-700 px-2.5 text-[11px] font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-2 sm:text-xs"
               >
                 <Plus className="h-3.5 w-3.5 shrink-0" />
                 <span className="sm:hidden">Tambah</span>
@@ -1365,7 +1393,137 @@ export const MasterDataPage: React.FC<{
             </div>
           </div>
 
-          <div className="mt-4 overflow-x-auto">
+          {/* Mobile Card View (< md) */}
+          <div className="mt-3 space-y-2 md:hidden">
+            {loading ? (
+              <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                Memuat daftar produk...
+              </div>
+            ) : products.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                Tidak ada produk ditemukan.
+              </div>
+            ) : (
+              products.map((p) => {
+                const active = String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF';
+                const isSelected = Boolean(selectedProducts[String(p.ID)]);
+                return (
+                  <div
+                    key={String(p.ID)}
+                    className={`rounded-xl border p-3 text-xs transition ${
+                      isSelected
+                        ? 'border-cyan-500 bg-cyan-50/40 dark:border-cyan-700 dark:bg-cyan-950/20'
+                        : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`Pilih ${p.NamaProduk}`}
+                        checked={isSelected}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          const key = String(p.ID);
+                          setSelectedProducts((prev) => {
+                            const next = {...prev};
+                            if (checked) next[key] = p;
+                            else delete next[key];
+                            return next;
+                          });
+                        }}
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 font-bold text-slate-900 break-words dark:text-slate-100">
+                            {p.NamaProduk}
+                          </div>
+                          <span
+                            className={`shrink-0 text-[10px] font-bold ${
+                              active ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {active ? 'AKTIF' : 'NONAKTIF'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                            {p.KodeProduk}
+                          </span>
+                          {p.Barcode && <span className="font-mono">· {p.Barcode}</span>}
+                          <span>· {p.JenisObat || 'Bebas'}</span>
+                          <span>· {unitMap[String(p.SatuanID)] || '-'}</span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {p.KategoriNama || catMap[String(p.KategoriID)] || '-'} ·{' '}
+                          {p.RakNama || rackMap[String(p.RakID)] || '-'}
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+                          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums">
+                            <span className="text-slate-500 dark:text-slate-400">
+                              Beli{' '}
+                              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                {formatRupiah(p.HargaBeli)}
+                              </span>
+                            </span>
+                            <span className="text-slate-500 dark:text-slate-400">
+                              Jual{' '}
+                              <span className="font-bold text-cyan-700 dark:text-cyan-400">
+                                {formatRupiah(p.HargaJual)}
+                              </span>
+                            </span>
+                          </div>
+                          <div className="inline-flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={loadingLabelForProdId === String(p.ID)}
+                              onClick={() => void openProductLabelPrint(p)}
+                              title="Cetak Label QR Code & Barcode FEFO"
+                              aria-label={`Label ${p.NamaProduk}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-cyan-700 hover:bg-cyan-50 disabled:opacity-50 dark:border-slate-700 dark:text-cyan-400"
+                            >
+                              {loadingLabelForProdId === String(p.ID) ? (
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <QrCode className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProdModal({
+                                  ...p,
+                                  AlasanPerubahan: '',
+                                  _origHargaBeli: Number(p.HargaBeli || 0),
+                                  _origHargaJual: Number(p.HargaJual || 0),
+                                })
+                              }
+                              title="Edit produk"
+                              aria-label={`Edit ${p.NamaProduk}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void toggleProductStatus(p)}
+                              title="Ubah status aktif produk"
+                              aria-label={`Ubah status ${p.NamaProduk}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                            >
+                              <Power className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto md:block">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                 <tr>
@@ -1521,10 +1679,10 @@ export const MasterDataPage: React.FC<{
             </table>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-            <div className="flex items-center gap-2">
-              <span>
-                Total {totalRecords} produk · Halaman {page} / {totalPages}
+          <div className="mt-3 flex flex-col gap-2 text-xs text-slate-500 sm:mt-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start">
+              <span className="tabular-nums">
+                {totalRecords} produk · Hal {page}/{totalPages}
               </span>
               <select
                 value={pageSize}
@@ -1543,7 +1701,7 @@ export const MasterDataPage: React.FC<{
                 type="button"
                 disabled={page <= 1}
                 onClick={() => void loadProducts(page - 1)}
-                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+                className="min-h-[36px] flex-1 rounded-lg border border-slate-200 px-3 py-1.5 font-semibold disabled:opacity-40 sm:min-h-0 sm:flex-none sm:py-1 dark:border-slate-700"
               >
                 Prev
               </button>
@@ -1551,7 +1709,7 @@ export const MasterDataPage: React.FC<{
                 type="button"
                 disabled={page >= totalPages}
                 onClick={() => void loadProducts(page + 1)}
-                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+                className="min-h-[36px] flex-1 rounded-lg border border-slate-200 px-3 py-1.5 font-semibold disabled:opacity-40 sm:min-h-0 sm:flex-none sm:py-1 dark:border-slate-700"
               >
                 Next
               </button>
@@ -3299,64 +3457,92 @@ export const MasterDataPage: React.FC<{
   // Kategori, Satuan, Rak
   const simpleList = data?.master?.[mode] || [];
   return (
-    <div className="min-w-0 max-w-full space-y-4">
+    <div className="min-w-0 max-w-full space-y-3 sm:space-y-4">
       {renderMasterTabs()}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex items-center justify-between">
+      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-bold capitalize text-slate-900 dark:text-white">
-          Master {mode}
+          Master {mode}{' '}
+          <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums">
+            ({simpleList.length})
+          </span>
         </h2>
         <button
           type="button"
           onClick={() => setSimpleModal({Nama: '', Status: 'AKTIF'})}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold text-white"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:rounded-xl sm:px-3.5 sm:py-2"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-3.5 w-3.5 shrink-0" />
           <span>Tambah</span>
         </button>
       </div>
-      <div className="mt-4 overflow-x-auto">
+      <div className="mt-3 overflow-x-auto sm:mt-4">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
             <tr>
-              <th className="py-2.5 pr-3 font-semibold">Nama</th>
-              <th className="py-2.5 pr-3 font-semibold">Status</th>
-              <th className="py-2.5 text-right font-semibold">Aksi</th>
+              <th className="py-2 pr-3 font-semibold sm:py-2.5">Nama</th>
+              <th className="py-2 pr-3 font-semibold sm:py-2.5">Status</th>
+              <th className="py-2 text-right font-semibold sm:py-2.5">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {simpleList.map((item) => (
-              <tr key={String(item.ID)}>
-                <td className="py-2.5 pr-3 font-semibold">{item.Nama}</td>
-                <td className="py-2.5 pr-3 font-semibold">{item.Status || 'AKTIF'}</td>
-                <td className="py-2.5 text-right">
-                  <div className="inline-flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSimpleModal({
-                          ID: item.ID,
-                          Nama: item.Nama,
-                          Status: item.Status || 'AKTIF',
-                        })
-                      }
-                      className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void toggleSimpleStatus(mode, item.ID, item.Nama, item.Status)
-                      }
-                      className="rounded-lg border border-slate-200 p-1.5 text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                    >
-                      <Power className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+            {simpleList.length === 0 ? (
+              <tr>
+                <td colSpan={3} className="py-8 text-center text-slate-500">
+                  Belum ada data {mode}.
                 </td>
               </tr>
-            ))}
+            ) : (
+              simpleList.map((item) => {
+                const isInactive = String(item.Status || 'AKTIF').toUpperCase() === 'NONAKTIF';
+                return (
+                  <tr key={String(item.ID)}>
+                    <td className="py-2 pr-3 font-semibold text-slate-900 sm:py-2.5 dark:text-slate-100">
+                      {item.Nama}
+                    </td>
+                    <td className="py-2 pr-3 sm:py-2.5">
+                      <span
+                        className={`text-[11px] font-bold sm:text-xs ${
+                          isInactive
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {item.Status || 'AKTIF'}
+                      </span>
+                    </td>
+                    <td className="py-2 text-right sm:py-2.5">
+                      <div className="inline-flex gap-1">
+                        <button
+                          type="button"
+                          aria-label={`Edit ${item.Nama}`}
+                          onClick={() =>
+                            setSimpleModal({
+                              ID: item.ID,
+                              Nama: item.Nama,
+                              Status: item.Status || 'AKTIF',
+                            })
+                          }
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 sm:h-auto sm:w-auto sm:p-1.5 dark:border-slate-700 dark:text-slate-300"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Ubah status ${item.Nama}`}
+                          onClick={() =>
+                            void toggleSimpleStatus(mode, item.ID, item.Nama, item.Status)
+                          }
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 sm:h-auto sm:w-auto sm:p-1.5 dark:border-slate-700 dark:text-slate-300"
+                        >
+                          <Power className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </div>
