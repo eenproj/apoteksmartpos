@@ -1597,7 +1597,7 @@ function validateBackupPayload_(backup) {
 /** Dry-run validasi backup: tidak ada operasi tulis ke database. */
 function validateBackupDryRun(token, backup) {
   const session=requireSession_(token);
-  requireFeatureAccess_(session,'backupRestore','Anda tidak memiliki hak akses Backup & Restore.');
+  requireFeatureAccess_(session,['backupRestoreMonitoring','dataIntegrity','dataIntegrityRecovery'],'Anda tidak memiliki hak akses Dry-Run File Backup.');
   const started=Date.now(),v=validateBackupPayload_(backup);
   return {ok:true,mode:'DRY_RUN_READ_ONLY',checksumValid:v.checksumValid,checksumRequired:v.checksumRequired,
     counts:v.counts,totalRows:v.totalRows,totalCells:v.totalCells,plan:v.plan,durationMs:Date.now()-started,
@@ -1608,7 +1608,7 @@ function validateBackupDryRun(token, backup) {
 /** Baca ulang file backup dari Drive lalu validasi isi, checksum, dan metadata. */
 function validateBackupFile(token, fileId) {
   const session=requireSession_(token);
-  requireFeatureAccess_(session,['backupRestore','dataIntegrity','dataIntegrityRecovery'],'Anda tidak memiliki hak akses validasi file backup.');
+  requireFeatureAccess_(session,['backupRestoreMonitoring','dataIntegrity','dataIntegrityRecovery'],'Anda tidak memiliki hak akses validasi file backup.');
   const isOwner=!!(session.isLicenseOwner||isLicenseOwner_(session));
   const props=PropertiesService.getScriptProperties();
   const id=String(fileId||tenantPropGet_('APOTEK_BACKUP_LAST_FILE_ID')||(isOwner?props.getProperty('APOTEK_BACKUP_LAST_FILE_ID'):'')||'').trim();
@@ -1634,6 +1634,7 @@ function validateBackupFile(token, fileId) {
 function runTahap4DFailureInjectionSuite(token) {
   const session=requireSession_(token);
   if(String(session.role||'').toUpperCase()!=='ADMIN') throw new Error('Hanya ADMIN yang dapat menjalankan Failure Injection.');
+  requireFeatureAccess_(session,['backupRestoreMonitoring','dataIntegrity','dataIntegrityPrevention'],'Anda tidak memiliki hak akses Failure Injection Suite.');
   const started=Date.now(),results=[],temp=SpreadsheetApp.create('TEMP_TAHAP4D_FAILURE_TEST_'+Utilities.getUuid());
   const tempId=temp.getId();let tempBackupFileId='';
   const record=(id,status,detail)=>results.push({id:id,status:status,detail:detail});
@@ -1729,7 +1730,8 @@ function runTahap4DFailureInjectionSuite(token) {
 
 function exportFullBackup(token) {
   const s = requireSession_(token);
-  requireFeatureAccess_(s, 'backupRestore', 'Anda tidak memiliki hak akses mengekspor cadangan lengkap.');
+  requireFeatureAccess_(s, 'backupRestore', 'Anda tidak memiliki hak akses Backup & Restore.');
+  requireFeatureAccess_(s, 'backupRestoreDatabase', 'Anda tidak memiliki hak akses mengekspor cadangan database.');
   const ss = db_();
   const backup = {aplikasi:'Apotek Transaction System',format:'apotek-full-backup',versiFormat:3,dibuatPada:now_(),dibuatOleh:s.username||s.Username||'',spreadsheetId:ss.getId(),data:{}};
   Object.keys(APP.SHEETS).forEach(key => {
@@ -1790,6 +1792,7 @@ function verifyRestoredSheet_(sheet, columns, rows, label) {
 function importFullBackup(token, backup) {
   const s=requireSession_(token);
   requireFeatureAccess_(s,'backupRestore','Anda tidak memiliki hak akses Backup & Restore.');
+  requireFeatureAccess_(s,'backupRestoreDatabase','Anda tidak memiliki hak akses Backup & Restore Database Toko.');
   requireFeatureAccess_(s,'backupRestoreImport','Anda tidak memiliki hak akses Restore Timpa Database dari File JSON.');
   return importFullBackupForSession_(s,backup,db_().getId());
 }
@@ -6727,7 +6730,9 @@ const ACCESS_FEATURES = {
   reportPriceHistory:'Laporan Riwayat Harga (Price History Report)',
   profilApotek:'Profil Apotek', pengaturan:'Pajak & Diskon',
   backupRestore:'Backup & Restore',
+  backupRestoreDatabase:'Backup & Restore — Backup & Restore Database Toko',
   backupRestoreImport:'Backup & Restore — Restore Timpa Database dari File JSON',
+  backupRestoreMonitoring:'Backup & Restore — Ketahanan Data & Monitoring (Owner)',
   printerStruk:'Printer & Struk',
   auditLog:'Aktivitas Log',
   auditLogRetention:'Audit Log — Tab Retensi, Cadangan & Pemulihan',
@@ -10146,13 +10151,15 @@ function scheduledAutoBackup(){
 }
 function configureAutomaticBackup(token){
   const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat mengatur backup otomatis.');
+  requireFeatureAccess_(s,'backupRestore','Anda tidak memiliki hak akses Backup & Restore.');
+  requireFeatureAccess_(s,'backupRestoreMonitoring','Anda tidak memiliki hak akses Ketahanan Data & Monitoring.');
   const triggers=ScriptApp.getProjectTriggers();triggers.filter(t=>t.getHandlerFunction()==='scheduledAutoBackup').forEach(t=>ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('scheduledAutoBackup').timeBased().everyDays(1).atHour(2).create();
   appendAuditFast_(s,'KONFIGURASI_BACKUP_OTOMATIS','BACKUP','Jadwal harian sekitar pukul 02.00; retensi 14 file.');
   return {ok:true,schedule:'Harian sekitar pukul 02.00',retention:14};
 }
-function runAutomaticBackupNow(token){const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat menjalankan backup.');const lock=LockService.getScriptLock();lock.waitLock(30000);try{const r=createAutomaticBackup_();appendAuditFast_(s,'BACKUP_MANUAL_DRIVE','BACKUP',r.name);return r;}finally{lock.releaseLock();}}
-function getBackupStatus(token){const s=requireSession_(token);requireFeatureAccess_(s,'backupRestore','Anda tidak memiliki hak akses status backup.');let folderName='';try{folderName=getApotekStorageFolder_().getName();}catch(e){}return {lastSuccess:tenantPropGet_('APOTEK_BACKUP_LAST_OK')||'',lastError:tenantPropGet_('APOTEK_BACKUP_LAST_ERROR')||'',lastDurationMs:Number(tenantPropGet_('APOTEK_BACKUP_LAST_DURATION_MS')||0),folderConfigured:!!tenantPropGet_(APP.DB_FOLDER_PROP),folderName:folderName,scheduled:ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='scheduledAutoBackup'),tenantCode:_ACTIVE_TENANT&&_ACTIVE_TENANT.code||''};}
+function runAutomaticBackupNow(token){const s=requireSession_(token);if(String(s.role||'').toUpperCase()!=='ADMIN')throw new Error('Hanya ADMIN yang dapat menjalankan backup.');requireFeatureAccess_(s,['backupRestoreMonitoring','dataIntegrity','dataIntegrityRecovery'],'Anda tidak memiliki hak akses menjalankan Backup Drive.');const lock=LockService.getScriptLock();lock.waitLock(30000);try{const r=createAutomaticBackup_();appendAuditFast_(s,'BACKUP_MANUAL_DRIVE','BACKUP',r.name);return r;}finally{lock.releaseLock();}}
+function getBackupStatus(token){const s=requireSession_(token);requireFeatureAccess_(s,['backupRestore','dataIntegrity','dataIntegrityRecovery'],'Anda tidak memiliki hak akses status backup.');requireFeatureAccess_(s,['backupRestoreDatabase','backupRestoreMonitoring','dataIntegrity','dataIntegrityRecovery'],'Anda tidak memiliki hak akses status backup.');let folderName='';try{folderName=getApotekStorageFolder_().getName();}catch(e){}return {lastSuccess:tenantPropGet_('APOTEK_BACKUP_LAST_OK')||'',lastError:tenantPropGet_('APOTEK_BACKUP_LAST_ERROR')||'',lastDurationMs:Number(tenantPropGet_('APOTEK_BACKUP_LAST_DURATION_MS')||0),folderConfigured:!!tenantPropGet_(APP.DB_FOLDER_PROP),folderName:folderName,scheduled:ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='scheduledAutoBackup'),tenantCode:_ACTIVE_TENANT&&_ACTIVE_TENANT.code||''};}
 function runTahap4DReadOnlyStressTest(token, iterations) {
   const session = requireSession_(token);
   requireFeatureAccess_(session,['systemHealthDashboard','systemHealthRunFullScan','systemHealth','dataIntegrity','dataIntegrityPrevention'],'Anda tidak memiliki hak akses Read-only Stress Test.');

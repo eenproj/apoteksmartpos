@@ -20,9 +20,9 @@ export const BackupRestorePage: React.FC = () => {
   const isAdmin = String(user?.role || '').toUpperCase() === 'ADMIN';
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
   const canBackupRestore = isOwner || hasFeature('backupRestore');
-  const canBackupDatabase = isOwner || hasFeature('backupRestoreDatabase');
-  const canImportBackup = isOwner || hasFeature('backupRestoreImport');
-  const canMonitoring = isOwner || hasFeature('backupRestoreMonitoring');
+  const canBackupDatabase = isOwner || (canBackupRestore && hasFeature('backupRestoreDatabase'));
+  const canImportBackup = isOwner || (canBackupDatabase && hasFeature('backupRestoreImport'));
+  const canMonitoring = isOwner || (canBackupRestore && hasFeature('backupRestoreMonitoring'));
 
   const [busy, setBusy] = useState(false);
   const [backupStatus, setBackupStatus] = useState<BackupStatusInfo | null>(null);
@@ -31,14 +31,14 @@ export const BackupRestorePage: React.FC = () => {
   const dryRunInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadBackupStatus = useCallback(async () => {
-    if (!canBackupRestore && !canBackupDatabase && !canMonitoring) return;
+    if (!canBackupDatabase && !canMonitoring) return;
     try {
       const st = await apotekApi.call<BackupStatusInfo>('getBackupStatus');
       setBackupStatus(st);
     } catch {
       // Optional depending on tenant permissions
     }
-  }, [canBackupRestore, canBackupDatabase, canMonitoring]);
+  }, [canBackupDatabase, canMonitoring]);
 
   useEffect(() => {
     void loadBackupStatus();

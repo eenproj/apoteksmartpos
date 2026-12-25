@@ -115,6 +115,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
   const [modMode, setModMode] = useState<'ALL' | 'CUSTOM'>('ALL');
   const [modPresetId, setModPresetId] = useState('');
   const [modAllowedSet, setModAllowedSet] = useState<Set<string>>(new Set());
+  const [modUnsupportedKeys, setModUnsupportedKeys] = useState<string[]>([]);
 
   const loadLicenses = useCallback(async () => {
     if (!isOwner) return;
@@ -349,6 +350,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
     setModError('');
     setModSearch('');
     setModData(null);
+    setModUnsupportedKeys([]);
     try {
       const raw = await apotekApi.call<Record<string, unknown>>('getTenantModuleAccess', tenant.code);
       const rawTenant =
@@ -361,6 +363,12 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
           : raw?.catalog && typeof raw.catalog === 'object'
             ? (raw.catalog as Record<string, string>)
             : null;
+      const unsupportedKeys =
+        candidateFeatures && Object.keys(candidateFeatures).length > 0
+          ? Object.keys(DEFAULT_TENANT_FEATURE_CATALOG).filter(
+              (k) => !Object.prototype.hasOwnProperty.call(candidateFeatures, k),
+            )
+          : [];
       const featureMap =
         candidateFeatures && Object.keys(candidateFeatures).length > 0
           ? {...DEFAULT_TENANT_FEATURE_CATALOG, ...candidateFeatures}
@@ -385,6 +393,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       setModMode(nextMode);
       setModPresetId(normalized.presetId || '');
       setModAllowedSet(initialAllowed);
+      setModUnsupportedKeys(unsupportedKeys);
     } catch (err) {
       setModError(err instanceof Error ? err.message : 'Gagal memuat hak akses modul Tenant.');
     } finally {
@@ -435,13 +444,21 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         presetId: modMode === 'ALL' ? '' : modPresetId || 'custom',
         allowedFeatures: modMode === 'ALL' ? allKeys : allKeys.filter((k) => modAllowedSet.has(k)),
       };
-      await apotekApi.call('saveTenantModuleAccess', modData.tenantCode, payload);
-      showToast(
-        modMode === 'ALL'
-          ? `Akses penuh seluruh modul diaktifkan untuk Tenant ${modData.tenantCode}.`
-          : `Pembatasan modul Tenant ${modData.tenantCode} disimpan (${payload.allowedFeatures.length}/${allKeys.length} fitur aktif).`,
-      );
-      setModModalOpen(false);
+      const res = await apotekApi.call<{
+        ok?: boolean;
+        mode?: string;
+        allowedFeatures?: string[];
+      }>('saveTenantModuleAccess', modData.tenantCode, payload);
+
+      const savedAllowed = Array.isArray(res?.allowedFeatures)
+        ? res.allowedFeatures.map((x) => String(x))
+        : null;
+      const savedSet = savedAllowed ? new Set(savedAllowed) : null;
+      const droppedKeys =
+        modMode === 'CUSTOM' && savedSet
+          ? payload.allowedFeatures.filter((k) => !savedSet.has(k))
+          : [];
+
       await loadTenants();
       if (
         String(user?.tenantCode || '').trim().toUpperCase() ===
@@ -449,6 +466,26 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       ) {
         await refreshFeatureAccess();
       }
+
+      if (droppedKeys.length > 0 && savedSet) {
+        setModAllowedSet(savedSet);
+        setModUnsupportedKeys((prev) => Array.from(new Set([...prev, ...droppedKeys])));
+        setModError(
+          `Tersimpan sebagian. Fitur berikut belum terdaftar di backend GAS yang aktif sehingga tidak dapat diterapkan: ${droppedKeys.join(', ')}. Perbarui & deploy ulang Code_Backend_Optimized.gs.`,
+        );
+        showToast(
+          `${droppedKeys.length} sub-fitur belum didukung backend GAS aktif. Deploy ulang Code_Backend_Optimized.gs.`,
+          'warning',
+        );
+        return;
+      }
+
+      showToast(
+        modMode === 'ALL'
+          ? `Akses penuh seluruh modul diaktifkan untuk Tenant ${modData.tenantCode}.`
+          : `Pembatasan modul Tenant ${modData.tenantCode} disimpan (${(savedAllowed || payload.allowedFeatures).length}/${allKeys.length} fitur aktif).`,
+      );
+      setModModalOpen(false);
     } catch (err) {
       setModError(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan modul Tenant.');
     } finally {
@@ -1877,6 +1914,18 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                           ? 'Seluruh modul & sub-fitur (termasuk System Health Center terisolasi Tenant) terbuka untuk Admin toko ini. Admin Pemilik Skrip tidak pernah dibatasi.'
                           : 'Batas ini berlaku ketat per Modul dan Sub-Fitur untuk seluruh pengguna di dalam Tenant ini—termasuk Admin toko. Sub-fitur System Health Center hanya memindai database Tenant sendiri.'}
                       </p>
+
+                      {modUnsupportedKeys.length > 0 && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                          <strong>Backend GAS belum diperbarui:</strong> Sub-fitur{' '}
+                          <span className="font-mono font-semibold">
+                            {modUnsupportedKeys.join(', ')}
+                          </span>{' '}
+                          belum terdaftar di deployment Apps Script aktif. Perbarui &amp; deploy
+                          ulang <span className="font-mono">Code_Backend_Optimized.gs</span> agar
+                          perubahan aksesnya dapat diterapkan.
+                        </div>
+                      )}
 
                       {modMode === 'CUSTOM' && (
                         <div className="flex flex-col gap-2 pt-0.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:pt-1">
