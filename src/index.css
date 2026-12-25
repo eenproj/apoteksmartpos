@@ -38,6 +38,15 @@
   }
 }
 
+@keyframes apotek-backdrop-out {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 @keyframes apotek-sheet-up {
   0% {
     opacity: 0.72;
@@ -46,6 +55,17 @@
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apotek-sheet-down {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0.55;
+    transform: translate3d(0, 100%, 0);
   }
 }
 
@@ -60,6 +80,17 @@
   }
 }
 
+@keyframes apotek-modal-out {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+}
+
 @layer utilities {
   .no-scrollbar {
     -ms-overflow-style: none;
@@ -71,7 +102,12 @@
   }
 
   .animate-sheet-backdrop {
-    animation: apotek-backdrop-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: apotek-backdrop-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .animate-sheet-backdrop-exit {
+    pointer-events: none;
+    animation: apotek-backdrop-out 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .animate-sheet-panel {
@@ -79,9 +115,19 @@
     animation: apotek-sheet-up 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
+  .animate-sheet-panel-exit {
+    will-change: transform, opacity;
+    pointer-events: none;
+    animation: apotek-sheet-down 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
   @media (min-width: 640px) {
     .animate-sheet-panel {
-      animation: apotek-modal-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation: apotek-modal-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .animate-sheet-panel-exit {
+      animation: apotek-modal-out 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
     }
   }
 
@@ -107,7 +153,9 @@
 
   @media (prefers-reduced-motion: reduce) {
     .animate-sheet-backdrop,
-    .animate-sheet-panel {
+    .animate-sheet-backdrop-exit,
+    .animate-sheet-panel,
+    .animate-sheet-panel-exit {
       animation: none;
     }
 

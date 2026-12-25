@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {KasirEtiketPrintModal} from '../components/kasir/KasirEtiketPrintModal';
 import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
+import {AnimatedDataSheet} from '../components/AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {formatDateID, formatNumberID, formatRupiah, todayInputDate} from '../services/security';
@@ -1183,14 +1184,15 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
         </div>
       </section>
 
-      {detailSale && (
+      <AnimatedDataSheet data={detailSale}>
+        {(detailSale, anim) => (
         <div
           onClick={() => setDetailSale(null)}
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-sheet-panel flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 sm:px-5 sm:py-4 dark:border-slate-800">
@@ -1394,16 +1396,18 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
             </div>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
 
-      {detailReturn && (
+      <AnimatedDataSheet data={detailReturn}>
+        {(detailReturn, anim) => (
         <div
           onClick={() => setDetailReturn(null)}
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-sheet-panel flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5 sm:px-5 sm:py-4 dark:border-slate-800">
@@ -1531,7 +1535,8 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
             </div>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
 
       <ReceiptPreviewModal
         receipt={previewReceipt}

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {InventoryRopSimulator} from './InventoryRopSimulator';
 import {ParetoAbcChart} from './ParetoAbcChart';
+import {AnimatedDataSheet} from './AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {
@@ -1383,9 +1384,10 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
       </section>
 
       {/* Modal Review & Kirim ke Rencana Pembelian */}
-      {planDraftModal && (
-        <div className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
-          <div className="animate-sheet-panel flex max-h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:max-h-[88vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+      <AnimatedDataSheet data={planDraftModal}>
+        {(planDraftModal, anim) => (
+        <div className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}>
+          <div className={`${anim.panelClass} flex max-h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:max-h-[88vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}>
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1558,14 +1560,16 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
             </div>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
 
       {/* Modal Edit Kebijakan Stok Per Produk */}
-      {policyModal && (
-        <div className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+      <AnimatedDataSheet data={policyModal}>
+        {(policyModal, anim) => (
+        <div className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}>
           <form
             onSubmit={saveSingleProductPolicy}
-            className="animate-sheet-panel max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -1719,7 +1723,8 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
             </div>
           </form>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
     </div>
   );
 };

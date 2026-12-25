@@ -20,6 +20,7 @@ import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {formatDateID, formatRupiah} from '../services/security';
 import type {Product, StockBatch} from '../types/apotek';
+import {useAnimatedSheetPresence} from './AnimatedSheet';
 import {PrintPortal} from './PrintPortal';
 
 export interface LabelPrintSeed {
@@ -200,6 +201,7 @@ export const BatchLabelPrintModal: React.FC<{
   onClose: () => void;
 }> = ({open, initialItems, title = 'Cetak Label QR Code & Barcode FEFO', onClose}) => {
   const {data, showToast} = useApotek();
+  const sheetAnim = useAnimatedSheetPresence(open);
 
   const savedPrefs = useMemo(() => {
     try {
@@ -580,7 +582,7 @@ export const BatchLabelPrintModal: React.FC<{
     }
   };
 
-  if (!open) return null;
+  if (!sheetAnim.mounted) return null;
 
   const renderLabelCard = (item: LabelQueueItem, forPrint: boolean, isLastPrintItem = false) => {
     const barcodeVal = buildBarcodeValue(item);
@@ -725,11 +727,11 @@ export const BatchLabelPrintModal: React.FC<{
   return (
     <>
       <div
-        className="animate-sheet-backdrop no-print fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+        className={`${sheetAnim.backdropClass} no-print fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
         role="dialog"
         aria-modal="true"
       >
-        <div className="animate-sheet-panel flex h-[96dvh] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[94vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div className={`${sheetAnim.panelClass} flex h-[96dvh] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[94vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}>
           {/* Header */}
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
             <div className="flex min-w-0 items-center gap-2.5">

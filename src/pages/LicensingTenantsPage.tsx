@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {AnimatedDataSheet, AnimatedSheet} from '../components/AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {
   DEFAULT_TENANT_FEATURE_CATALOG,
@@ -1362,7 +1363,8 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       )}
 
       {/* Bottom Sheet: Detail & Aksi Lisensi Penggunaan */}
-      {detailLicense && (() => {
+      <AnimatedDataSheet data={detailLicense}>
+        {(detailLicense, anim) => {
         const isMaster =
           String(
             detailLicense.LicenseType || (detailLicense.ParentLicenseID ? 'DELEGATED' : 'MASTER'),
@@ -1370,7 +1372,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         const isActive = String(detailLicense.Status || '').toUpperCase() === 'AKTIF';
         return (
           <div
-            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
             onClick={() => setDetailLicense(null)}
           >
             <div
@@ -1378,7 +1380,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
               aria-modal="true"
               aria-label="Detail lisensi penggunaan"
               onClick={(e) => e.stopPropagation()}
-              className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              className={`${anim.panelClass} flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
             >
               <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -1499,10 +1501,12 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             </div>
           </div>
         );
-      })()}
+        }}
+      </AnimatedDataSheet>
 
       {/* Bottom Sheet: Detail & Aksi Toko (Tenant) */}
-      {actionTenant && (() => {
+      <AnimatedDataSheet data={actionTenant}>
+        {(actionTenant, anim) => {
         const isActive = String(actionTenant.status || '').toUpperCase() === 'AKTIF';
         const isDefault = String(actionTenant.code || '').toUpperCase() === 'DEFAULT';
         const isCustomModules = String(actionTenant.moduleMode || 'ALL').toUpperCase() === 'CUSTOM';
@@ -1512,7 +1516,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         const totalCount = Number(actionTenant.totalFeaturesCount ?? 0);
         return (
           <div
-            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
             onClick={() => setActionTenant(null)}
           >
             <div
@@ -1520,7 +1524,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
               aria-modal="true"
               aria-label="Detail dan aksi toko"
               onClick={(e) => e.stopPropagation()}
-              className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              className={`${anim.panelClass} flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
             >
               <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -1647,18 +1651,20 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             </div>
           </div>
         );
-      })()}
+        }}
+      </AnimatedDataSheet>
 
       {/* License Create / Renew Modal */}
-      {licModalOpen && (
+      <AnimatedSheet open={licModalOpen}>
+        {(anim) => (
         <div
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           onClick={() => setLicModalOpen(false)}
         >
           <form
             onSubmit={handleSaveLicense}
             onClick={(e) => e.stopPropagation()}
-            className="animate-sheet-panel max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between">
@@ -1745,18 +1751,20 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             </div>
           </form>
         </div>
-      )}
+        )}
+      </AnimatedSheet>
 
       {/* Tenant Create Modal */}
-      {tenantModalOpen && (
+      <AnimatedSheet open={tenantModalOpen}>
+        {(anim) => (
         <div
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           onClick={() => setTenantModalOpen(false)}
         >
           <form
             onSubmit={handleCreateTenant}
             onClick={(e) => e.stopPropagation()}
-            className="animate-sheet-panel max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between">
@@ -1880,17 +1888,19 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             )}
           </form>
         </div>
-      )}
+        )}
+      </AnimatedSheet>
 
       {/* Tenant License Details Modal */}
-      {detailModalOpen && (
+      <AnimatedSheet open={detailModalOpen}>
+        {(anim) => (
         <div
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           onClick={() => setDetailModalOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-sheet-panel flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[85vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[85vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
@@ -2037,12 +2047,14 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             </div>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedSheet>
 
       {/* Tenant Module & Feature Management Modal */}
-      {modModalOpen && (
+      <AnimatedSheet open={modModalOpen}>
+        {(anim) => (
         <div
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           role="dialog"
           aria-modal="true"
           onClick={() => {
@@ -2051,7 +2063,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-sheet-panel flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex shrink-0 items-start justify-between gap-2 border-b border-slate-200 px-4 pt-2.5 pb-3 sm:gap-4 sm:px-6 sm:py-4 dark:border-slate-800">
@@ -2638,12 +2650,14 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             )}
           </div>
         </div>
-      )}
+        )}
+      </AnimatedSheet>
 
       {/* Delete Tenant Typed Confirmation Modal */}
-      {deleteTargetCode && (
+      <AnimatedDataSheet data={deleteTargetCode || null}>
+        {(deleteTargetCode, anim) => (
         <div
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           onClick={() => {
             if (!busy) setDeleteTargetCode('');
           }}
@@ -2651,7 +2665,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
           <form
             onSubmit={handleConfirmDeleteTenant}
             onClick={(e) => e.stopPropagation()}
-            className="animate-sheet-panel w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <h3 className="text-base font-bold text-rose-700 dark:text-rose-400">
@@ -2689,7 +2703,8 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             </div>
           </form>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
     </div>
   );
 };

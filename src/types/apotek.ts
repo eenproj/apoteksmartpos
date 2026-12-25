@@ -299,6 +299,10 @@ export interface OfflineSaleQueueItem {
   status: 'PENDING' | 'SYNCING' | 'SYNCED' | 'FAILED';
   createdAt: string;
   error?: string;
+  tenantScope?: string;
+  userId?: string;
+  lastAttemptAt?: string;
+  attempts?: number;
   payload: Record<string, unknown>;
   receipt: SaleReceipt;
 }

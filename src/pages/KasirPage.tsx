@@ -49,8 +49,10 @@ import {
 import {KasirShiftModal} from '../components/kasir/KasirShiftModal';
 import {KasirShortcutsHelpModal} from '../components/kasir/KasirShortcutsHelpModal';
 import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
+import {AnimatedDataSheet, AnimatedSheet} from '../components/AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
+import {isSafeNetworkOfflineError} from '../services/offlineQueue';
 import {createBarcodeDetector, openCameraMediaStream} from '../services/barcodeScanner';
 import {
   buildFefoBatchMap,
@@ -1400,14 +1402,20 @@ export const KasirPage: React.FC = () => {
       }
     };
 
-    if (!isOnline) {
-      enqueueOfflineSale({
+    const saveSaleToOfflineQueue = (): boolean => {
+      const offlinePayload = {
+        ...payload,
+        // Keep stable noStruk alongside idempotencyKey for double-layer backend dedupe
+        noStruk: clientNoStruk || fallbackNo,
+      };
+      const saved = enqueueOfflineSale({
         id: fallbackNo,
         status: 'PENDING',
         createdAt: new Date().toISOString(),
-        payload,
-        receipt: {...receiptBase, offlinePending: true},
+        payload: offlinePayload,
+        receipt: {...receiptBase, noStruk: offlinePayload.noStruk, offlinePending: true},
       });
+      if (!saved) return false;
       setCashModalOpen(false);
       setCart([]);
       setNoStruk('');
@@ -1418,12 +1426,21 @@ export const KasirPage: React.FC = () => {
       } catch {
         // Ignore
       }
-      const offlineReceipt: SaleReceipt = {...receiptBase, offlinePending: true};
+      const offlineReceipt: SaleReceipt = {
+        ...receiptBase,
+        noStruk: offlinePayload.noStruk,
+        offlinePending: true,
+      };
       applyShiftLocalBump(offlineReceipt.total, method);
       openPostCheckoutFlow(offlineReceipt);
       if (receiptPrefs.autoPrintThermal && printerState.connected) {
         void printReceiptThermal(offlineReceipt);
       }
+      return true;
+    };
+
+    if (!isOnline) {
+      saveSaleToOfflineQueue();
       return;
     }
 
@@ -1558,6 +1575,11 @@ export const KasirPage: React.FC = () => {
         setCashModalOpen(false);
         setExpiredIssues(issues);
         return;
+      }
+      if (isSafeNetworkOfflineError(err)) {
+        if (saveSaleToOfflineQueue()) {
+          return;
+        }
       }
       showToast(err instanceof Error ? err.message : 'Gagal memproses penjualan.', 'error');
     } finally {
@@ -1989,14 +2011,15 @@ export const KasirPage: React.FC = () => {
           </div>
         </section>
 
-        {detailGroup && (
+        <AnimatedDataSheet data={detailGroup}>
+          {(detailGroup, anim) => (
           <div
             onClick={() => setDetailGroup(null)}
-            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="animate-sheet-panel max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+              className={`${anim.panelClass} max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
             >
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
@@ -2061,7 +2084,8 @@ export const KasirPage: React.FC = () => {
               </div>
             </div>
           </div>
-        )}
+          )}
+        </AnimatedDataSheet>
         <ReceiptPreviewModal receipt={activeReceipt} onClose={() => setActiveReceipt(null)} />
       </div>
     );
@@ -2557,7 +2581,8 @@ export const KasirPage: React.FC = () => {
             )}
 
             {/* Mobile bottom-sheet quick category picker */}
-            {catPickerOpen && (
+            <AnimatedSheet open={catPickerOpen}>
+              {(anim) => (
               <div
                 role="dialog"
                 aria-modal="true"
@@ -2566,11 +2591,11 @@ export const KasirPage: React.FC = () => {
                   setCatPickerOpen(false);
                   setCatPickerQuery('');
                 }}
-                className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end bg-slate-900/45 sm:hidden"
+                className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end bg-slate-900/45 sm:hidden`}
               >
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="animate-sheet-panel flex max-h-[72vh] w-full flex-col rounded-t-2xl border-t border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+                  className={`${anim.panelClass} flex max-h-[72vh] w-full flex-col rounded-t-2xl border-t border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900`}
                 >
                   <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
                   <div className="flex items-center justify-between gap-2">
@@ -2634,7 +2659,8 @@ export const KasirPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-            )}
+              )}
+            </AnimatedSheet>
 
             {/* Mobile & Tablet Card View (always active in compactMode, or < lg in standard mode) */}
             <div

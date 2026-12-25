@@ -46,6 +46,7 @@ import {
   type StockOpnameRecord,
 } from '../types/apotek';
 import {OpnameBeritaAcaraModal, type OpnameBeritaAcaraPayload} from './OpnameBeritaAcaraModal';
+import {AnimatedSheet} from './AnimatedSheet';
 
 const OPNAME_MULTISCAN_KEY = 'apotek_opname_multiscan_v1';
 const OPNAME_SCAN_MODE_KEY = 'apotek_opname_scan_mode_v2';
@@ -3597,14 +3598,15 @@ export const StockOpnameModule: React.FC = () => {
       )}
 
       {/* PRE-COMMIT DISCREPANCY REVIEW MODAL */}
-      {reviewOpen && (
+      <AnimatedSheet open={reviewOpen}>
+        {(anim) => (
         <div
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           role="dialog"
           aria-modal="true"
           aria-label="Konfirmasi dan Ringkasan Selisih Opname"
         >
-          <div className="animate-sheet-panel flex max-h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+          <div className={`${anim.panelClass} flex max-h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}>
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -3754,17 +3756,19 @@ export const StockOpnameModule: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedSheet>
 
       {/* ADD NEW BATCH MODAL */}
-      {addBatchOpen && (
+      <AnimatedSheet open={addBatchOpen}>
+        {(anim) => (
         <div
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           role="dialog"
           aria-modal="true"
           aria-label="Tambah Batch Fisik Baru ke Kertas Kerja"
         >
-          <div className="animate-sheet-panel max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className={`${anim.panelClass} max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}>
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Tambah Batch Fisik Baru
@@ -3868,17 +3872,19 @@ export const StockOpnameModule: React.FC = () => {
             </form>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedSheet>
 
       {/* CAMERA BARCODE SCANNER MODAL */}
-      {cameraOpen && (
+      <AnimatedSheet open={cameraOpen}>
+        {(anim) => (
         <div
-          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/75 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           role="dialog"
           aria-modal="true"
           aria-label="Pemindai Barcode Stok Opname"
         >
-          <div className="animate-sheet-panel flex max-h-[96dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[92vh] sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900">
+          <div className={`${anim.panelClass} flex max-h-[96dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[92vh] sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}>
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300">
@@ -4083,7 +4089,8 @@ export const StockOpnameModule: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedSheet>
 
       {/* MOBILE STICKY ONE-HANDED ACTION DOCK */}
       {activeTab === 'worksheet' && (

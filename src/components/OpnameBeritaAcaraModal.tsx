@@ -5,6 +5,7 @@ import {downloadOpnamePdf, shareOpnamePdf} from '../services/opnamePdf';
 import {formatDateID, formatNumberID, formatRupiah, sanitizeImageSrc} from '../services/security';
 import type {StockOpnameRecord} from '../types/apotek';
 import {PrintPortal} from './PrintPortal';
+import {useAnimatedSheetPresence} from './AnimatedSheet';
 
 export interface OpnameBeritaAcaraPayload {
   title: string;
@@ -21,13 +22,17 @@ export const OpnameBeritaAcaraModal: React.FC<{
   const {data, showToast} = useApotek();
   const [onlyDiscrepancies, setOnlyDiscrepancies] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const lastPayloadRef = React.useRef<OpnameBeritaAcaraPayload | null>(null);
+  if (payload) lastPayloadRef.current = payload;
+  const activePayload = payload || lastPayloadRef.current;
+  const sheetAnim = useAnimatedSheetPresence(Boolean(payload));
 
   const visibleRows = useMemo(() => {
-    if (!payload) return [];
+    if (!activePayload) return [];
     return onlyDiscrepancies
-      ? payload.rows.filter((r) => Number(r.Penyesuaian || 0) !== 0)
-      : payload.rows;
-  }, [payload, onlyDiscrepancies]);
+      ? activePayload.rows.filter((r) => Number(r.Penyesuaian || 0) !== 0)
+      : activePayload.rows;
+  }, [activePayload, onlyDiscrepancies]);
 
   const totals = useMemo(() => {
     let matchCount = 0;
@@ -75,7 +80,8 @@ export const OpnameBeritaAcaraModal: React.FC<{
     };
   }, [visibleRows]);
 
-  if (!payload) return null;
+  if (!sheetAnim.mounted || !activePayload) return null;
+  const displayPayload = activePayload;
 
   const apotek = data?.apotek;
   const logoSrc = sanitizeImageSrc(apotek?.logoData);
@@ -108,13 +114,13 @@ export const OpnameBeritaAcaraModal: React.FC<{
             Berita Acara Stok Opname
           </div>
           <div className="mt-0.5 font-mono text-xs font-bold text-slate-700">
-            {payload.noOpname || 'REKAP PERIODE'}
+            {displayPayload.noOpname || 'REKAP PERIODE'}
           </div>
           <div className="mt-0.5 text-[11px] text-slate-600">
-            Tanggal: <span className="font-mono font-semibold">{formatDateID(payload.tanggal)}</span>
+            Tanggal: <span className="font-mono font-semibold">{formatDateID(displayPayload.tanggal)}</span>
           </div>
-          {payload.petugas && (
-            <div className="text-[11px] text-slate-600">Petugas: {payload.petugas}</div>
+          {displayPayload.petugas && (
+            <div className="text-[11px] text-slate-600">Petugas: {displayPayload.petugas}</div>
           )}
         </div>
       </div>
@@ -246,7 +252,7 @@ export const OpnameBeritaAcaraModal: React.FC<{
         <div>
           <p className="text-slate-600">Petugas Pelaksana Opname,</p>
           <div className="mt-12 border-t border-slate-400 pt-1 font-semibold text-slate-900">
-            {payload.petugas || '______________________'}
+            {displayPayload.petugas || '______________________'}
           </div>
         </div>
         <div>
@@ -265,21 +271,21 @@ export const OpnameBeritaAcaraModal: React.FC<{
   return (
     <>
       <div
-        className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4 print:hidden"
+        className={`${sheetAnim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4 print:hidden`}
         role="dialog"
         aria-modal="true"
         aria-label="Pratinjau Berita Acara Stok Opname"
       >
-        <div className="animate-sheet-panel flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900">
+        <div className={`${sheetAnim.panelClass} flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}>
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 px-4 py-3 sm:gap-3 sm:px-5 sm:py-3.5 dark:border-slate-800">
             <div className="flex items-center gap-2.5">
               <FileText className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  {payload.title}
+                  {displayPayload.title}
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {payload.noOpname || 'Rekap Dokumen'} · {visibleRows.length} baris ditampilkan
+                  {displayPayload.noOpname || 'Rekap Dokumen'} · {visibleRows.length} baris ditampilkan
                 </p>
               </div>
             </div>
@@ -300,12 +306,12 @@ export const OpnameBeritaAcaraModal: React.FC<{
                 onClick={() => {
                   try {
                     const filename = downloadOpnamePdf({
-                      title: payload.title,
-                      noOpname: payload.noOpname,
-                      tanggal: payload.tanggal,
-                      petugas: payload.petugas,
+                      title: displayPayload.title,
+                      noOpname: displayPayload.noOpname,
+                      tanggal: displayPayload.tanggal,
+                      petugas: displayPayload.petugas,
                       apotek,
-                      rows: payload.rows,
+                      rows: displayPayload.rows,
                       onlyDiscrepancies,
                     });
                     showToast(`PDF "${filename}" berhasil diunduh.`);
@@ -328,12 +334,12 @@ export const OpnameBeritaAcaraModal: React.FC<{
                   setPdfBusy(true);
                   try {
                     const res = await shareOpnamePdf({
-                      title: payload.title,
-                      noOpname: payload.noOpname,
-                      tanggal: payload.tanggal,
-                      petugas: payload.petugas,
+                      title: displayPayload.title,
+                      noOpname: displayPayload.noOpname,
+                      tanggal: displayPayload.tanggal,
+                      petugas: displayPayload.petugas,
                       apotek,
-                      rows: payload.rows,
+                      rows: displayPayload.rows,
                       onlyDiscrepancies,
                     });
                     showToast(res.message, res.mode === 'shared' ? 'success' : 'info');

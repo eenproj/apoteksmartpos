@@ -595,6 +595,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     );
                     const isFailed = item.status === 'FAILED';
                     const isSynced = item.status === 'SYNCED';
+                    const isSyncingItem = item.status === 'SYNCING';
                     return (
                       <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
                         <td className="px-4 py-2.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
@@ -606,6 +607,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             {paymentLabel}
+                            {item.attempts ? ` · ${item.attempts}x coba` : ''}
                           </div>
                         </td>
                         <td className="px-4 py-2.5 text-right font-mono tabular-nums">
@@ -621,7 +623,9 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                                 ? 'text-emerald-700 dark:text-emerald-400'
                                 : isFailed
                                   ? 'text-rose-700 dark:text-rose-400'
-                                  : 'text-amber-700 dark:text-amber-400'
+                                  : isSyncingItem
+                                    ? 'text-cyan-700 dark:text-cyan-400'
+                                    : 'text-amber-700 dark:text-amber-400'
                             }`}
                           >
                             {isSynced ? (
@@ -629,13 +633,18 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                             ) : isFailed ? (
                               <XCircle className="h-3.5 w-3.5" />
                             ) : (
-                              <RefreshCw className="h-3.5 w-3.5" />
+                              <RefreshCw className={`h-3.5 w-3.5 ${isSyncingItem ? 'animate-spin' : ''}`} />
                             )}
                             <span>{item.status}</span>
                           </span>
                         </td>
                         <td className="max-w-xs truncate px-4 py-2.5 text-slate-500 dark:text-slate-400">
-                          {item.error || (isSynced ? 'Berhasil dikirim ke backend' : 'Menunggu koneksi')}
+                          {item.error ||
+                            (isSynced
+                              ? 'Berhasil dikirim ke backend'
+                              : isSyncingItem
+                                ? 'Sedang mengirim ke server...'
+                                : 'Menunggu koneksi')}
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           {canPwaQueueActions ? (

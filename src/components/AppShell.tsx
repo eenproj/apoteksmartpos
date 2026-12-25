@@ -277,7 +277,10 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   );
 
   const pendingOffline = useMemo(
-    () => offlineQueue.filter((x) => x.status === 'PENDING' || x.status === 'FAILED').length,
+    () =>
+      offlineQueue.filter(
+        (x) => x.status === 'PENDING' || x.status === 'SYNCING' || x.status === 'FAILED',
+      ).length,
     [offlineQueue],
   );
 

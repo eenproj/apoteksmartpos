@@ -20,6 +20,7 @@ import {BatchLabelPrintModal, type LabelPrintSeed} from '../components/BatchLabe
 import {InventoryControlPanel} from '../components/InventoryControlPanel';
 import {StockMutationSummaryPanel} from '../components/StockMutationSummaryPanel';
 import {StockOpnameModule} from '../components/StockOpnameModule';
+import {AnimatedDataSheet} from '../components/AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {exportRowsToCsv, formatDateID, formatRupiah, todayInputDate} from '../services/security';
@@ -1236,11 +1237,12 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         </>
       )}
 
-      {locModal && (
-        <div className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+      <AnimatedDataSheet data={locModal}>
+        {(locModal, anim) => (
+        <div className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}>
           <form
             onSubmit={saveLocation}
-            className="animate-sheet-panel w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold">Atur Lokasi Batch</h3>
@@ -1279,13 +1281,15 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             </div>
           </form>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
 
-      {quickOpModal && (
-        <div className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+      <AnimatedDataSheet data={quickOpModal}>
+        {(quickOpModal, anim) => (
+        <div className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}>
           <form
             onSubmit={submitQuickOpname}
-            className="animate-sheet-panel max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className={`${anim.panelClass} max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <h3 className="text-sm font-bold">Opname Cepat · {quickOpModal.NamaProduk}</h3>
@@ -1400,7 +1404,8 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             </div>
           </form>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
 
       <BatchLabelPrintModal
         open={Boolean(labelModalSeeds)}
