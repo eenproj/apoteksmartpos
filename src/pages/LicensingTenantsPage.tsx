@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Check,
+  ChevronRight,
   Copy,
   Eye,
   EyeOff,
@@ -90,6 +91,10 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
   // Tenant Delete Confirmation Modal (requires typing Tenant Code)
   const [deleteTargetCode, setDeleteTargetCode] = useState('');
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+
+  // Mobile Bottom Sheet Detail / Action State
+  const [detailLicense, setDetailLicense] = useState<LicenseRecord | null>(null);
+  const [actionTenant, setActionTenant] = useState<TenantRecord | null>(null);
 
   // Tenant Module & Feature Access Modal
   const [modModalOpen, setModModalOpen] = useState(false);
@@ -514,9 +519,9 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       </div>
 
       {mode === 'licenses' ? (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+            <div className="min-w-0">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
                 Daftar Lisensi Penggunaan
               </h2>
@@ -527,25 +532,95 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             <button
               type="button"
               onClick={() => openCreateLicense()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-800"
+              className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto sm:py-2.5"
             >
-              <Plus className="h-4 w-4" />
-              <span>Tambah / Perpanjang Lisensi</span>
+              <Plus className="h-4 w-4 shrink-0" />
+              <span className="sm:hidden">Tambah / Perpanjang</span>
+              <span className="hidden sm:inline">Tambah / Perpanjang Lisensi</span>
             </button>
           </div>
 
-          <div className="relative mt-4">
+          <div className="relative mt-3 sm:mt-4">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari email, tipe (Master/Delegated), pembuat, tanggal, atau status..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-xs outline-none focus:border-cyan-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800"
+              placeholder="Cari email, tipe, pembuat, atau status..."
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-4 pl-10 text-xs outline-none focus:border-cyan-600 focus:bg-white sm:min-h-0 sm:py-2.5 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+          {/* Mobile Cards: Lisensi Penggunaan */}
+          <div className="mt-3 space-y-2 md:hidden">
+            {!(loading && licenses.length === 0) && filteredLicenses.length > 0 && (
+              <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="font-semibold">Lisensi ({filteredLicenses.length})</span>
+                <span>Ketuk kartu untuk detail</span>
+              </div>
+            )}
+            {loading && licenses.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-400 dark:border-slate-700">
+                Memuat daftar lisensi...
+              </div>
+            ) : filteredLicenses.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-400 dark:border-slate-700">
+                Tidak ada data lisensi yang cocok.
+              </div>
+            ) : (
+              filteredLicenses.map((x) => {
+                const isMaster =
+                  String(x.LicenseType || (x.ParentLicenseID ? 'DELEGATED' : 'MASTER')).toUpperCase() !==
+                  'DELEGATED';
+                const isActive = String(x.Status || '').toUpperCase() === 'AKTIF';
+                return (
+                  <button
+                    type="button"
+                    key={x.LicenseID}
+                    onClick={() => setDetailLicense(x)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left text-xs transition active:scale-[0.99] active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/40 dark:active:bg-slate-800"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold break-all text-slate-900 dark:text-white">
+                          {x.Email}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              isMaster
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300'
+                            }`}
+                          >
+                            {isMaster ? 'Master' : 'Delegated'}
+                          </span>
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              isActive
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            }`}
+                          >
+                            {x.Status || 'AKTIF'}
+                          </span>
+                        </div>
+                      </div>
+                      <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-400" />
+                    </div>
+                    <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-1.5 text-[11px] text-slate-600 dark:border-slate-700/70 dark:text-slate-300">
+                      <span className="font-mono tabular-nums">{x.DurationDays} hari</span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        s.d. {formatShortDate(x.ExpiryDate)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
             <table className="w-full min-w-[780px] text-left text-xs">
               <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800/70">
                 <tr>
@@ -661,9 +736,9 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
           </div>
         </section>
       ) : (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+            <div className="min-w-0">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
                 Daftar Toko Terdaftar (Multi-Tenant)
               </h2>
@@ -675,25 +750,97 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             <button
               type="button"
               onClick={openCreateTenant}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-800"
+              className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto sm:py-2.5"
             >
-              <Store className="h-4 w-4" />
+              <Store className="h-4 w-4 shrink-0" />
               <span>Daftarkan Toko Baru</span>
             </button>
           </div>
 
-          <div className="relative mt-4">
+          <div className="relative mt-3 sm:mt-4">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari kode toko, nama toko, email admin, atau status..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-xs outline-none focus:border-cyan-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800"
+              placeholder="Cari kode toko, nama toko, email admin..."
+              className="min-h-[40px] w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-4 pl-10 text-xs outline-none focus:border-cyan-600 focus:bg-white sm:min-h-0 sm:py-2.5 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+          {/* Mobile Cards: Daftar Toko Terdaftar */}
+          <div className="mt-3 space-y-2 md:hidden">
+            {!(loading && tenants.length === 0) && filteredTenants.length > 0 && (
+              <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="font-semibold">Toko ({filteredTenants.length})</span>
+                <span>Ketuk kartu untuk detail</span>
+              </div>
+            )}
+            {loading && tenants.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-400 dark:border-slate-700">
+                Memuat daftar toko...
+              </div>
+            ) : filteredTenants.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-400 dark:border-slate-700">
+                Tidak ada toko yang cocok.
+              </div>
+            ) : (
+              filteredTenants.map((t) => {
+                const isActive = String(t.status || '').toUpperCase() === 'AKTIF';
+                const isCustomModules = String(t.moduleMode || 'ALL').toUpperCase() === 'CUSTOM';
+                const enabledCount = Number(t.enabledFeaturesCount ?? t.totalFeaturesCount ?? 0);
+                const totalCount = Number(t.totalFeaturesCount ?? 0);
+                return (
+                  <button
+                    type="button"
+                    key={t.code}
+                    onClick={() => setActionTenant(t)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left text-xs transition active:scale-[0.99] active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/40 dark:active:bg-slate-800"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-bold break-words text-slate-900 dark:text-white">
+                            {t.name}
+                          </span>
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              isActive
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            }`}
+                          >
+                            {t.status}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                          <span className="font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                            {t.code}
+                          </span>
+                          {t.adminEmail ? ` · ${t.adminEmail}` : ''}
+                        </div>
+                      </div>
+                      <ChevronRight className="mt-1.5 h-4 w-4 shrink-0 text-slate-400" />
+                    </div>
+                    <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-1.5 text-[11px] tabular-nums dark:border-slate-700/70">
+                      <span className="text-slate-500">Modul &amp; Fitur</span>
+                      {isCustomModules ? (
+                        <span className="font-semibold text-amber-700 dark:text-amber-300">
+                          Kustom · {enabledCount}/{totalCount || '-'}
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                          Semua{totalCount > 0 ? ` (${totalCount}/${totalCount})` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
             <table className="w-full min-w-[780px] text-left text-xs">
               <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800/70">
                 <tr>
@@ -816,13 +963,306 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         </section>
       )}
 
+      {/* Bottom Sheet: Detail & Aksi Lisensi Penggunaan */}
+      {detailLicense && (() => {
+        const isMaster =
+          String(
+            detailLicense.LicenseType || (detailLicense.ParentLicenseID ? 'DELEGATED' : 'MASTER'),
+          ).toUpperCase() !== 'DELEGATED';
+        const isActive = String(detailLicense.Status || '').toUpperCase() === 'AKTIF';
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setDetailLicense(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Detail lisensi penggunaan"
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                    Detail Lisensi · {isMaster ? 'Master' : 'Delegated'}
+                  </div>
+                  <h3 className="mt-0.5 text-sm font-bold break-all text-slate-900 sm:text-base dark:text-white">
+                    {detailLicense.Email}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailLicense(null)}
+                  aria-label="Tutup detail lisensi"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 overflow-y-auto px-4 py-3 text-xs sm:px-5">
+                <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-slate-50/70 dark:divide-slate-700/70 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-slate-500">Status</span>
+                    <span className={`font-bold ${isActive ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {detailLicense.Status || 'AKTIF'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-slate-500">Tipe Lisensi</span>
+                    <span className="font-semibold">{isMaster ? 'Master' : 'Delegated'}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-slate-500">Mulai Berlaku</span>
+                    <span className="font-mono tabular-nums">
+                      {formatShortDate(detailLicense.StartDate)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-slate-500">Durasi</span>
+                    <span className="font-mono tabular-nums">{detailLicense.DurationDays} hari</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-slate-500">Berakhir</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {formatShortDate(detailLicense.ExpiryDate)}
+                    </span>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 px-3 py-2">
+                    <span className="shrink-0 text-slate-500">Pembuat</span>
+                    <span className="min-w-0 text-right break-all">
+                      {detailLicense.CreatedBy || '-'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={busy || !isMaster}
+                    onClick={() => {
+                      const target = detailLicense;
+                      setDetailLicense(null);
+                      openCreateLicense(target.Email, target.LicenseID);
+                    }}
+                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-40"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>
+                      {isMaster ? 'Perpanjang Lisensi' : 'Mengikuti Masa Berlaku Master'}
+                    </span>
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const target = detailLicense;
+                        setDetailLicense(null);
+                        void handleToggleLicenseStatus(target);
+                      }}
+                      className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-40 ${
+                        isActive
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300'
+                          : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                      }`}
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                      <span>{isActive ? 'Nonaktifkan' : 'Aktifkan'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const target = detailLicense;
+                        setDetailLicense(null);
+                        void handleDeleteLicense(target);
+                      }}
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-40 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setDetailLicense(null)}
+                  className="min-h-[40px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 sm:min-h-0 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Bottom Sheet: Detail & Aksi Toko (Tenant) */}
+      {actionTenant && (() => {
+        const isActive = String(actionTenant.status || '').toUpperCase() === 'AKTIF';
+        const isDefault = String(actionTenant.code || '').toUpperCase() === 'DEFAULT';
+        const isCustomModules = String(actionTenant.moduleMode || 'ALL').toUpperCase() === 'CUSTOM';
+        const enabledCount = Number(
+          actionTenant.enabledFeaturesCount ?? actionTenant.totalFeaturesCount ?? 0,
+        );
+        const totalCount = Number(actionTenant.totalFeaturesCount ?? 0);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setActionTenant(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Detail dan aksi toko"
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                    Toko · {actionTenant.code}
+                  </div>
+                  <h3 className="mt-0.5 text-sm font-bold break-words text-slate-900 sm:text-base dark:text-white">
+                    {actionTenant.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActionTenant(null)}
+                  aria-label="Tutup detail toko"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 overflow-y-auto px-4 py-3 text-xs sm:px-5">
+                <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-slate-50/70 dark:divide-slate-700/70 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-slate-500">Kode Toko</span>
+                    <span className="font-mono font-bold">{actionTenant.code}</span>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 px-3 py-2">
+                    <span className="shrink-0 text-slate-500">Email Admin</span>
+                    <span className="min-w-0 text-right break-all">
+                      {actionTenant.adminEmail || '-'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-slate-500">Modul &amp; Fitur</span>
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        isCustomModules ? 'text-amber-700 dark:text-amber-300' : ''
+                      }`}
+                    >
+                      {isCustomModules
+                        ? `Kustom · ${enabledCount}/${totalCount || '-'}`
+                        : `Semua${totalCount > 0 ? ` (${totalCount}/${totalCount})` : ''}`}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="text-slate-500">Status</span>
+                    <span className={`font-bold ${isActive ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {actionTenant.status}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = actionTenant;
+                      setActionTenant(null);
+                      void openTenantModulesModal(target);
+                    }}
+                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>Kelola Modul &amp; Fitur Tenant</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = actionTenant.code;
+                      setActionTenant(null);
+                      void handleShowTenantDetails(code);
+                    }}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    <Info className="h-3.5 w-3.5" />
+                    <span>Detail Lisensi Toko</span>
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || (isDefault && isActive)}
+                      onClick={() => {
+                        const target = actionTenant;
+                        setActionTenant(null);
+                        void handleToggleTenantStatus(target);
+                      }}
+                      className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold disabled:opacity-40 ${
+                        isActive
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300'
+                          : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                      }`}
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                      <span>{isActive ? 'Nonaktifkan' : 'Aktifkan'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || isDefault || isActive}
+                      onClick={() => {
+                        const code = actionTenant.code;
+                        setActionTenant(null);
+                        setDeleteTargetCode(code);
+                        setDeleteConfirmInput('');
+                      }}
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 disabled:opacity-40 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus Toko</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setActionTenant(null)}
+                  className="min-h-[40px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 sm:min-h-0 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* License Create / Renew Modal */}
       {licModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => setLicModalOpen(false)}
+        >
           <form
             onSubmit={handleSaveLicense}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
           >
+            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 {licEditId ? 'Perpanjang Lisensi Master' : 'Tambah / Perpanjang Lisensi'}
@@ -911,11 +1351,16 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
 
       {/* Tenant Create Modal */}
       {tenantModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => setTenantModalOpen(false)}
+        >
           <form
             onSubmit={handleCreateTenant}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
           >
+            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 Daftarkan Toko Baru
@@ -1041,11 +1486,18 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
 
       {/* Tenant License Details Modal */}
       {detailModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => setDetailModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[85vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">
                   Detail Lisensi Toko
                 </h3>
                 {tenantDetail && (
@@ -1062,7 +1514,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+            <div className="flex-1 space-y-4 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs sm:p-5">
               {detailLoading ? (
                 <div className="py-10 text-center text-slate-400">Memuat detail lisensi toko...</div>
               ) : detailError ? (
@@ -1071,8 +1523,8 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 </div>
               ) : tenantDetail ? (
                 <>
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
+                    <div className="col-span-2 rounded-xl bg-slate-50 p-3 sm:col-span-1 dark:bg-slate-800/60">
                       <div className="text-slate-500">Sisa Masa Aktif Terdekat</div>
                       <div className="mt-1 text-base font-bold text-slate-900 dark:text-white">
                         {tenantDetail.daysRemaining === null
@@ -1195,9 +1647,16 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
+          onClick={() => {
+            if (!modSaving) setModModalOpen(false);
+          }}
         >
-          <div className="flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4 dark:border-slate-800">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="flex shrink-0 items-start justify-between gap-2 border-b border-slate-200 px-4 pt-2.5 pb-3 sm:gap-4 sm:px-6 sm:py-4 dark:border-slate-800">
               <div className="min-w-0">
                 <h3 className="truncate text-sm font-bold text-slate-900 sm:text-base dark:text-white">
                   Manajemen Modul &amp; Fitur Tenant

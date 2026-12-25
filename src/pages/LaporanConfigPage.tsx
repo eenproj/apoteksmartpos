@@ -150,6 +150,8 @@ export const LaporanConfigPage: React.FC<{
   const [retentionDays, setRetentionDays] = useState(90);
   const [backupFiles, setBackupFiles] = useState<AuditBackupFileRow[]>([]);
   const [retentionBusy, setRetentionBusy] = useState(false);
+  const [detailAuditLog, setDetailAuditLog] = useState<Record<string, unknown> | null>(null);
+  const [detailAuditBackup, setDetailAuditBackup] = useState<AuditBackupFileRow | null>(null);
   const restoreAuditRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1992,18 +1994,26 @@ export const LaporanConfigPage: React.FC<{
           {isOwner && (
             <button
               type="button"
-              onClick={async () => {
-                try {
-                  await apotekApi.call('reconcileTransactionIntegrity');
-                  showToast('Rekonsiliasi integritas transaksi berhasil dijalankan.');
-                  void loadAuditAll();
-                } catch (err) {
-                  showToast(
-                    err instanceof Error ? err.message : 'Gagal menjalankan rekonsiliasi.',
-                    'error',
-                  );
-                }
-              }}
+              onClick={() =>
+                setConfirmSheet({
+                  title: 'Rekonsiliasi Integritas Transaksi',
+                  message:
+                    'Jalankan pemeriksaan dan rekonsiliasi integritas transaksi pada database saat ini?',
+                  confirmLabel: 'Ya, Jalankan',
+                  onConfirm: async () => {
+                    try {
+                      await apotekApi.call('reconcileTransactionIntegrity');
+                      showToast('Rekonsiliasi integritas transaksi berhasil dijalankan.');
+                      void loadAuditAll();
+                    } catch (err) {
+                      showToast(
+                        err instanceof Error ? err.message : 'Gagal menjalankan rekonsiliasi.',
+                        'error',
+                      );
+                    }
+                  },
+                })
+              }
               className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 sm:min-h-0 sm:w-auto dark:border-cyan-500 dark:text-cyan-400"
             >
               <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
@@ -2014,18 +2024,18 @@ export const LaporanConfigPage: React.FC<{
 
         {auditTab === 'logs' || !canAuditRetention ? (
           <>
-            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:mt-4 sm:grid-cols-3 sm:gap-2.5">
               <input
                 type="search"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
                 placeholder="Cari kata kunci log..."
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                className="col-span-2 min-h-[38px] rounded-xl border border-slate-300 px-3 py-2 text-xs sm:col-span-1 sm:min-h-0 dark:border-slate-700 dark:bg-slate-800"
               />
               <select
                 value={auditUserFilter}
                 onChange={(e) => setAuditUserFilter(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                className="min-h-[38px] w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:min-h-0 sm:px-3 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Semua Pengguna</option>
                 {uniqueUsers.map((u) => (
@@ -2037,7 +2047,7 @@ export const LaporanConfigPage: React.FC<{
               <select
                 value={auditActionFilter}
                 onChange={(e) => setAuditActionFilter(e.target.value)}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                className="min-h-[38px] w-full min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:min-h-0 sm:px-3 dark:border-slate-700 dark:bg-slate-800"
               >
                 <option value="">Semua Aksi</option>
                 {uniqueActions.map((a) => (
@@ -2048,6 +2058,14 @@ export const LaporanConfigPage: React.FC<{
               </select>
             </div>
             <div className="mt-3 space-y-2 md:hidden">
+              {!auditLoading && filteredAudit.length > 0 && (
+                <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold">
+                    Aktivitas ({formatNumberID(filteredAudit.length)})
+                  </span>
+                  <span>Ketuk kartu untuk detail</span>
+                </div>
+              )}
               {auditLoading ? (
                 <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
                   Memuat audit log...
@@ -2058,27 +2076,36 @@ export const LaporanConfigPage: React.FC<{
                 </div>
               ) : (
                 filteredAudit.slice(0, 120).map((row, idx) => (
-                  <div
+                  <button
+                    type="button"
                     key={idx}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                    onClick={() => setDetailAuditLog(row)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left text-xs transition active:scale-[0.99] active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/40 dark:active:bg-slate-800"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span className="min-w-0 font-semibold break-words text-slate-900 dark:text-white">
-                        {String(row.Username || row.User || row.Email || '-')}
-                      </span>
-                      <span className="shrink-0 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
-                        {String(row.Aksi || row.Action || '-')}
-                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-bold break-words text-slate-900 dark:text-white">
+                            {String(row.Username || row.User || row.Email || '-')}
+                          </span>
+                          <span className="rounded-md bg-cyan-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300">
+                            {String(row.Aksi || row.Action || '-')}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[10px] text-slate-500">
+                          <span className="font-mono">
+                            {String(row.Timestamp || row.Waktu || '-')}
+                          </span>
+                          <span>·</span>
+                          <span className="font-mono">{String(row.Modul || '-')}</span>
+                        </div>
+                      </div>
+                      <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-400" />
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500">
-                      <span className="font-mono">{String(row.Timestamp || row.Waktu || '-')}</span>
-                      <span>·</span>
-                      <span className="font-mono">{String(row.Modul || '-')}</span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-relaxed break-words text-slate-600 dark:text-slate-300">
+                    <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed break-words text-slate-600 dark:text-slate-300">
                       {String(row.Detail || row.Keterangan || '-')}
                     </p>
-                  </div>
+                  </button>
                 ))
               )}
             </div>
@@ -2267,49 +2294,44 @@ export const LaporanConfigPage: React.FC<{
             </div>
 
             <div className="space-y-2 md:hidden">
+              {backupFiles.length > 0 && (
+                <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold">File Cadangan ({backupFiles.length})</span>
+                  <span>Ketuk kartu untuk aksi</span>
+                </div>
+              )}
               {backupFiles.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 py-6 text-center text-xs text-slate-500 dark:border-slate-700">
                   Belum ada file cadangan Audit Log di Google Drive.
                 </div>
               ) : (
                 backupFiles.map((bf) => (
-                  <div
+                  <button
+                    type="button"
                     key={bf.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                    onClick={() => setDetailAuditBackup(bf)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left text-xs transition active:scale-[0.99] active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/40 dark:active:bg-slate-800"
                   >
-                    <div className="font-mono text-[11px] font-semibold break-all text-slate-900 dark:text-white">
-                      {bf.name}
-                    </div>
-                    <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-slate-500">
-                      <span>{bf.created || '-'}</span>
-                      <span>·</span>
-                      <span className="font-mono">{bf.size || '-'}</span>
-                      {bf.type && (
-                        <>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="line-clamp-2 font-mono text-[11px] font-semibold break-all text-slate-900 dark:text-white">
+                          {bf.name}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-slate-500">
+                          <span>{bf.created || '-'}</span>
                           <span>·</span>
-                          <span>{bf.type}</span>
-                        </>
-                      )}
+                          <span className="font-mono">{bf.size || '-'}</span>
+                          {bf.type && (
+                            <>
+                              <span>·</span>
+                              <span>{bf.type}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-400" />
                     </div>
-                    <div className="mt-2.5 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleDownloadAuditBackup(bf)}
-                        className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        <span>Unduh</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteAuditBackup(bf)}
-                        className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-600 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Hapus</span>
-                      </button>
-                    </div>
-                  </div>
+                  </button>
                 ))
               )}
             </div>
@@ -2368,6 +2390,212 @@ export const LaporanConfigPage: React.FC<{
           </div>
         )}
       </section>
+
+      {/* Bottom Sheet: Detail Log Aktivitas */}
+      {detailAuditLog && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => setDetailAuditLog(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Detail aktivitas audit log"
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-lg sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                  Detail Audit Log · {String(detailAuditLog.Modul || 'Sistem')}
+                </div>
+                <h3 className="mt-0.5 text-sm font-bold break-words text-slate-900 sm:text-base dark:text-white">
+                  {String(detailAuditLog.Aksi || detailAuditLog.Action || '-')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailAuditLog(null)}
+                aria-label="Tutup detail audit log"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 text-xs sm:px-5">
+              <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                <div className="min-w-0">
+                  <div className="text-[10px] text-slate-500">Pengguna</div>
+                  <div className="mt-0.5 font-semibold break-words text-slate-900 dark:text-white">
+                    {String(
+                      detailAuditLog.Username ||
+                        detailAuditLog.User ||
+                        detailAuditLog.Email ||
+                        '-',
+                    )}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] text-slate-500">Modul</div>
+                  <div className="mt-0.5 font-mono font-semibold break-words text-slate-900 dark:text-white">
+                    {String(detailAuditLog.Modul || '-')}
+                  </div>
+                </div>
+                <div className="col-span-2 border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
+                  <div className="text-[10px] text-slate-500">Waktu</div>
+                  <div className="mt-0.5 font-mono text-slate-800 dark:text-slate-100">
+                    {String(detailAuditLog.Timestamp || detailAuditLog.Waktu || '-')}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/80 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Detail / Keterangan
+                </div>
+                <p className="mt-1 leading-relaxed break-words whitespace-pre-wrap text-slate-800 dark:text-slate-100">
+                  {String(detailAuditLog.Detail || detailAuditLog.Keterangan || '-')}
+                </p>
+              </div>
+
+              {(() => {
+                const skip = new Set([
+                  'Username',
+                  'User',
+                  'Email',
+                  'Aksi',
+                  'Action',
+                  'Modul',
+                  'Timestamp',
+                  'Waktu',
+                  'Detail',
+                  'Keterangan',
+                ]);
+                const extras = Object.entries(detailAuditLog).filter(
+                  ([k, v]) => !skip.has(k) && v !== '' && v != null,
+                );
+                if (extras.length === 0) return null;
+                return (
+                  <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-slate-50/70 dark:divide-slate-700/70 dark:border-slate-800 dark:bg-slate-800/40">
+                    {extras.map(([k, v]) => (
+                      <div key={k} className="flex items-start justify-between gap-3 px-3 py-2">
+                        <span className="shrink-0 text-slate-500">{k}</span>
+                        <span className="min-w-0 text-right font-mono break-all text-slate-800 dark:text-slate-100">
+                          {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="border-t border-slate-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setDetailAuditLog(null)}
+                className="min-h-[42px] w-full rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0"
+              >
+                Tutup Detail
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet: Detail & Aksi File Cadangan Audit Log */}
+      {detailAuditBackup && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => setDetailAuditBackup(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Detail file cadangan audit log"
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                  File Cadangan Audit Log
+                </div>
+                <h3 className="mt-0.5 font-mono text-xs font-bold break-all text-slate-900 sm:text-sm dark:text-white">
+                  {detailAuditBackup.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailAuditBackup(null)}
+                aria-label="Tutup detail cadangan"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 overflow-y-auto px-4 py-3 text-xs sm:px-5">
+              <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-slate-50/70 dark:divide-slate-700/70 dark:border-slate-800 dark:bg-slate-800/40">
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-slate-500">Dibuat</span>
+                  <span className="font-semibold">{detailAuditBackup.created || '-'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-slate-500">Ukuran</span>
+                  <span className="font-mono font-semibold">{detailAuditBackup.size || '-'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="text-slate-500">Jenis</span>
+                  <span className="font-semibold">{detailAuditBackup.type || '-'}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const f = detailAuditBackup;
+                    setDetailAuditBackup(null);
+                    void handleDownloadAuditBackup(f);
+                  }}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3 py-2 text-xs font-bold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Unduh JSON</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const f = detailAuditBackup;
+                    setDetailAuditBackup(null);
+                    void handleDeleteAuditBackup(f);
+                  }}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Hapus Drive</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setDetailAuditBackup(null)}
+                className="min-h-[40px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 sm:min-h-0 dark:border-slate-700 dark:text-slate-200"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renderConfirmSheet()}
     </div>
   );
 };

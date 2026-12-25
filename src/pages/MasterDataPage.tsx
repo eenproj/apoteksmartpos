@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Camera,
+  ChevronRight,
   Edit3,
   Eye,
   EyeOff,
@@ -341,6 +342,7 @@ export const MasterDataPage: React.FC<{
   const [rbacSaving, setRbacSaving] = useState(false);
   const [rbacSearch, setRbacSearch] = useState('');
   const [rbacMobileRole, setRbacMobileRole] = useState<RbacRoleKey>('APOTEKER');
+  const [actionUser, setActionUser] = useState<ManagedUser | null>(null);
 
   const [myLicense, setMyLicense] = useState<MyLicenseInfo | null>(null);
   const [delegatedUsers, setDelegatedUsers] = useState<LicenseRecord[]>([]);
@@ -2140,7 +2142,13 @@ export const MasterDataPage: React.FC<{
             </div>
           </div>
 
-          <div className="mt-3 space-y-2.5 md:hidden">
+          <div className="mt-3 space-y-2 md:hidden">
+            {!loading && users.length > 0 && (
+              <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="font-semibold">Pengguna ({users.length})</span>
+                <span>Ketuk kartu untuk aksi</span>
+              </div>
+            )}
             {loading ? (
               <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
                 Memuat pengguna...
@@ -2151,85 +2159,43 @@ export const MasterDataPage: React.FC<{
               </div>
             ) : (
               users.map((u) => {
-                const isTargetAdmin = String(u.Role || '').toUpperCase() === 'ADMIN';
-                const canMutateRow = isAdmin || !isTargetAdmin;
                 const isActive = String(u.Status || 'AKTIF').toUpperCase() === 'AKTIF';
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={String(u.ID)}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                    onClick={() => setActionUser(u)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left text-xs transition active:scale-[0.99] active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/40 dark:active:bg-slate-800"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-bold break-words text-slate-900 dark:text-white">
-                          {u.Nama}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-bold break-words text-slate-900 dark:text-white">
+                            {u.Nama}
+                          </span>
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              isActive
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            }`}
+                          >
+                            {u.Status || 'AKTIF'}
+                          </span>
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                          @{u.Username || '-'} · {u.Role}
+                          @{u.Username || '-'} ·{' '}
+                          <span className="font-semibold text-cyan-700 dark:text-cyan-400">
+                            {u.Role}
+                          </span>
+                        </div>
+                        <div className="mt-1 truncate text-[11px] text-slate-600 dark:text-slate-300">
+                          {u.Email}
                         </div>
                       </div>
-                      <span
-                        className={`shrink-0 text-[11px] font-bold ${
-                          isActive ? 'text-emerald-600' : 'text-rose-600'
-                        }`}
-                      >
-                        {u.Status || 'AKTIF'}
-                      </span>
+                      <ChevronRight className="mt-2 h-4 w-4 shrink-0 text-slate-400" />
                     </div>
-                    <div className="mt-1.5 text-[11px] break-all text-slate-600 dark:text-slate-300">
-                      {u.Email}
-                    </div>
-                    {canManageUsers && (
-                      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5 dark:border-slate-700/70">
-                        {canMutateRow ? (
-                          <div className="flex w-full gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setUserModal({
-                                  ID: u.ID,
-                                  Username: u.Username || '',
-                                  Nama: u.Nama,
-                                  Email: u.Email,
-                                  Role: u.Role,
-                                  Status: u.Status || 'AKTIF',
-                                  Password: '',
-                                })
-                              }
-                              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void toggleUserStatus(u)}
-                              title="Ubah Status Aktif"
-                              aria-label="Ubah Status Aktif"
-                              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
-                            >
-                              <Power className="h-3.5 w-3.5" />
-                            </button>
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteManagedUser(u)}
-                                title="Hapus Pengguna Permanen"
-                                aria-label="Hapus Pengguna Permanen"
-                                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[11px] font-medium text-slate-400">
-                            Dilindungi Admin
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  </button>
                 );
               })
             )}
@@ -2476,12 +2442,160 @@ export const MasterDataPage: React.FC<{
           </section>
         )}
 
+        {actionUser && (() => {
+          const isTargetAdmin = String(actionUser.Role || '').toUpperCase() === 'ADMIN';
+          const canMutateRow = isAdmin || !isTargetAdmin;
+          const isActive = String(actionUser.Status || 'AKTIF').toUpperCase() === 'AKTIF';
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+              onClick={() => setActionUser(null)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Detail dan aksi pengguna"
+                onClick={(e) => e.stopPropagation()}
+                className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              >
+                <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+                <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                      Detail Pengguna
+                    </div>
+                    <h3 className="mt-0.5 text-sm font-bold break-words text-slate-900 sm:text-base dark:text-white">
+                      {actionUser.Nama}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActionUser(null)}
+                    aria-label="Tutup detail pengguna"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-3 overflow-y-auto px-4 py-3 text-xs sm:px-5">
+                  <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-slate-50/70 dark:divide-slate-700/70 dark:border-slate-800 dark:bg-slate-800/40">
+                    <div className="flex items-center justify-between gap-3 px-3 py-2">
+                      <span className="text-slate-500">Username</span>
+                      <span className="font-mono font-semibold">@{actionUser.Username || '-'}</span>
+                    </div>
+                    <div className="flex items-start justify-between gap-3 px-3 py-2">
+                      <span className="shrink-0 text-slate-500">Email</span>
+                      <span className="min-w-0 text-right font-medium break-all">
+                        {actionUser.Email || '-'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2">
+                      <span className="text-slate-500">Peran</span>
+                      <span className="font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                        {actionUser.Role}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2">
+                      <span className="text-slate-500">Status</span>
+                      <span
+                        className={`font-bold ${
+                          isActive ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {actionUser.Status || 'AKTIF'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {canManageUsers &&
+                    (canMutateRow ? (
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = actionUser;
+                            setActionUser(null);
+                            setUserModal({
+                              ID: target.ID,
+                              Username: target.Username || '',
+                              Nama: target.Nama,
+                              Email: target.Email,
+                              Role: target.Role,
+                              Status: target.Status || 'AKTIF',
+                              Password: '',
+                            });
+                          }}
+                          className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          <span>Edit Pengguna</span>
+                        </button>
+                        <div className={`grid gap-2 ${isAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = actionUser;
+                              setActionUser(null);
+                              void toggleUserStatus(target);
+                            }}
+                            className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                              isActive
+                                ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300'
+                                : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                            }`}
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                            <span>{isActive ? 'Nonaktifkan' : 'Aktifkan'}</span>
+                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = actionUser;
+                                setActionUser(null);
+                                void handleDeleteManagedUser(target);
+                              }}
+                              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-center text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-800/40">
+                        Akun ini dilindungi Admin dan tidak dapat diubah.
+                      </div>
+                    ))}
+                </div>
+
+                <div className="border-t border-slate-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setActionUser(null)}
+                    className="min-h-[40px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 sm:min-h-0 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {userModal && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setUserModal(null)}
+          >
             <form
               onSubmit={handleSaveUser}
+              onClick={(e) => e.stopPropagation()}
               className="max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
             >
+              <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold">
                   {userModal.ID ? 'Edit Pengguna' : 'Tambah Pengguna Baru'}
@@ -2594,12 +2708,23 @@ export const MasterDataPage: React.FC<{
         )}
 
         {rbacOpen && rbacConfig && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
-            <div className="flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4 dark:border-slate-800">
-                <div>
-                  <h3 className="text-base font-bold">Manajemen Hak Akses Fitur per Peran</h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => {
+              if (!rbacSaving) setRbacOpen(false);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 pt-2.5 pb-3 sm:items-center sm:px-6 sm:py-4 dark:border-slate-800">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold sm:text-base">
+                    Manajemen Hak Akses Fitur per Peran
+                  </h3>
+                  <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 sm:line-clamp-none sm:text-xs">
                     {rbacConfig.tenantModulesMode === 'CUSTOM'
                       ? 'Pembatasan modul Tenant aktif: hanya modul & fitur yang diizinkan Admin Pemilik Skrip untuk Tenant ini yang tampil dan dapat diatur.'
                       : 'Perubahan centang langsung menyinkronkan izin tampilan aplikasi dan validasi API server. Peran ADMIN toko mengikuti batas modul Tenant.'}
@@ -2608,6 +2733,7 @@ export const MasterDataPage: React.FC<{
                 <button
                   type="button"
                   onClick={() => setRbacOpen(false)}
+                  aria-label="Tutup modal hak akses"
                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <X className="h-4 w-4" />
@@ -2957,7 +3083,7 @@ export const MasterDataPage: React.FC<{
                 </table>
                 </div>
               </div>
-              <div className="flex flex-col gap-2 border-t border-slate-200 px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4 dark:border-slate-800">
+              <div className="flex flex-col gap-2 border-t border-slate-200 px-3.5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => {
@@ -2978,9 +3104,10 @@ export const MasterDataPage: React.FC<{
                   }}
                   className="min-h-[38px] w-full rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto dark:border-slate-700"
                 >
-                  Reset ke Default
+                  <span className="sm:hidden">Reset Default</span>
+                  <span className="hidden sm:inline">Reset ke Default</span>
                 </button>
-                <div className="flex w-full gap-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] sm:w-auto sm:pb-0">
+                <div className="flex w-full gap-2 sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setRbacOpen(false)}
@@ -2994,7 +3121,12 @@ export const MasterDataPage: React.FC<{
                     onClick={() => void saveRbac()}
                     className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0 sm:flex-none"
                   >
-                    {rbacSaving ? 'Menyimpan...' : 'Simpan Hak Akses'}
+                    {rbacSaving ? 'Menyimpan...' : (
+                      <>
+                        <span className="sm:hidden">Simpan</span>
+                        <span className="hidden sm:inline">Simpan Hak Akses</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
