@@ -1990,8 +1990,15 @@ export const KasirPage: React.FC = () => {
         </section>
 
         {detailGroup && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+          <div
+            onClick={() => setDetailGroup(null)}
+            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="animate-sheet-panel max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Detail Transaksi · {detailGroup.NoStruk}
@@ -2559,11 +2566,11 @@ export const KasirPage: React.FC = () => {
                   setCatPickerOpen(false);
                   setCatPickerQuery('');
                 }}
-                className="fixed inset-0 z-50 flex items-end bg-slate-900/45 sm:hidden"
+                className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end bg-slate-900/45 sm:hidden"
               >
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="flex max-h-[72vh] w-full flex-col rounded-t-2xl border-t border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+                  className="animate-sheet-panel flex max-h-[72vh] w-full flex-col rounded-t-2xl border-t border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl dark:border-slate-800 dark:bg-slate-900"
                 >
                   <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
                   <div className="flex items-center justify-between gap-2">

@@ -1721,10 +1721,10 @@ export const MasterDataPage: React.FC<{
         </section>
 
         {prodModal && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
             <form
               onSubmit={handleSaveProduct}
-              className="flex max-h-[96dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              className="animate-sheet-panel flex max-h-[96dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-4 py-3.5 sm:border-0 sm:px-6 sm:pt-6 sm:pb-0 dark:border-slate-800">
                 <h3 className="text-base font-bold">
@@ -1991,8 +1991,8 @@ export const MasterDataPage: React.FC<{
         )}
 
         {scanModalOpen && (
-          <div className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/75 p-0 sm:items-center sm:p-4">
-            <div className="max-h-[92dvh] w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="animate-sheet-backdrop fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/75 p-0 sm:items-center sm:p-4">
+            <div className="animate-sheet-panel max-h-[92dvh] w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold">Scan Barcode Produk</h3>
                 <button
@@ -2014,8 +2014,8 @@ export const MasterDataPage: React.FC<{
         )}
 
         {importPreviewModal && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
-            <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+            <div className="animate-sheet-panel max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900">
               <h3 className="text-base font-bold">Pratinjau Impor Master Produk</h3>
               <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
                 Total baris ditemukan: <strong>{importPreviewModal.total}</strong> produk.
@@ -2448,7 +2448,7 @@ export const MasterDataPage: React.FC<{
           const isActive = String(actionUser.Status || 'AKTIF').toUpperCase() === 'AKTIF';
           return (
             <div
-              className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+              className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
               onClick={() => setActionUser(null)}
             >
               <div
@@ -2456,7 +2456,7 @@ export const MasterDataPage: React.FC<{
                 aria-modal="true"
                 aria-label="Detail dan aksi pengguna"
                 onClick={(e) => e.stopPropagation()}
-                className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+                className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
               >
                 <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
                 <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -2587,13 +2587,13 @@ export const MasterDataPage: React.FC<{
 
         {userModal && (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
             onClick={() => setUserModal(null)}
           >
             <form
               onSubmit={handleSaveUser}
               onClick={(e) => e.stopPropagation()}
-              className="max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+              className="animate-sheet-panel max-h-[94dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-center justify-between">
@@ -2709,14 +2709,14 @@ export const MasterDataPage: React.FC<{
 
         {rbacOpen && rbacConfig && (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
             onClick={() => {
               if (!rbacSaving) setRbacOpen(false);
             }}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              className="animate-sheet-panel flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 pt-2.5 pb-3 sm:items-center sm:px-6 sm:py-4 dark:border-slate-800">
@@ -3353,10 +3353,10 @@ export const MasterDataPage: React.FC<{
         </div>
 
         {supModal && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
+          <div className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
             <form
               onSubmit={handleSaveSupplier}
-              className="max-h-[94dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+              className="animate-sheet-panel max-h-[94dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold">
@@ -3457,12 +3457,12 @@ export const MasterDataPage: React.FC<{
 
         {supDetailModal && (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label={`Detail Supplier ${supDetailModal.Nama}`}
           >
-            <div className="flex h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="animate-sheet-panel flex h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
               {/* Header */}
               <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4 dark:border-slate-800">
                 <div className="min-w-0">
@@ -3984,10 +3984,10 @@ export const MasterDataPage: React.FC<{
       </div>
 
       {simpleModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
+        <div className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4">
           <form
             onSubmit={handleSaveSimple}
-            className="w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="animate-sheet-panel w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
           >
             <h3 className="text-sm font-bold capitalize">
               {simpleModal.ID ? `Edit ${mode}` : `Tambah ${mode}`}

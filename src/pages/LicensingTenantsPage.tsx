@@ -5,6 +5,8 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileSpreadsheet,
+  FileText,
   Info,
   KeyRound,
   Plus,
@@ -28,6 +30,12 @@ import {
 } from '../constants/featureCatalog';
 import {apotekApi} from '../services/apotekApi';
 import {todayInputDate} from '../services/security';
+import {
+  exportLicensesExcel,
+  exportLicensesPdf,
+  exportTenantsExcel,
+  exportTenantsPdf,
+} from '../services/tenantLicenseExport';
 import type {
   LicenseRecord,
   TenantLicenseDetails,
@@ -51,7 +59,8 @@ function formatShortDate(raw?: string): string {
 }
 
 export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}) => {
-  const {user, setActivePage, showToast, askConfirm, refreshFeatureAccess} = useApotek();
+  const {user, profile, setActivePage, showToast, askConfirm, refreshFeatureAccess} = useApotek();
+  const orgName = profile?.namaApotek || 'Sistem Manajemen Apotek';
   const isOwner =
     String(user?.role || '').toUpperCase() === 'ADMIN' && Boolean(user?.isLicenseOwner);
 
@@ -529,15 +538,53 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 Kelola lisensi Master dan Delegated, tanggal berakhir, serta status akses pengguna.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => openCreateLicense()}
-              className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto sm:py-2.5"
-            >
-              <Plus className="h-4 w-4 shrink-0" />
-              <span className="sm:hidden">Tambah / Perpanjang</span>
-              <span className="hidden sm:inline">Tambah / Perpanjang Lisensi</span>
-            </button>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-1.5">
+                <button
+                  type="button"
+                  disabled={filteredLicenses.length === 0}
+                  onClick={() => {
+                    try {
+                      exportLicensesPdf(filteredLicenses, orgName, searchQuery.trim() || undefined);
+                      showToast('Laporan PDF lisensi berhasil diunduh.');
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Gagal ekspor PDF lisensi.', 'error');
+                    }
+                  }}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 sm:min-h-0 sm:py-2.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <span className="sm:hidden">PDF</span>
+                  <span className="hidden sm:inline">Ekspor PDF</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={filteredLicenses.length === 0}
+                  onClick={() => {
+                    try {
+                      exportLicensesExcel(filteredLicenses, searchQuery.trim() || undefined);
+                      showToast('Laporan Excel lisensi berhasil diunduh.');
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Gagal ekspor Excel lisensi.', 'error');
+                    }
+                  }}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 sm:min-h-0 sm:py-2.5 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">Excel</span>
+                  <span className="hidden sm:inline">Ekspor Excel</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => openCreateLicense()}
+                className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto sm:py-2.5"
+              >
+                <Plus className="h-4 w-4 shrink-0" />
+                <span className="sm:hidden">Tambah / Perpanjang</span>
+                <span className="hidden sm:inline">Tambah / Perpanjang Lisensi</span>
+              </button>
+            </div>
           </div>
 
           <div className="relative mt-3 sm:mt-4">
@@ -747,14 +794,52 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 toko.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={openCreateTenant}
-              className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto sm:py-2.5"
-            >
-              <Store className="h-4 w-4 shrink-0" />
-              <span>Daftarkan Toko Baru</span>
-            </button>
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-1.5">
+                <button
+                  type="button"
+                  disabled={filteredTenants.length === 0}
+                  onClick={() => {
+                    try {
+                      exportTenantsPdf(filteredTenants, orgName, searchQuery.trim() || undefined);
+                      showToast('Laporan PDF tenant berhasil diunduh.');
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Gagal ekspor PDF tenant.', 'error');
+                    }
+                  }}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 sm:min-h-0 sm:py-2.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+                  <span className="sm:hidden">PDF</span>
+                  <span className="hidden sm:inline">Ekspor PDF</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={filteredTenants.length === 0}
+                  onClick={() => {
+                    try {
+                      exportTenantsExcel(filteredTenants, searchQuery.trim() || undefined);
+                      showToast('Laporan Excel tenant berhasil diunduh.');
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : 'Gagal ekspor Excel tenant.', 'error');
+                    }
+                  }}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 sm:min-h-0 sm:py-2.5 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">Excel</span>
+                  <span className="hidden sm:inline">Ekspor Excel</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={openCreateTenant}
+                className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto sm:py-2.5"
+              >
+                <Store className="h-4 w-4 shrink-0" />
+                <span>Daftarkan Toko Baru</span>
+              </button>
+            </div>
           </div>
 
           <div className="relative mt-3 sm:mt-4">
@@ -972,7 +1057,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         const isActive = String(detailLicense.Status || '').toUpperCase() === 'AKTIF';
         return (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
             onClick={() => setDetailLicense(null)}
           >
             <div
@@ -980,7 +1065,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
               aria-modal="true"
               aria-label="Detail lisensi penggunaan"
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -1114,7 +1199,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         const totalCount = Number(actionTenant.totalFeaturesCount ?? 0);
         return (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
             onClick={() => setActionTenant(null)}
           >
             <div
@@ -1122,7 +1207,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
               aria-modal="true"
               aria-label="Detail dan aksi toko"
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -1254,13 +1339,13 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       {/* License Create / Renew Modal */}
       {licModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => setLicModalOpen(false)}
         >
           <form
             onSubmit={handleSaveLicense}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+            className="animate-sheet-panel max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between">
@@ -1352,13 +1437,13 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       {/* Tenant Create Modal */}
       {tenantModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => setTenantModalOpen(false)}
         >
           <form
             onSubmit={handleCreateTenant}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+            className="animate-sheet-panel max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between">
@@ -1487,12 +1572,12 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       {/* Tenant License Details Modal */}
       {detailModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => setDetailModalOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[85vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            className="animate-sheet-panel flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[85vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
@@ -1644,7 +1729,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       {/* Tenant Module & Feature Management Modal */}
       {modModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => {
@@ -1653,7 +1738,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            className="animate-sheet-panel flex h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex shrink-0 items-start justify-between gap-2 border-b border-slate-200 px-4 pt-2.5 pb-3 sm:gap-4 sm:px-6 sm:py-4 dark:border-slate-800">
@@ -2097,11 +2182,18 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
 
       {/* Delete Tenant Typed Confirmation Modal */}
       {deleteTargetCode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+        <div
+          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => {
+            if (!busy) setDeleteTargetCode('');
+          }}
+        >
           <form
             onSubmit={handleConfirmDeleteTenant}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+            className="animate-sheet-panel w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-slate-800 dark:bg-slate-900"
           >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <h3 className="text-base font-bold text-rose-700 dark:text-rose-400">
               Konfirmasi Penghapusan Toko
             </h3>
@@ -2117,20 +2209,20 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
               value={deleteConfirmInput}
               onChange={(e) => setDeleteConfirmInput(e.target.value)}
               placeholder={`Ketik ${deleteTargetCode}`}
-              className="mt-4 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs uppercase dark:border-slate-700 dark:bg-slate-800"
+              className="mt-4 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-xs uppercase sm:py-2 dark:border-slate-700 dark:bg-slate-800"
             />
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 flex gap-2 sm:justify-end">
               <button
                 type="button"
                 onClick={() => setDeleteTargetCode('')}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+                className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={busy}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                className="min-h-[42px] flex-1 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50 sm:min-h-0 sm:flex-none"
               >
                 {busy ? 'Menghapus...' : 'Hapus Toko'}
               </button>

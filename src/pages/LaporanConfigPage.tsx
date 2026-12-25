@@ -423,7 +423,7 @@ export const LaporanConfigPage: React.FC<{
     if (!confirmSheet) return null;
     return (
       <div
-        className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+        className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
         onClick={() => {
           if (!confirmBusy) setConfirmSheet(null);
         }}
@@ -433,7 +433,7 @@ export const LaporanConfigPage: React.FC<{
           aria-modal="true"
           aria-label={confirmSheet.title}
           onClick={(e) => e.stopPropagation()}
-          className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+          className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -936,7 +936,7 @@ export const LaporanConfigPage: React.FC<{
         {/* Bottom Sheet: Detail Baris Laporan */}
         {detailReportRow && (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
             onClick={() => setDetailReportRow(null)}
           >
             <div
@@ -944,7 +944,7 @@ export const LaporanConfigPage: React.FC<{
               aria-modal="true"
               aria-label="Detail baris laporan"
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-lg sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-lg sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -1027,7 +1027,7 @@ export const LaporanConfigPage: React.FC<{
         {/* Bottom Sheet: Ringkasan Laporan */}
         {showSummarySheet && (
           <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
             onClick={() => setShowSummarySheet(false)}
           >
             <div
@@ -1035,7 +1035,7 @@ export const LaporanConfigPage: React.FC<{
               aria-modal="true"
               aria-label="Ringkasan laporan"
               onClick={(e) => e.stopPropagation()}
-              className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+              className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -2394,7 +2394,7 @@ export const LaporanConfigPage: React.FC<{
       {/* Bottom Sheet: Detail Log Aktivitas */}
       {detailAuditLog && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => setDetailAuditLog(null)}
         >
           <div
@@ -2402,7 +2402,7 @@ export const LaporanConfigPage: React.FC<{
             aria-modal="true"
             aria-label="Detail aktivitas audit log"
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-lg sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-lg sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
@@ -2508,7 +2508,7 @@ export const LaporanConfigPage: React.FC<{
       {/* Bottom Sheet: Detail & Aksi File Cadangan Audit Log */}
       {detailAuditBackup && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="animate-sheet-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => setDetailAuditBackup(null)}
         >
           <div
@@ -2516,7 +2516,7 @@ export const LaporanConfigPage: React.FC<{
             aria-modal="true"
             aria-label="Detail file cadangan audit log"
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            className="animate-sheet-panel flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
