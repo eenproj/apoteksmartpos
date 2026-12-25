@@ -1390,11 +1390,16 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       lastRevisionCheckRef.current = now;
       try {
         const rev = await apotekApi.call<Record<string, string | number>>('getDataRevision');
-        apotekApi.syncRevision(rev);
+        const changedDomains = apotekApi.syncRevision(rev);
         const nextStr = JSON.stringify(rev || {});
-        if (lastRevisionRef.current && nextStr !== '{}' && nextStr !== lastRevisionRef.current) {
+        if (!lastRevisionRef.current && nextStr !== '{}') {
+          lastRevisionRef.current = nextStr;
+        } else if (lastRevisionRef.current && nextStr !== '{}' && nextStr !== lastRevisionRef.current) {
           lastRevisionRef.current = nextStr;
           void refreshBootstrap({silent: true});
+          if (changedDomains.includes('tenantModules') || changedDomains.includes('auth')) {
+            void refreshFeatureAccess();
+          }
         }
       } catch {
         // Ignore transient revision polling failure
@@ -1416,7 +1421,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       window.removeEventListener('focus', onVisibilityOrFocus);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
     };
-  }, [isAuthenticated, isOnline, isBootstrapping, refreshBootstrap]);
+  }, [isAuthenticated, isOnline, isBootstrapping, refreshBootstrap, refreshFeatureAccess]);
 
   // Real-time sales notification feed polling for authorized roles
   useEffect(() => {

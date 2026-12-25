@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
+  Activity,
   Check,
   ChevronRight,
   Copy,
@@ -13,6 +14,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Store,
   Trash2,
@@ -45,6 +47,39 @@ import type {
 
 interface LicensingTenantsPageProps {
   mode: 'licenses' | 'tenants';
+}
+
+const BACKUP_MONITORED_KEYS: Array<{key: string; label: string}> = [
+  {key: 'backupRestore', label: 'Backup & Restore (Induk)'},
+  {key: 'backupRestoreDatabase', label: 'Backup & Restore Database Toko'},
+  {key: 'backupRestoreImport', label: 'Restore Timpa File JSON'},
+  {key: 'backupRestoreMonitoring', label: 'Ketahanan Data & Monitoring (Owner)'},
+];
+
+interface ModDebugLogEntry {
+  id: string;
+  time: string;
+  phase: 'LOAD' | 'SAVE' | 'VERIFY' | 'MISMATCH' | 'ERROR';
+  message: string;
+  detail?: string;
+}
+
+interface ModVerifyRow {
+  key: string;
+  label: string;
+  requested: boolean;
+  serverActive: boolean;
+  supportedByServer: boolean;
+  matched: boolean;
+}
+
+interface ModVerifySnapshot {
+  checkedAt: string;
+  tenantCode: string;
+  serverMode: string;
+  tenantModulesRev?: string;
+  allMatched: boolean;
+  rows: ModVerifyRow[];
 }
 
 function formatShortDate(raw?: string): string {
@@ -116,6 +151,35 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
   const [modPresetId, setModPresetId] = useState('');
   const [modAllowedSet, setModAllowedSet] = useState<Set<string>>(new Set());
   const [modUnsupportedKeys, setModUnsupportedKeys] = useState<string[]>([]);
+  const [modDebugOpen, setModDebugOpen] = useState(false);
+  const [modVerifying, setModVerifying] = useState(false);
+  const [modDebugLogsByTenant, setModDebugLogsByTenant] = useState<
+    Record<string, ModDebugLogEntry[]>
+  >({});
+  const [modVerifyByTenant, setModVerifyByTenant] = useState<Record<string, ModVerifySnapshot>>({});
+
+  const appendModDebugLog = useCallback(
+    (tenantCode: string, phase: ModDebugLogEntry['phase'], message: string, detail?: string) => {
+      const code = String(tenantCode || 'UNKNOWN').toUpperCase();
+      const time = new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      const entry: ModDebugLogEntry = {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        time,
+        phase,
+        message,
+        detail,
+      };
+      setModDebugLogsByTenant((prev) => ({
+        ...prev,
+        [code]: [entry, ...(prev[code] || [])].slice(0, 20),
+      }));
+    },
+    [],
+  );
 
   const loadLicenses = useCallback(async () => {
     if (!isOwner) return;
@@ -394,8 +458,47 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       setModPresetId(normalized.presetId || '');
       setModAllowedSet(initialAllowed);
       setModUnsupportedKeys(unsupportedKeys);
+
+      const serverAllowedSet = new Set(
+        nextMode === 'ALL' ? Object.keys(candidateFeatures || featureMap) : normalized.allowedFeatures,
+      );
+      const loadRows: ModVerifyRow[] = BACKUP_MONITORED_KEYS.map(({key, label}) => {
+        const supportedByServer =
+          !candidateFeatures || Object.keys(candidateFeatures).length === 0
+            ? true
+            : Object.prototype.hasOwnProperty.call(candidateFeatures, key);
+        const serverActive = serverAllowedSet.has(key);
+        return {
+          key,
+          label,
+          requested: serverActive,
+          serverActive,
+          supportedByServer,
+          matched: supportedByServer,
+        };
+      });
+      setModVerifyByTenant((prev) => ({
+        ...prev,
+        [normalized.tenantCode.toUpperCase()]: {
+          checkedAt: new Date().toLocaleTimeString('id-ID'),
+          tenantCode: normalized.tenantCode.toUpperCase(),
+          serverMode: nextMode,
+          allMatched: loadRows.every((r) => r.matched),
+          rows: loadRows,
+        },
+      }));
+      appendModDebugLog(
+        normalized.tenantCode,
+        unsupportedKeys.length > 0 ? 'MISMATCH' : 'LOAD',
+        `Katalog dimuat (${nextMode}, ${normalized.allowedFeatures.length}/${allKeys.length} aktif).`,
+        unsupportedKeys.length > 0
+          ? `Belum dikenal backend: ${unsupportedKeys.join(', ')}`
+          : `Backup=${serverAllowedSet.has('backupRestore') ? 'ON' : 'OFF'}, DB=${serverAllowedSet.has('backupRestoreDatabase') ? 'ON' : 'OFF'}, Import=${serverAllowedSet.has('backupRestoreImport') ? 'ON' : 'OFF'}, Monitoring=${serverAllowedSet.has('backupRestoreMonitoring') ? 'ON' : 'OFF'}`,
+      );
     } catch (err) {
-      setModError(err instanceof Error ? err.message : 'Gagal memuat hak akses modul Tenant.');
+      const msg = err instanceof Error ? err.message : 'Gagal memuat hak akses modul Tenant.';
+      setModError(msg);
+      appendModDebugLog(tenant.code, 'ERROR', 'Gagal memuat modul tenant', msg);
     } finally {
       setModLoading(false);
     }
@@ -448,8 +551,15 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         ok?: boolean;
         mode?: string;
         allowedFeatures?: string[];
+        rejectedFeatures?: string[];
+        tenantModulesRev?: string;
+        verified?: boolean;
       }>('saveTenantModuleAccess', modData.tenantCode, payload);
 
+      const tenantCodeUpper = modData.tenantCode.toUpperCase();
+      const rejectedFromServer = Array.isArray(res?.rejectedFeatures)
+        ? res.rejectedFeatures.map((x) => String(x))
+        : [];
       const savedAllowed = Array.isArray(res?.allowedFeatures)
         ? res.allowedFeatures.map((x) => String(x))
         : null;
@@ -457,7 +567,90 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       const droppedKeys =
         modMode === 'CUSTOM' && savedSet
           ? payload.allowedFeatures.filter((k) => !savedSet.has(k))
-          : [];
+          : Array.from(new Set(rejectedFromServer));
+
+      appendModDebugLog(
+        tenantCodeUpper,
+        droppedKeys.length > 0 ? 'MISMATCH' : 'SAVE',
+        `Simpan ${modMode}: ${(savedAllowed || payload.allowedFeatures).length}/${allKeys.length} aktif${res?.tenantModulesRev ? ` (rev ${res.tenantModulesRev})` : ''}.`,
+        `Diminta Backup=${payload.allowedFeatures.includes('backupRestore') ? 'ON' : 'OFF'}, DB=${payload.allowedFeatures.includes('backupRestoreDatabase') ? 'ON' : 'OFF'}, Import=${payload.allowedFeatures.includes('backupRestoreImport') ? 'ON' : 'OFF'}, Monitoring=${payload.allowedFeatures.includes('backupRestoreMonitoring') ? 'ON' : 'OFF'}${droppedKeys.length > 0 ? ` | Ditolak server: ${droppedKeys.join(', ')}` : ''}`,
+      );
+
+      // Read-back verification directly from server (bypass client cache)
+      apotekApi.invalidateCache(['tenantModules', 'auth', 'global']);
+      let verifyAllMatched = droppedKeys.length === 0;
+      let verifyErrorMsg = '';
+      try {
+        const verifyRaw = await apotekApi.call<Record<string, unknown>>(
+          'getTenantModuleAccess',
+          modData.tenantCode,
+        );
+        const verifyMode = String(verifyRaw?.mode || 'ALL').toUpperCase() === 'CUSTOM' ? 'CUSTOM' : 'ALL';
+        const verifyCatalog =
+          verifyRaw?.features && typeof verifyRaw.features === 'object'
+            ? (verifyRaw.features as Record<string, string>)
+            : null;
+        const verifyAllowedSet = new Set(
+          verifyMode === 'ALL'
+            ? Object.keys(verifyCatalog || modData.features || DEFAULT_TENANT_FEATURE_CATALOG)
+            : Array.isArray(verifyRaw?.allowedFeatures)
+              ? verifyRaw.allowedFeatures.map((x) => String(x))
+              : [],
+        );
+        const requestedSet = new Set(payload.allowedFeatures);
+        const rows: ModVerifyRow[] = BACKUP_MONITORED_KEYS.map(({key, label}) => {
+          const supportedByServer =
+            !verifyCatalog || Object.keys(verifyCatalog).length === 0
+              ? true
+              : Object.prototype.hasOwnProperty.call(verifyCatalog, key);
+          const requested = requestedSet.has(key);
+          const serverActive = verifyAllowedSet.has(key);
+          return {
+            key,
+            label,
+            requested,
+            serverActive,
+            supportedByServer,
+            matched: supportedByServer && requested === serverActive,
+          };
+        });
+        verifyAllMatched = verifyMode === modMode && rows.every((r) => r.matched);
+        setModVerifyByTenant((prev) => ({
+          ...prev,
+          [tenantCodeUpper]: {
+            checkedAt: new Date().toLocaleTimeString('id-ID'),
+            tenantCode: tenantCodeUpper,
+            serverMode: verifyMode,
+            tenantModulesRev: res?.tenantModulesRev,
+            allMatched: verifyAllMatched,
+            rows,
+          },
+        }));
+        appendModDebugLog(
+          tenantCodeUpper,
+          verifyAllMatched ? 'VERIFY' : 'MISMATCH',
+          verifyAllMatched
+            ? 'Read-back server COCOK untuk seluruh fitur Backup & Restore.'
+            : 'Read-back server TIDAK COCOK dengan pilihan yang diminta.',
+          rows
+            .map(
+              (r) =>
+                `${r.key}: req=${r.requested ? 'ON' : 'OFF'} srv=${r.serverActive ? 'ON' : 'OFF'}${r.supportedByServer ? '' : ' (TIDAK DIKENAL)'}`,
+            )
+            .join(' | '),
+        );
+        if (!verifyAllMatched && !droppedKeys.length) {
+          verifyErrorMsg =
+            'Hasil verifikasi baca-ulang server tidak cocok dengan pilihan Backup & Restore. Periksa Log Verifikasi di bawah.';
+        }
+      } catch (verErr) {
+        appendModDebugLog(
+          tenantCodeUpper,
+          'ERROR',
+          'Gagal membaca ulang verifikasi server',
+          verErr instanceof Error ? verErr.message : String(verErr),
+        );
+      }
 
       await loadTenants();
       if (
@@ -470,6 +663,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
       if (droppedKeys.length > 0 && savedSet) {
         setModAllowedSet(savedSet);
         setModUnsupportedKeys((prev) => Array.from(new Set([...prev, ...droppedKeys])));
+        setModDebugOpen(true);
         setModError(
           `Tersimpan sebagian. Fitur berikut belum terdaftar di backend GAS yang aktif sehingga tidak dapat diterapkan: ${droppedKeys.join(', ')}. Perbarui & deploy ulang Code_Backend_Optimized.gs.`,
         );
@@ -480,16 +674,98 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
         return;
       }
 
+      if (verifyErrorMsg) {
+        setModDebugOpen(true);
+        setModError(verifyErrorMsg);
+        showToast('Perubahan tersimpan, namun verifikasi read-back menemukan selisih.', 'warning');
+        return;
+      }
+
       showToast(
         modMode === 'ALL'
-          ? `Akses penuh seluruh modul diaktifkan untuk Tenant ${modData.tenantCode}.`
-          : `Pembatasan modul Tenant ${modData.tenantCode} disimpan (${(savedAllowed || payload.allowedFeatures).length}/${allKeys.length} fitur aktif).`,
+          ? `Akses penuh seluruh modul diaktifkan & terverifikasi untuk Tenant ${modData.tenantCode}.`
+          : `Pembatasan modul Tenant ${modData.tenantCode} disimpan & terverifikasi (${(savedAllowed || payload.allowedFeatures).length}/${allKeys.length} fitur aktif).`,
       );
       setModModalOpen(false);
     } catch (err) {
-      setModError(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan modul Tenant.');
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan pengaturan modul Tenant.';
+      setModError(msg);
+      appendModDebugLog(modData.tenantCode, 'ERROR', 'Gagal menyimpan modul tenant', msg);
     } finally {
       setModSaving(false);
+    }
+  };
+
+  const handleVerifyTenantModulesFromServer = async () => {
+    if (!modData) return;
+    setModVerifying(true);
+    setModDebugOpen(true);
+    const tenantCodeUpper = modData.tenantCode.toUpperCase();
+    try {
+      apotekApi.invalidateCache(['tenantModules', 'auth', 'global']);
+      const raw = await apotekApi.call<Record<string, unknown>>(
+        'getTenantModuleAccess',
+        modData.tenantCode,
+      );
+      const serverMode = String(raw?.mode || 'ALL').toUpperCase() === 'CUSTOM' ? 'CUSTOM' : 'ALL';
+      const catalog =
+        raw?.features && typeof raw.features === 'object'
+          ? (raw.features as Record<string, string>)
+          : null;
+      const serverAllowedSet = new Set(
+        serverMode === 'ALL'
+          ? Object.keys(catalog || modData.features || DEFAULT_TENANT_FEATURE_CATALOG)
+          : Array.isArray(raw?.allowedFeatures)
+            ? raw.allowedFeatures.map((x) => String(x))
+            : [],
+      );
+      const rows: ModVerifyRow[] = BACKUP_MONITORED_KEYS.map(({key, label}) => {
+        const supportedByServer =
+          !catalog || Object.keys(catalog).length === 0
+            ? true
+            : Object.prototype.hasOwnProperty.call(catalog, key);
+        const requested = modMode === 'ALL' ? true : modAllowedSet.has(key);
+        const serverActive = serverAllowedSet.has(key);
+        return {
+          key,
+          label,
+          requested,
+          serverActive,
+          supportedByServer,
+          matched: supportedByServer && requested === serverActive,
+        };
+      });
+      const allMatched = serverMode === modMode && rows.every((r) => r.matched);
+      setModVerifyByTenant((prev) => ({
+        ...prev,
+        [tenantCodeUpper]: {
+          checkedAt: new Date().toLocaleTimeString('id-ID'),
+          tenantCode: tenantCodeUpper,
+          serverMode,
+          allMatched,
+          rows,
+        },
+      }));
+      appendModDebugLog(
+        tenantCodeUpper,
+        allMatched ? 'VERIFY' : 'MISMATCH',
+        `Cek server manual (${serverMode}): ${allMatched ? 'COCOK' : 'ADA PERBEDAAN / BELUM DISIMPAN'}.`,
+        rows
+          .map(
+            (r) =>
+              `${r.key}: ui=${r.requested ? 'ON' : 'OFF'} srv=${r.serverActive ? 'ON' : 'OFF'}${r.supportedByServer ? '' : ' (TIDAK DIKENAL)'}`,
+          )
+          .join(' | '),
+      );
+    } catch (err) {
+      appendModDebugLog(
+        tenantCodeUpper,
+        'ERROR',
+        'Gagal verifikasi manual dari server',
+        err instanceof Error ? err.message : String(err),
+      );
+    } finally {
+      setModVerifying(false);
     }
   };
 
@@ -2198,9 +2474,144 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                           {modError}
                         </div>
                       )}
+                      {modDebugOpen && (() => {
+                        const codeUpper = modData.tenantCode.toUpperCase();
+                        const snap = modVerifyByTenant[codeUpper];
+                        const logs = modDebugLogsByTenant[codeUpper] || [];
+                        return (
+                          <div className="mb-3 max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] dark:border-slate-700 dark:bg-slate-950/70">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+                              <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100">
+                                <Activity className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-400" />
+                                <span>Verifikasi Backup &amp; Restore ({codeUpper})</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {snap && (
+                                  <span
+                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                      snap.allMatched
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                    }`}
+                                  >
+                                    {snap.allMatched ? 'COCOK' : 'BEDA / BELUM SINKRON'}
+                                    {snap.checkedAt ? ` · ${snap.checkedAt}` : ''}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setModDebugOpen(false)}
+                                  className="text-[10px] font-semibold text-slate-500 hover:underline"
+                                >
+                                  Tutup
+                                </button>
+                              </div>
+                            </div>
+
+                            {snap && (
+                              <div className="mt-2 space-y-1">
+                                {snap.rows.map((r) => (
+                                  <div
+                                    key={r.key}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-semibold text-slate-800 dark:text-slate-200">
+                                        {r.label}
+                                      </div>
+                                      <div className="font-mono text-[10px] text-slate-400">
+                                        {r.key}
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                                      <span className="text-slate-500">
+                                        UI: <strong>{r.requested ? 'ON' : 'OFF'}</strong>
+                                      </span>
+                                      <span className="text-slate-400">|</span>
+                                      <span className="text-slate-500">
+                                        Server:{' '}
+                                        <strong>
+                                          {!r.supportedByServer
+                                            ? 'N/A'
+                                            : r.serverActive
+                                              ? 'ON'
+                                              : 'OFF'}
+                                        </strong>
+                                      </span>
+                                      <span
+                                        className={`rounded px-1.5 py-0.5 font-bold ${
+                                          r.matched
+                                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                            : 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                                        }`}
+                                      >
+                                        {!r.supportedByServer
+                                          ? 'BELUM DIKENAL'
+                                          : r.matched
+                                            ? 'OK'
+                                            : 'BEDA'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {logs.length > 0 && (
+                              <div className="mt-2.5 space-y-1 border-t border-slate-200 pt-2 dark:border-slate-800">
+                                <div className="text-[10px] font-bold uppercase text-slate-500">
+                                  Riwayat Log Debug ({logs.length})
+                                </div>
+                                {logs.slice(0, 6).map((log) => (
+                                  <div
+                                    key={log.id}
+                                    className="rounded-md bg-white px-2 py-1 font-mono text-[10px] dark:bg-slate-900"
+                                  >
+                                    <span className="text-slate-400">[{log.time}]</span>{' '}
+                                    <span
+                                      className={`font-bold ${
+                                        log.phase === 'VERIFY'
+                                          ? 'text-emerald-700 dark:text-emerald-400'
+                                          : log.phase === 'MISMATCH' || log.phase === 'ERROR'
+                                            ? 'text-rose-700 dark:text-rose-400'
+                                            : 'text-cyan-700 dark:text-cyan-400'
+                                      }`}
+                                    >
+                                      {log.phase}
+                                    </span>{' '}
+                                    <span className="text-slate-700 dark:text-slate-200">
+                                      {log.message}
+                                    </span>
+                                    {log.detail && (
+                                      <div className="mt-0.5 break-all text-[9px] text-slate-500">
+                                        {log.detail}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="hidden text-[11px] text-slate-500 sm:block">
-                          Perubahan langsung berlaku saat sinkronisasi revisi dan login berikutnya.
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={modVerifying || modSaving}
+                            onClick={() => void handleVerifyTenantModulesFromServer()}
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 sm:min-h-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-400" />
+                            <span>{modVerifying ? 'Memeriksa...' : 'Verifikasi Server'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setModDebugOpen((v) => !v)}
+                            className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200"
+                          >
+                            {modDebugOpen ? 'Sembunyikan Log' : 'Log Debug'}
+                          </button>
                         </div>
                         <div className="flex w-full gap-2 sm:w-auto">
                           <button

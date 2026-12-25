@@ -7084,9 +7084,13 @@ function saveTenantModuleAccess(token, tenantCode, payload){
   const req=payload||{};
   const mode=String(req.mode||'ALL').trim().toUpperCase()==='CUSTOM'?'CUSTOM':'ALL';
   const allKeys=Object.keys(ACCESS_FEATURES);
+  const rawIncoming=Array.isArray(req.allowedFeatures)?req.allowedFeatures.map(String):[];
+  const rejectedFeatures=mode==='ALL'
+    ? []
+    : Array.from(new Set(rawIncoming.filter(k=>!Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k))));
   const allowedFeatures=mode==='ALL'
     ? allKeys
-    : Array.from(new Set((Array.isArray(req.allowedFeatures)?req.allowedFeatures:[]).map(String).filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k))));
+    : Array.from(new Set(rawIncoming.filter(k=>Object.prototype.hasOwnProperty.call(ACCESS_FEATURES,k))));
   const presetId=mode==='ALL'?'ALL':String(req.presetId||'CUSTOM').trim().slice(0,40);
   const updatedAt=now_();
   const updatedBy=String(s.email||s.username||s.nama||'OWNER').trim();
@@ -7106,23 +7110,37 @@ function saveTenantModuleAccess(token, tenantCode, payload){
         }
       }
     }
-    const rowValues=[code,mode,JSON.stringify(mode==='ALL'?[]:allowedFeatures),presetId,updatedAt,updatedBy];
+    const serializedJson=JSON.stringify(mode==='ALL'?[]:allowedFeatures);
+    const rowValues=[code,mode,serializedJson,presetId,updatedAt,updatedBy];
     if(targetRow>0){
       sh.getRange(targetRow,1,1,TENANT_MODULES_HEADERS_.length).setValues([rowValues]);
     }else{
       sh.appendRow(rowValues);
+      targetRow=sh.getLastRow();
     }
-    bumpTenantModulesRev_();
+    if(typeof SpreadsheetApp!=='undefined'&&SpreadsheetApp.flush)SpreadsheetApp.flush();
+    let verified=true;
+    try{
+      const savedRow=sh.getRange(targetRow,1,1,3).getValues()[0];
+      const savedCode=String(savedRow[0]||'').trim().toUpperCase();
+      const savedMode=String(savedRow[1]||'').trim().toUpperCase();
+      verified=(savedCode===code&&savedMode===mode);
+    }catch(_){verified=false;}
+    const tenantModulesRev=bumpTenantModulesRev_();
     if(_ACTIVE_TENANT&&String(_ACTIVE_TENANT.code||'').toUpperCase()===code){
       nextDataRevision_();
     }
-    log_(s,'UBAH_MODUL_TENANT','TENANT_MODULES',JSON.stringify({tenantCode:code,mode,presetId,jumlahFitur:allowedFeatures.length}));
+    log_(s,'UBAH_MODUL_TENANT','TENANT_MODULES',JSON.stringify({tenantCode:code,mode,presetId,jumlahFitur:allowedFeatures.length,rejectedFeatures,tenantModulesRev,verified}));
     return {
       ok:true,
       code,
       mode,
       presetId,
       allowedFeatures,
+      rejectedFeatures,
+      totalFeaturesCount:allKeys.length,
+      tenantModulesRev,
+      verified,
       updatedAt,
       updatedBy
     };
