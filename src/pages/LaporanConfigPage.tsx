@@ -4,11 +4,13 @@ import {
   Bluetooth,
   Cable,
   CheckCircle2,
+  ChevronRight,
   Download,
   FileDown,
   FileSpreadsheet,
   FileText,
   ImagePlus,
+  Info,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -18,6 +20,7 @@ import {
   Unplug,
   Upload,
   Usb,
+  X,
 } from 'lucide-react';
 import {ThermalReceiptSheet} from '../components/ReceiptPreviewModal';
 import {useApotek} from '../context/ApotekContext';
@@ -95,6 +98,12 @@ export const LaporanConfigPage: React.FC<{
   const [repPage, setRepPage] = useState(1);
   const [repData, setRepData] = useState<ReportPreviewResponse | null>(null);
   const [repLoading, setRepLoading] = useState(false);
+  const [detailReportRow, setDetailReportRow] = useState<{
+    row: unknown[];
+    index: number;
+    trend: string;
+  } | null>(null);
+  const [showSummarySheet, setShowSummarySheet] = useState(false);
 
   // Profil Apotek 3-tab state
   const [profTab, setProfTab] = useState<'basic' | 'license' | 'pharmacist'>('basic');
@@ -109,6 +118,17 @@ export const LaporanConfigPage: React.FC<{
 
   // Receipt prefs draft
   const [rcptDraft, setRcptDraft] = useState(receiptPrefs);
+
+  // Reusable mobile-friendly confirmation bottom sheet
+  const [confirmSheet, setConfirmSheet] = useState<{
+    title: string;
+    message: string;
+    summary?: Array<{label: string; value: string}>;
+    confirmLabel: string;
+    danger?: boolean;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   useEffect(() => {
     setRcptDraft(receiptPrefs);
@@ -271,7 +291,21 @@ export const LaporanConfigPage: React.FC<{
     reader.readAsDataURL(file);
   };
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
+  const executeSaveProfile = async () => {
+    setProfSaving(true);
+    try {
+      await apotekApi.call('saveApotekProfile', profForm);
+      showToast('Profil apotek berhasil disimpan.');
+      await refreshBootstrap();
+      await refreshProfileStatus();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan profil.', 'error');
+    } finally {
+      setProfSaving(false);
+    }
+  };
+
+  const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     const required: Array<{
       key: keyof ApotekProfile;
@@ -294,17 +328,23 @@ export const LaporanConfigPage: React.FC<{
       return;
     }
 
-    setProfSaving(true);
-    try {
-      await apotekApi.call('saveApotekProfile', profForm);
-      showToast('Profil apotek berhasil disimpan.');
-      await refreshBootstrap();
-      await refreshProfileStatus();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menyimpan profil.', 'error');
-    } finally {
-      setProfSaving(false);
-    }
+    const wilayah = [profForm.kelurahan, profForm.kecamatan, profForm.kabupaten]
+      .filter(Boolean)
+      .join(', ');
+    setConfirmSheet({
+      title: 'Konfirmasi Simpan Profil Apotek',
+      message:
+        'Periksa kembali identitas dan perizinan apotek sebelum menyimpan. Data ini akan tampil pada struk dan dokumen resmi.',
+      summary: [
+        {label: 'Nama Apotek', value: String(profForm.namaApotek || '-')},
+        {label: 'Wilayah', value: wilayah || '-'},
+        {label: 'No. SIA', value: String(profForm.nomorSIA || 'Belum diisi')},
+        {label: 'Apoteker PJ', value: String(profForm.apotekerNama || '-')},
+        {label: 'No. SIPA', value: String(profForm.nomorSIPA || '-')},
+      ],
+      confirmLabel: 'Ya, Simpan Profil',
+      onConfirm: executeSaveProfile,
+    });
   };
 
   const handleDownloadAuditBackup = async (file: AuditBackupFileRow) => {
@@ -375,6 +415,95 @@ export const LaporanConfigPage: React.FC<{
     } finally {
       setRetentionBusy(false);
     }
+  };
+
+  const renderConfirmSheet = () => {
+    if (!confirmSheet) return null;
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+        onClick={() => {
+          if (!confirmBusy) setConfirmSheet(null);
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={confirmSheet.title}
+          onClick={(e) => e.stopPropagation()}
+          className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+          <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+                {confirmSheet.title}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {confirmSheet.message}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={confirmBusy}
+              onClick={() => setConfirmSheet(null)}
+              aria-label="Tutup konfirmasi"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-slate-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {confirmSheet.summary && confirmSheet.summary.length > 0 && (
+            <div className="overflow-y-auto px-4 py-3 sm:px-5">
+              <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-slate-50/70 text-xs dark:divide-slate-700/70 dark:border-slate-800 dark:bg-slate-800/50">
+                {confirmSheet.summary.map((item, idx) => (
+                  <div key={idx} className="flex items-start justify-between gap-3 px-3 py-2">
+                    <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                      {item.label}
+                    </span>
+                    <span className="min-w-0 text-right font-semibold break-words text-slate-900 dark:text-slate-100">
+                      {item.value}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex gap-2 border-t border-slate-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-end sm:px-5 sm:pb-4 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={confirmBusy}
+              onClick={() => setConfirmSheet(null)}
+              className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={confirmBusy}
+              onClick={async () => {
+                setConfirmBusy(true);
+                try {
+                  await confirmSheet.onConfirm();
+                  setConfirmSheet(null);
+                } finally {
+                  setConfirmBusy(false);
+                }
+              }}
+              className={`min-h-[42px] flex-1 rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50 sm:min-h-0 sm:flex-none ${
+                confirmSheet.danger
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-cyan-700 hover:bg-cyan-800'
+              }`}
+            >
+              {confirmBusy ? 'Memproses...' : confirmSheet.confirmLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   if (mode === 'laporan') {
@@ -534,43 +663,68 @@ export const LaporanConfigPage: React.FC<{
             </div>
 
             {summaryStats.length > 0 && (
-              <div className="grid w-full grid-cols-2 gap-2 tabular-nums sm:flex sm:w-auto sm:flex-wrap sm:gap-2">
-                {summaryStats.map((stat, idx) => {
-                  const isOrphanLast =
-                    summaryStats.length % 2 === 1 && idx === summaryStats.length - 1;
-                  return (
-                    <div
-                      key={stat.key}
-                      className={`min-w-0 rounded-xl border px-3 py-2 sm:inline-flex sm:items-center sm:rounded-lg sm:border-0 sm:px-2.5 sm:py-1 ${stat.toneClass} ${
-                        isOrphanLast ? 'col-span-2 sm:col-span-1' : ''
-                      }`}
-                    >
-                      <div
-                        className={`truncate text-[10px] font-semibold uppercase tracking-wide sm:hidden ${stat.labelClass}`}
+              <div className="space-y-1.5 sm:space-y-0">
+                <div className="flex items-center justify-between sm:hidden">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Ringkasan Laporan
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSummarySheet(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-700 dark:text-cyan-400"
+                  >
+                    <Info className="h-3.5 w-3.5" />
+                    <span>Lihat Detail</span>
+                  </button>
+                </div>
+                <div className="grid w-full grid-cols-2 gap-2 tabular-nums sm:flex sm:w-auto sm:flex-wrap sm:gap-2">
+                  {summaryStats.map((stat, idx) => {
+                    const isOrphanLast =
+                      summaryStats.length % 2 === 1 && idx === summaryStats.length - 1;
+                    return (
+                      <button
+                        type="button"
+                        key={stat.key}
+                        onClick={() => setShowSummarySheet(true)}
+                        className={`min-w-0 rounded-xl border px-3 py-2 text-left transition active:scale-[0.99] sm:inline-flex sm:cursor-default sm:items-center sm:rounded-lg sm:border-0 sm:px-2.5 sm:py-1 sm:active:scale-100 ${stat.toneClass} ${
+                          isOrphanLast ? 'col-span-2 sm:col-span-1' : ''
+                        }`}
                       >
-                        {stat.label}
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-xs font-extrabold sm:mt-0 sm:font-sans sm:text-xs sm:font-semibold">
-                        <span className="hidden sm:inline">{stat.inlineLabel}</span>
-                        {stat.key === 'products' ? (
-                          <>
-                            <span className="sm:hidden">
-                              {formatNumberID(repData?.totalProducts ?? 0)}
-                            </span>
-                            <span className="hidden sm:inline">{stat.value}</span>
-                          </>
-                        ) : (
-                          stat.value
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                        <div
+                          className={`truncate text-[10px] font-semibold uppercase tracking-wide sm:hidden ${stat.labelClass}`}
+                        >
+                          {stat.label}
+                        </div>
+                        <div className="mt-0.5 truncate font-mono text-xs font-extrabold sm:mt-0 sm:font-sans sm:text-xs sm:font-semibold">
+                          <span className="hidden sm:inline">{stat.inlineLabel}</span>
+                          {stat.key === 'products' ? (
+                            <>
+                              <span className="sm:hidden">
+                                {formatNumberID(repData?.totalProducts ?? 0)}
+                              </span>
+                              <span className="hidden sm:inline">{stat.value}</span>
+                            </>
+                          ) : (
+                            stat.value
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
 
-          <div className="mt-3 space-y-2.5 md:hidden">
+          <div className="mt-3 space-y-2 md:hidden">
+            {!repLoading && rows.length > 0 && (
+              <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="font-semibold">
+                  Baris Data ({formatNumberID(rows.length)})
+                </span>
+                <span>Ketuk kartu untuk detail</span>
+              </div>
+            )}
             {repLoading ? (
               <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
                 Memuat pratinjau laporan...
@@ -591,41 +745,70 @@ export const LaporanConfigPage: React.FC<{
                       : newVal < oldVal
                         ? '↘ Turun'
                         : '→ Tetap';
+                // Prioritize currency columns plus early metadata so mobile card stays compact
+                const candidateIndexes: number[] = [];
+                for (let i = 1; i < r.length; i += 1) {
+                  if (currencyCols.has(i)) candidateIndexes.push(i);
+                }
+                for (let i = 1; i < r.length; i += 1) {
+                  if (!candidateIndexes.includes(i)) candidateIndexes.push(i);
+                }
+                const previewIndexes = candidateIndexes.slice(0, 3).sort((a, b) => a - b);
+                const hiddenCount = Math.max(0, r.length - 1 - previewIndexes.length);
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={rIdx}
-                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                    onClick={() => setDetailReportRow({row: r, index: rIdx, trend})}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left text-xs transition active:scale-[0.99] active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/40 dark:active:bg-slate-800"
                   >
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-2">
-                      {r.map((cell, cIdx) => {
-                        const label = headers[cIdx] || `Kolom ${cIdx + 1}`;
-                        const isCurrency = currencyCols.has(cIdx);
-                        const valStr = isCurrency ? formatRupiah(cell) : String(cell ?? '-');
-                        return (
-                          <div
-                            key={cIdx}
-                            className={`min-w-0 ${cIdx === 0 && r.length > 2 ? 'col-span-2 border-b border-slate-200/80 pb-1.5 dark:border-slate-700/70' : ''}`}
-                          >
-                            <div className="text-[10px] font-medium text-slate-500">{label}</div>
+                    <div className="flex items-start justify-between gap-2 border-b border-slate-200/80 pb-2 dark:border-slate-700/70">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-medium text-slate-500">
+                          {headers[0] || 'Kolom 1'}
+                        </div>
+                        <div className="mt-0.5 line-clamp-2 font-semibold text-slate-900 dark:text-white">
+                          {currencyCols.has(0) ? formatRupiah(r[0]) : String(r[0] ?? '-')}
+                        </div>
+                      </div>
+                      <ChevronRight className="mt-2 h-4 w-4 shrink-0 text-slate-400" />
+                    </div>
+
+                    {previewIndexes.length > 0 && (
+                      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                        {previewIndexes.map((cIdx, idx) => {
+                          const label = headers[cIdx] || `Kolom ${cIdx + 1}`;
+                          const isCurrency = currencyCols.has(cIdx);
+                          const valStr = isCurrency ? formatRupiah(r[cIdx]) : String(r[cIdx] ?? '-');
+                          const spanFull = previewIndexes.length === 3 && idx === 2;
+                          return (
                             <div
-                              className={`mt-0.5 break-words ${
-                                cIdx === 0
-                                  ? 'font-semibold text-slate-900 dark:text-white'
-                                  : isCurrency
-                                    ? 'font-mono font-semibold text-cyan-700 tabular-nums dark:text-cyan-400'
-                                    : 'font-mono text-slate-700 tabular-nums dark:text-slate-200'
-                              }`}
+                              key={cIdx}
+                              className={`min-w-0 ${spanFull ? 'col-span-2 flex items-baseline justify-between gap-2 border-t border-slate-200/60 pt-1.5 dark:border-slate-700/60' : ''}`}
                             >
-                              {valStr}
+                              <div className="truncate text-[10px] font-medium text-slate-500">
+                                {label}
+                              </div>
+                              <div
+                                className={`truncate ${spanFull ? '' : 'mt-0.5'} ${
+                                  isCurrency
+                                    ? 'font-mono font-bold text-cyan-700 tabular-nums dark:text-cyan-400'
+                                    : 'font-mono text-slate-700 tabular-nums dark:text-slate-200'
+                                }`}
+                              >
+                                {valStr}
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
-                      {isPriceHistory && trend && (
-                        <div className="col-span-2 border-t border-slate-200/80 pt-1.5 dark:border-slate-700/70">
-                          <span className="text-[10px] text-slate-500">Tren: </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {(hiddenCount > 0 || (isPriceHistory && trend)) && (
+                      <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-200/60 pt-1.5 text-[10px] dark:border-slate-700/60">
+                        {isPriceHistory && trend ? (
                           <span
-                            className={`font-semibold ${
+                            className={`font-bold ${
                               trend.startsWith('↗')
                                 ? 'text-rose-600'
                                 : trend.startsWith('↘')
@@ -633,12 +816,19 @@ export const LaporanConfigPage: React.FC<{
                                   : 'text-slate-500'
                             }`}
                           >
-                            {trend}
+                            Tren: {trend}
                           </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                        ) : (
+                          <span className="text-slate-400">
+                            +{hiddenCount} kolom lainnya
+                          </span>
+                        )}
+                        <span className="font-semibold text-cyan-700 dark:text-cyan-400">
+                          Detail →
+                        </span>
+                      </div>
+                    )}
+                  </button>
                 );
               })
             )}
@@ -740,6 +930,227 @@ export const LaporanConfigPage: React.FC<{
             </div>
           </div>
         </section>
+
+        {/* Bottom Sheet: Detail Baris Laporan */}
+        {detailReportRow && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setDetailReportRow(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Detail baris laporan"
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-lg sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                    {reportOptions.find((o) => o.value === repType)?.label || 'Laporan'} · Baris #
+                    {(repPage - 1) * 50 + detailReportRow.index + 1}
+                  </div>
+                  <h3 className="mt-0.5 text-sm font-bold break-words text-slate-900 sm:text-base dark:text-white">
+                    {currencyCols.has(0)
+                      ? formatRupiah(detailReportRow.row[0])
+                      : String(detailReportRow.row[0] ?? '-')}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailReportRow(null)}
+                  aria-label="Tutup detail baris laporan"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-4 py-3 sm:px-5">
+                <div className="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-slate-50/70 text-xs dark:divide-slate-700/70 dark:border-slate-800 dark:bg-slate-800/40">
+                  {detailReportRow.row.map((cell, cIdx) => {
+                    const label = headers[cIdx] || `Kolom ${cIdx + 1}`;
+                    const isCurrency = currencyCols.has(cIdx);
+                    const valStr = isCurrency ? formatRupiah(cell) : String(cell ?? '-');
+                    return (
+                      <div key={cIdx} className="flex items-start justify-between gap-3 px-3 py-2.5">
+                        <span className="shrink-0 text-slate-500 dark:text-slate-400">{label}</span>
+                        <span
+                          className={`min-w-0 text-right break-words tabular-nums ${
+                            isCurrency
+                              ? 'font-mono font-bold text-cyan-700 dark:text-cyan-400'
+                              : cIdx === 0
+                                ? 'font-semibold text-slate-900 dark:text-white'
+                                : 'font-mono text-slate-800 dark:text-slate-100'
+                          }`}
+                        >
+                          {valStr}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {isPriceHistory && detailReportRow.trend && (
+                    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <span className="text-slate-500 dark:text-slate-400">Tren Harga</span>
+                      <span
+                        className={`font-bold ${
+                          detailReportRow.trend.startsWith('↗')
+                            ? 'text-rose-600'
+                            : detailReportRow.trend.startsWith('↘')
+                              ? 'text-emerald-600'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        {detailReportRow.trend}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setDetailReportRow(null)}
+                  className="min-h-[42px] w-full rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0"
+                >
+                  Tutup Detail
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Sheet: Ringkasan Laporan */}
+        {showSummarySheet && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setShowSummarySheet(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Ringkasan laporan"
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[85vh] sm:max-w-md sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-100 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                    Ringkasan Laporan
+                  </div>
+                  <h3 className="mt-0.5 text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+                    {reportOptions.find((o) => o.value === repType)?.label || 'Pratinjau Laporan'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSummarySheet(false)}
+                  aria-label="Tutup ringkasan laporan"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:px-5">
+                <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                  <div>
+                    <div className="text-[10px] text-slate-500">Periode</div>
+                    <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
+                      {repFrom || repTo ? `${repFrom || 'Awal'} – ${repTo || 'Kini'}` : 'Semua Tanggal'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500">Total Baris</div>
+                    <div className="mt-0.5 font-mono font-bold text-slate-800 dark:text-slate-100">
+                      {formatNumberID(repData?.totalRows ?? rows.length)}
+                    </div>
+                  </div>
+                  <div className="col-span-2 border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
+                    <div className="text-[10px] text-slate-500">Filter Produk</div>
+                    <div className="mt-0.5 font-semibold break-words text-slate-800 dark:text-slate-100">
+                      {repProduct
+                        ? (data?.master?.produk || []).find((p) => String(p.ID) === repProduct)
+                            ?.NamaProduk || repProduct
+                        : 'Semua Produk'}
+                    </div>
+                  </div>
+                </div>
+
+                {summaryStats.length > 0 && (
+                  <div className="space-y-2">
+                    {summaryStats.map((stat) => (
+                      <div
+                        key={stat.key}
+                        className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 ${stat.toneClass}`}
+                      >
+                        <span className={`text-xs font-semibold ${stat.labelClass}`}>
+                          {stat.label}
+                        </span>
+                        <span className="font-mono text-sm font-extrabold tabular-nums">
+                          {stat.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSummarySheet(false);
+                      void downloadServerReport('pdf');
+                    }}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl bg-cyan-700 px-2.5 py-2 text-xs font-bold text-white"
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                    <span>PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSummarySheet(false);
+                      void downloadServerReport('xlsx');
+                    }}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-2 text-xs font-bold text-white"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                    <span>Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSummarySheet(false);
+                      exportRowsToCsv(
+                        `laporan-${repType}.csv`,
+                        headers,
+                        rows as Array<Array<unknown>>,
+                      );
+                    }}
+                    className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold dark:border-slate-700"
+                  >
+                    <FileDown className="h-3.5 w-3.5 shrink-0" />
+                    <span>CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowSummarySheet(false)}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 sm:min-h-0 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -747,259 +1158,287 @@ export const LaporanConfigPage: React.FC<{
   if (mode === 'profilApotek') {
     const safeLogo = sanitizeImageSrc(profForm.logoData);
     return (
-      <section className="min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 sm:pb-4 dark:border-slate-800">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Profil &amp; Perizinan Apotek
-            </h2>
-            <p className="text-xs text-slate-500">
-              Kolom bertanda <span className="text-rose-600">*</span> wajib dilengkapi agar transaksi
-              dan dokumen resmi dapat diterbitkan.
-            </p>
-          </div>
-          <div className="no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap">
-            {(
-              [
-                ['basic', 'Informasi Dasar'],
-                ['license', 'Perizinan Apotek'],
-                ['pharmacist', 'Apoteker Penanggung Jawab'],
-              ] as const
-            ).map(([k, lbl]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setProfTab(k)}
-                className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-bold whitespace-nowrap sm:px-3.5 sm:py-2 sm:text-xs ${
-                  profTab === k
-                    ? 'bg-cyan-700 text-white'
-                    : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
-                }`}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <form onSubmit={handleSaveProfile} className="mt-4 space-y-4 sm:mt-5 sm:space-y-5">
-          {profTab === 'basic' && (
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4">
-              <div className="sm:col-span-2 flex flex-col items-start gap-3 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-4 dark:border-slate-800">
-                <div className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
-                  {safeLogo ? (
-                    <img
-                      src={safeLogo}
-                      alt="Logo Apotek"
-                      className="max-h-full max-w-full object-contain"
-                    />
-                  ) : (
-                    <span className="text-[11px] text-slate-400">Belum ada logo</span>
-                  )}
-                </div>
-                <div className="w-full sm:w-auto">
-                  <input
-                    ref={logoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handleLogoUpload}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => logoInputRef.current?.click()}
-                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto dark:border-slate-700"
-                  >
-                    <ImagePlus className="h-3.5 w-3.5 shrink-0" />
-                    <span>Unggah Logo Apotek (Maks 2 MB)</span>
-                  </button>
-                  {profForm.logoName && (
-                    <p className="mt-1 text-[11px] break-all text-slate-500">File: {profForm.logoName}</p>
-                  )}
-                </div>
-              </div>
-
+      <>
+        <section className="min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 sm:pb-4 dark:border-slate-800">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Profil &amp; Perizinan Apotek
+              </h2>
+              <p className="text-xs text-slate-500">
+                Kolom bertanda <span className="text-rose-600">*</span> wajib dilengkapi agar transaksi
+                dan dokumen resmi dapat diterbitkan.
+              </p>
+            </div>
+            <div className="no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap">
               {(
                 [
-                  ['namaApotek', 'Nama Apotek', true],
-                  ['provinsi', 'Provinsi', true],
-                  ['kabupaten', 'Kabupaten / Kota', true],
-                  ['kecamatan', 'Kecamatan', true],
-                  ['kelurahan', 'Kelurahan / Desa', true],
+                  ['basic', 'Info Dasar', 'Informasi Dasar'],
+                  ['license', 'Perizinan', 'Perizinan Apotek'],
+                  ['pharmacist', 'Apoteker PJ', 'Apoteker Penanggung Jawab'],
                 ] as const
-              ).map(([key, label, req]) => (
-                <div key={key}>
-                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    {label} {req && <span className="text-rose-600">*</span>}
+              ).map(([k, shortLbl, fullLbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setProfTab(k)}
+                  className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-bold whitespace-nowrap sm:px-3.5 sm:py-2 sm:text-xs ${
+                    profTab === k
+                      ? 'bg-cyan-700 text-white'
+                      : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <span className="sm:hidden">{shortLbl}</span>
+                  <span className="hidden sm:inline">{fullLbl}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveProfile} className="mt-3.5 space-y-3.5 sm:mt-5 sm:space-y-5">
+            {profTab === 'basic' && (
+              <div className="space-y-3 sm:grid sm:grid-cols-2 sm:gap-4 sm:space-y-0">
+                <div className="flex flex-row items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:col-span-2 sm:gap-4 sm:bg-transparent sm:p-4 dark:border-slate-800 dark:bg-slate-800/40 sm:dark:bg-transparent">
+                  <div className="flex h-14 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white sm:h-16 sm:w-28 dark:border-slate-700 dark:bg-slate-800">
+                    {safeLogo ? (
+                      <img
+                        src={safeLogo}
+                        alt="Logo Apotek"
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-[10px] text-slate-400 sm:text-[11px]">No Logo</span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 sm:w-auto sm:flex-none">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleLogoUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => logoInputRef.current?.click()}
+                      className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto sm:bg-transparent dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5 shrink-0" />
+                      <span className="sm:hidden">Unggah Logo</span>
+                      <span className="hidden sm:inline">Unggah Logo Apotek (Maks 2 MB)</span>
+                    </button>
+                    <p className="mt-1 truncate text-[10px] text-slate-500 sm:text-[11px]">
+                      {profForm.logoName ? `File: ${profForm.logoName}` : 'PNG/JPG/WebP maks. 2 MB'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:col-span-2 sm:grid-cols-2 sm:gap-4 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 dark:border-slate-800 dark:bg-slate-800/30 sm:dark:bg-transparent">
+                  {(
+                    [
+                      ['namaApotek', 'Nama Apotek', true],
+                      ['provinsi', 'Provinsi', true],
+                      ['kabupaten', 'Kabupaten / Kota', true],
+                      ['kecamatan', 'Kecamatan', true],
+                      ['kelurahan', 'Kelurahan / Desa', true],
+                    ] as const
+                  ).map(([key, label, req]) => (
+                    <div key={key}>
+                      <label className="block text-[11px] font-semibold text-slate-600 sm:text-xs dark:text-slate-300">
+                        {label} {req && <span className="text-rose-600">*</span>}
+                      </label>
+                      <input
+                        value={String(profForm[key] || '')}
+                        onChange={(e) => setProfForm({...profForm, [key]: e.target.value})}
+                        className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
+                  ))}
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-600 sm:text-xs dark:text-slate-300">
+                      Alamat Lengkap <span className="text-rose-600">*</span>
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={profForm.alamat || ''}
+                      onChange={(e) => setProfForm({...profForm, alamat: e.target.value})}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {profTab === 'license' && (
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 sm:gap-4 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 dark:border-slate-800 dark:bg-slate-800/30 sm:dark:bg-transparent">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 sm:text-xs dark:text-slate-300">
+                    Nomor SIA (Surat Izin Apotek) — Opsional
                   </label>
                   <input
-                    value={String(profForm[key] || '')}
-                    onChange={(e) => setProfForm({...profForm, [key]: e.target.value})}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    value={profForm.nomorSIA || ''}
+                    onChange={(e) => setProfForm({...profForm, nomorSIA: e.target.value})}
+                    placeholder="Contoh: 503/SIA/2026"
+                    className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
-              ))}
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Alamat Lengkap <span className="text-rose-600">*</span>
-                </label>
-                <textarea
-                  rows={2}
-                  value={profForm.alamat || ''}
-                  onChange={(e) => setProfForm({...profForm, alamat: e.target.value})}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 sm:text-xs dark:text-slate-300">
+                    Masa Berlaku SIA — Opsional
+                  </label>
+                  <input
+                    type="date"
+                    value={profForm.masaBerlakuSIA || ''}
+                    onChange={(e) => setProfForm({...profForm, masaBerlakuSIA: e.target.value})}
+                    className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
               </div>
+            )}
+
+            {profTab === 'pharmacist' && (
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-2 sm:gap-4 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 dark:border-slate-800 dark:bg-slate-800/30 sm:dark:bg-transparent">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 sm:text-xs dark:text-slate-300">
+                    Nama Apoteker Penanggung Jawab <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    value={profForm.apotekerNama || ''}
+                    onChange={(e) => setProfForm({...profForm, apotekerNama: e.target.value})}
+                    className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 sm:text-xs dark:text-slate-300">
+                    Nomor SIPA <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    value={profForm.nomorSIPA || ''}
+                    onChange={(e) => setProfForm({...profForm, nomorSIPA: e.target.value})}
+                    className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 sm:text-xs dark:text-slate-300">
+                    No. HP Apoteker (Opsional)
+                  </label>
+                  <input
+                    value={profForm.apotekerHP || ''}
+                    onChange={(e) => setProfForm({...profForm, apotekerHP: e.target.value})}
+                    className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 sm:text-xs dark:text-slate-300">
+                    Email Apoteker (Opsional)
+                  </label>
+                  <input
+                    type="email"
+                    value={profForm.apotekerEmail || ''}
+                    onChange={(e) => setProfForm({...profForm, apotekerEmail: e.target.value})}
+                    className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="submit"
+                disabled={profSaving}
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto"
+              >
+                <Save className="h-3.5 w-3.5 shrink-0" />
+                <span>{profSaving ? 'Menyimpan...' : 'Simpan Profil Apotek'}</span>
+              </button>
             </div>
-          )}
-
-          {profTab === 'license' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Nomor SIA (Surat Izin Apotek) — Opsional
-                </label>
-                <input
-                  value={profForm.nomorSIA || ''}
-                  onChange={(e) => setProfForm({...profForm, nomorSIA: e.target.value})}
-                  placeholder="Contoh: 503/SIA/2026"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Masa Berlaku SIA — Opsional
-                </label>
-                <input
-                  type="date"
-                  value={profForm.masaBerlakuSIA || ''}
-                  onChange={(e) => setProfForm({...profForm, masaBerlakuSIA: e.target.value})}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
-            </div>
-          )}
-
-          {profTab === 'pharmacist' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Nama Apoteker Penanggung Jawab <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  value={profForm.apotekerNama || ''}
-                  onChange={(e) => setProfForm({...profForm, apotekerNama: e.target.value})}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Nomor SIPA <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  value={profForm.nomorSIPA || ''}
-                  onChange={(e) => setProfForm({...profForm, nomorSIPA: e.target.value})}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  No. HP Apoteker (Opsional)
-                </label>
-                <input
-                  value={profForm.apotekerHP || ''}
-                  onChange={(e) => setProfForm({...profForm, apotekerHP: e.target.value})}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Email Apoteker (Opsional)
-                </label>
-                <input
-                  type="email"
-                  value={profForm.apotekerEmail || ''}
-                  onChange={(e) => setProfForm({...profForm, apotekerEmail: e.target.value})}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={profSaving}
-              className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white sm:min-h-0 sm:w-auto"
-            >
-              <Save className="h-3.5 w-3.5 shrink-0" />
-              <span>{profSaving ? 'Menyimpan...' : 'Simpan Profil Apotek'}</span>
-            </button>
-          </div>
-        </form>
-      </section>
+          </form>
+        </section>
+        {renderConfirmSheet()}
+      </>
     );
   }
 
   if (mode === 'pengaturan') {
+    const executeSaveConfig = async () => {
+      setCfgSaving(true);
+      try {
+        await apotekApi.call('saveConfig', {
+          taxPercent: String(taxPercent),
+          defaultDiscount: String(discPercent),
+        });
+        showToast('Konfigurasi pajak & diskon tersimpan.');
+        await refreshBootstrap();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.', 'error');
+      } finally {
+        setCfgSaving(false);
+      }
+    };
     return (
-      <section className="max-w-lg rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Konfigurasi Pajak &amp; Diskon Default
-        </h2>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setCfgSaving(true);
-            try {
-              await apotekApi.call('saveConfig', {
-                taxPercent: String(taxPercent),
-                defaultDiscount: String(discPercent),
+      <>
+        <section className="max-w-lg rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            Konfigurasi Pajak &amp; Diskon Default
+          </h2>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setConfirmSheet({
+                title: 'Konfirmasi Pengaturan Pajak & Diskon',
+                message: 'Simpan tarif default berikut untuk transaksi Kasir POS baru?',
+                summary: [
+                  {label: 'Pajak Default', value: `${taxPercent}%`},
+                  {label: 'Diskon Default', value: `${discPercent}%`},
+                ],
+                confirmLabel: 'Ya, Simpan',
+                onConfirm: executeSaveConfig,
               });
-              showToast('Konfigurasi pajak & diskon tersimpan.');
-              await refreshBootstrap();
-            } catch (err) {
-              showToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.', 'error');
-            } finally {
-              setCfgSaving(false);
-            }
-          }}
-          className="mt-4 space-y-4"
-        >
-          <div>
-            <label className="block text-xs font-semibold">Pajak Default (%)</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step="0.01"
-              value={taxPercent}
-              onChange={(e) => setTaxPercent(Number(e.target.value))}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-800"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold">Diskon Default (%)</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step="0.01"
-              value={discPercent}
-              onChange={(e) => setDiscPercent(Number(e.target.value))}
-              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-800"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={cfgSaving}
-            className="min-h-[42px] w-full rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white sm:min-h-0 sm:w-auto"
+            }}
+            className="mt-4 space-y-3.5 sm:space-y-4"
           >
-            {cfgSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
-          </button>
-        </form>
-      </section>
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/50 p-3 sm:grid-cols-1 sm:gap-4 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 dark:border-slate-800 dark:bg-slate-800/30 sm:dark:bg-transparent">
+              <div>
+                <label className="block text-[11px] font-semibold sm:text-xs">
+                  Pajak Default (%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={taxPercent}
+                  onChange={(e) => setTaxPercent(Number(e.target.value))}
+                  className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold sm:text-xs">
+                  Diskon Default (%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={discPercent}
+                  onChange={(e) => setDiscPercent(Number(e.target.value))}
+                  className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm sm:min-h-0 sm:bg-transparent dark:border-slate-700 dark:bg-slate-800"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={cfgSaving}
+              className="min-h-[42px] w-full rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto"
+            >
+              {cfgSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
+            </button>
+          </form>
+        </section>
+        {renderConfirmSheet()}
+      </>
     );
   }
 
@@ -1014,24 +1453,25 @@ export const LaporanConfigPage: React.FC<{
       printerState.supported.serial;
 
     return (
-      <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
-        <div className="space-y-4 sm:space-y-5 xl:col-span-7">
+      <>
+      <div className="grid min-w-0 max-w-full grid-cols-1 gap-3.5 sm:gap-6 xl:grid-cols-12">
+        <div className="space-y-3.5 sm:space-y-5 xl:col-span-7">
           {/* Koneksi Printer Thermal */}
           <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
                   Koneksi Printer Thermal (Bluetooth / USB)
                 </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Cetak struk penjualan ESC/POS langsung dari browser ke printer thermal 58 mm atau 80 mm.
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Cetak struk penjualan ESC/POS langsung ke printer thermal 58 mm atau 80 mm.
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold">
+              <div className="flex items-center gap-1.5 rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold sm:bg-transparent sm:p-0 dark:bg-slate-800/50 sm:dark:bg-transparent">
                 {printerState.connected ? (
                   <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>Terhubung · {printerState.deviceName}</span>
+                    <span className="break-words">Terhubung · {printerState.deviceName}</span>
                   </span>
                 ) : (
                   <span className="text-slate-500 dark:text-slate-400">
@@ -1043,12 +1483,12 @@ export const LaporanConfigPage: React.FC<{
               </div>
             </div>
 
-            <div className="no-scrollbar mt-4 flex w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:gap-2 dark:bg-slate-800/80">
+            <div className="no-scrollbar mt-3.5 flex w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:mt-4 sm:gap-2 dark:bg-slate-800/80">
               {(
                 [
-                  {id: 'bluetooth', label: 'Bluetooth (BLE)', icon: Bluetooth, ok: printerState.supported.bluetooth},
-                  {id: 'usb', label: 'USB (WebUSB)', icon: Usb, ok: printerState.supported.usb},
-                  {id: 'serial', label: 'USB Serial (COM)', icon: Cable, ok: printerState.supported.serial},
+                  {id: 'bluetooth', short: 'Bluetooth', label: 'Bluetooth (BLE)', icon: Bluetooth, ok: printerState.supported.bluetooth},
+                  {id: 'usb', short: 'USB', label: 'USB (WebUSB)', icon: Usb, ok: printerState.supported.usb},
+                  {id: 'serial', short: 'Serial', label: 'USB Serial (COM)', icon: Cable, ok: printerState.supported.serial},
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
@@ -1058,14 +1498,15 @@ export const LaporanConfigPage: React.FC<{
                     key={tab.id}
                     type="button"
                     onClick={() => setRcptDraft({...rcptDraft, preferredTransport: tab.id})}
-                    className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                    className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition sm:px-3 ${
                       active
                         ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{tab.label}</span>
+                    <span className="sm:hidden">{tab.short}</span>
+                    <span className="hidden sm:inline">{tab.label}</span>
                   </button>
                 );
               })}
@@ -1136,7 +1577,15 @@ export const LaporanConfigPage: React.FC<{
                   </button>
                   <button
                     type="button"
-                    onClick={() => void disconnectThermalPrinter()}
+                    onClick={() =>
+                      setConfirmSheet({
+                        title: 'Putuskan Koneksi Printer',
+                        message: `Putuskan sambungan dari "${printerState.deviceName || 'printer thermal'}"? Anda dapat menghubungkannya kembali kapan saja.`,
+                        confirmLabel: 'Ya, Putuskan',
+                        danger: true,
+                        onConfirm: disconnectThermalPrinter,
+                      })
+                    }
                     className="inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     <Unplug className="h-3.5 w-3.5" />
@@ -1316,9 +1765,9 @@ export const LaporanConfigPage: React.FC<{
               Ukuran Kertas &amp; Elemen Struk
             </h2>
 
-            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:mt-4 sm:grid-cols-3 sm:gap-4">
               <div>
-                <label className="block text-xs font-semibold">Lebar Kertas</label>
+                <label className="block text-[11px] font-semibold sm:text-xs">Lebar Kertas</label>
                 <select
                   value={rcptDraft.receiptWidth}
                   onChange={(e) => {
@@ -1329,32 +1778,18 @@ export const LaporanConfigPage: React.FC<{
                       charsPerLine: nextW === '58' ? 32 : 48,
                     });
                   }}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:min-h-0 sm:px-3 dark:border-slate-700 dark:bg-slate-800"
                 >
-                  <option value="58">58 mm (Mini Thermal)</option>
-                  <option value="80">80 mm (POS Standar)</option>
+                  <option value="58">58 mm (Mini)</option>
+                  <option value="80">80 mm (Standar)</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold">Kolom Karakter ESC/POS</label>
-                <select
-                  value={rcptDraft.charsPerLine || (rcptDraft.receiptWidth === '58' ? 32 : 48)}
-                  onChange={(e) =>
-                    setRcptDraft({...rcptDraft, charsPerLine: Number(e.target.value) || 32})
-                  }
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                >
-                  <option value={32}>32 kolom (58 mm)</option>
-                  <option value={42}>42 kolom (80 mm rapat)</option>
-                  <option value={48}>48 kolom (80 mm standar)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold">Ukuran Huruf Pratinjau</label>
+                <label className="block text-[11px] font-semibold sm:text-xs">Ukuran Huruf</label>
                 <select
                   value={rcptDraft.fontSize}
                   onChange={(e) => setRcptDraft({...rcptDraft, fontSize: e.target.value})}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:min-h-0 sm:px-3 dark:border-slate-700 dark:bg-slate-800"
                 >
                   {['9', '10', '11', '12', '13'].map((sz) => (
                     <option key={sz} value={sz}>
@@ -1363,9 +1798,25 @@ export const LaporanConfigPage: React.FC<{
                   ))}
                 </select>
               </div>
+              <div className="col-span-2 sm:col-span-1">
+                <label className="block text-[11px] font-semibold sm:text-xs">
+                  Kolom Karakter ESC/POS
+                </label>
+                <select
+                  value={rcptDraft.charsPerLine || (rcptDraft.receiptWidth === '58' ? 32 : 48)}
+                  onChange={(e) =>
+                    setRcptDraft({...rcptDraft, charsPerLine: Number(e.target.value) || 32})
+                  }
+                  className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs sm:min-h-0 sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value={32}>32 kolom (58 mm)</option>
+                  <option value={42}>42 kolom (80 mm rapat)</option>
+                  <option value={48}>48 kolom (80 mm standar)</option>
+                </select>
+              </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-1.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs sm:grid-cols-2 sm:gap-2 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 dark:border-slate-800 dark:bg-slate-800/40 sm:dark:bg-transparent">
               {(
                 [
                   ['showReceiptNo', 'Tampilkan nomor struk'],
@@ -1379,7 +1830,7 @@ export const LaporanConfigPage: React.FC<{
                   ['showCashInfo', 'Tampilkan uang diterima & kembalian'],
                 ] as const
               ).map(([key, label]) => (
-                <label key={key} className="flex items-center gap-2">
+                <label key={key} className="flex min-h-[30px] items-center gap-2 sm:min-h-0">
                   <input
                     type="checkbox"
                     checked={Boolean(rcptDraft[key])}
@@ -1393,7 +1844,16 @@ export const LaporanConfigPage: React.FC<{
             <div className="mt-5 flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3 dark:border-slate-800">
               <button
                 type="button"
-                onClick={resetReceiptPrefs}
+                onClick={() =>
+                  setConfirmSheet({
+                    title: 'Reset Pengaturan Struk',
+                    message:
+                      'Kembalikan semua kustomisasi header, footer, ukuran kertas, dan elemen struk ke setelan bawaan?',
+                    confirmLabel: 'Ya, Reset Default',
+                    danger: true,
+                    onConfirm: resetReceiptPrefs,
+                  })
+                }
                 className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:w-auto dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -1401,7 +1861,33 @@ export const LaporanConfigPage: React.FC<{
               </button>
               <button
                 type="button"
-                onClick={() => saveReceiptPrefs(rcptDraft)}
+                onClick={() =>
+                  setConfirmSheet({
+                    title: 'Simpan Pengaturan Struk',
+                    message: 'Terapkan pengaturan format struk berikut untuk cetak kasir dan thermal?',
+                    summary: [
+                      {label: 'Lebar Kertas', value: `${rcptDraft.receiptWidth} mm`},
+                      {
+                        label: 'Kolom Karakter',
+                        value: `${rcptDraft.charsPerLine || (rcptDraft.receiptWidth === '58' ? 32 : 48)} kolom`,
+                      },
+                      {
+                        label: 'Perataan Header',
+                        value: rcptDraft.headerAlign === 'left' ? 'Rata Kiri' : 'Rata Tengah',
+                      },
+                      {
+                        label: 'Cetak Otomatis',
+                        value: rcptDraft.autoPrintThermal ? 'Aktif' : 'Nonaktif',
+                      },
+                      {
+                        label: 'Auto-Cut ESC/POS',
+                        value: rcptDraft.autoCut ? 'Aktif' : 'Nonaktif',
+                      },
+                    ],
+                    confirmLabel: 'Ya, Simpan',
+                    onConfirm: () => saveReceiptPrefs(rcptDraft),
+                  })
+                }
                 className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto"
               >
                 <Save className="h-3.5 w-3.5" />
@@ -1449,6 +1935,8 @@ export const LaporanConfigPage: React.FC<{
           </section>
         </aside>
       </div>
+      {renderConfirmSheet()}
+      </>
     );
   }
 

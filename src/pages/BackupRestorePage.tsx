@@ -20,7 +20,9 @@ export const BackupRestorePage: React.FC = () => {
   const isAdmin = String(user?.role || '').toUpperCase() === 'ADMIN';
   const isOwner = isAdmin && Boolean(user?.isLicenseOwner);
   const canBackupRestore = isOwner || hasFeature('backupRestore');
+  const canBackupDatabase = isOwner || hasFeature('backupRestoreDatabase');
   const canImportBackup = isOwner || hasFeature('backupRestoreImport');
+  const canMonitoring = isOwner || hasFeature('backupRestoreMonitoring');
 
   const [busy, setBusy] = useState(false);
   const [backupStatus, setBackupStatus] = useState<BackupStatusInfo | null>(null);
@@ -29,14 +31,14 @@ export const BackupRestorePage: React.FC = () => {
   const dryRunInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadBackupStatus = useCallback(async () => {
-    if (!canBackupRestore) return;
+    if (!canBackupRestore && !canBackupDatabase && !canMonitoring) return;
     try {
       const st = await apotekApi.call<BackupStatusInfo>('getBackupStatus');
       setBackupStatus(st);
     } catch {
       // Optional depending on tenant permissions
     }
-  }, [canBackupRestore]);
+  }, [canBackupRestore, canBackupDatabase, canMonitoring]);
 
   useEffect(() => {
     void loadBackupStatus();
@@ -136,6 +138,22 @@ export const BackupRestorePage: React.FC = () => {
 
   return (
     <div className="min-w-0 max-w-full space-y-3 sm:space-y-6">
+      {!canBackupDatabase && !canMonitoring && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 sm:p-5 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" />
+            <div>
+              <h2 className="text-sm font-bold">Akses Sub-Fitur Dibatasi</h2>
+              <p className="mt-1">
+                Sub-fitur Backup &amp; Restore Database Toko dan Ketahanan Data &amp; Monitoring
+                belum diaktifkan pada Manajemen Modul &amp; Fitur Tenant atau hak akses peran Anda.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {canBackupDatabase && (
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-start gap-2 sm:items-center">
           <DatabaseBackup className="mt-0.5 h-5 w-5 shrink-0 text-cyan-700 sm:mt-0" />
@@ -216,8 +234,9 @@ export const BackupRestorePage: React.FC = () => {
           </div>
         )}
       </section>
+      )}
 
-      {isOwner && (
+      {canMonitoring && (
         <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-start gap-2 sm:items-center">
             <HardDrive className="mt-0.5 h-5 w-5 shrink-0 text-cyan-700 sm:mt-0" />

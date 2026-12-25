@@ -165,8 +165,16 @@ export const FEATURE_CATALOG_CATEGORIES: FeatureCategoryGroup[] = [
         label: 'Backup & Restore',
         subFeatures: [
           {
+            key: 'backupRestoreDatabase',
+            label: 'Backup & Restore Database Toko',
+          },
+          {
             key: 'backupRestoreImport',
             label: 'Restore Timpa Database dari File JSON',
+          },
+          {
+            key: 'backupRestoreMonitoring',
+            label: 'Ketahanan Data & Monitoring (Owner)',
           },
         ],
       },
@@ -309,7 +317,9 @@ export const DEFAULT_TENANT_FEATURE_CATALOG: Record<string, string> = {
   profilApotek: 'Profil Apotek',
   pengaturan: 'Pajak & Diskon',
   backupRestore: 'Backup & Restore',
+  backupRestoreDatabase: 'Backup & Restore — Backup & Restore Database Toko',
   backupRestoreImport: 'Backup & Restore — Restore Timpa Database dari File JSON',
+  backupRestoreMonitoring: 'Backup & Restore — Ketahanan Data & Monitoring (Owner)',
   printerStruk: 'Printer & Struk',
   auditLog: 'Aktivitas Log',
   auditLogRetention: 'Audit Log — Tab Retensi, Cadangan & Pemulihan',
@@ -531,7 +541,9 @@ export const TENANT_MODULE_PRESETS: Array<{id: string; label: string; keys: stri
       'pengaturan',
       'printerStruk',
       'backupRestore',
+      'backupRestoreDatabase',
       'backupRestoreImport',
+      'backupRestoreMonitoring',
       'auditLog',
       'auditLogRetention',
       'systemHealthDashboard',

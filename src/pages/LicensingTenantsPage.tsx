@@ -349,7 +349,7 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
             : null;
       const featureMap =
         candidateFeatures && Object.keys(candidateFeatures).length > 0
-          ? candidateFeatures
+          ? {...DEFAULT_TENANT_FEATURE_CATALOG, ...candidateFeatures}
           : DEFAULT_TENANT_FEATURE_CATALOG;
       const allKeys = Object.keys(featureMap);
       const nextMode = String(raw?.mode || 'ALL').toUpperCase() === 'CUSTOM' ? 'CUSTOM' : 'ALL';
