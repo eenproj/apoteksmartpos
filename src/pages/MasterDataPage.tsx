@@ -340,6 +340,7 @@ export const MasterDataPage: React.FC<{
   const [rbacConfig, setRbacConfig] = useState<FeatureAccessConfig | null>(null);
   const [rbacSaving, setRbacSaving] = useState(false);
   const [rbacSearch, setRbacSearch] = useState('');
+  const [rbacMobileRole, setRbacMobileRole] = useState<RbacRoleKey>('APOTEKER');
 
   const [myLicense, setMyLicense] = useState<MyLicenseInfo | null>(null);
   const [delegatedUsers, setDelegatedUsers] = useState<LicenseRecord[]>([]);
@@ -2139,7 +2140,102 @@ export const MasterDataPage: React.FC<{
             </div>
           </div>
 
-          <div className="mt-4 overflow-x-auto">
+          <div className="mt-3 space-y-2.5 md:hidden">
+            {loading ? (
+              <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                Memuat pengguna...
+              </div>
+            ) : users.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                Data pengguna tidak ditemukan atau Anda tidak memiliki hak akses.
+              </div>
+            ) : (
+              users.map((u) => {
+                const isTargetAdmin = String(u.Role || '').toUpperCase() === 'ADMIN';
+                const canMutateRow = isAdmin || !isTargetAdmin;
+                const isActive = String(u.Status || 'AKTIF').toUpperCase() === 'AKTIF';
+                return (
+                  <div
+                    key={String(u.ID)}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold break-words text-slate-900 dark:text-white">
+                          {u.Nama}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                          @{u.Username || '-'} · {u.Role}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 text-[11px] font-bold ${
+                          isActive ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {u.Status || 'AKTIF'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-[11px] break-all text-slate-600 dark:text-slate-300">
+                      {u.Email}
+                    </div>
+                    {canManageUsers && (
+                      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5 dark:border-slate-700/70">
+                        {canMutateRow ? (
+                          <div className="flex w-full gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setUserModal({
+                                  ID: u.ID,
+                                  Username: u.Username || '',
+                                  Nama: u.Nama,
+                                  Email: u.Email,
+                                  Role: u.Role,
+                                  Status: u.Status || 'AKTIF',
+                                  Password: '',
+                                })
+                              }
+                              className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void toggleUserStatus(u)}
+                              title="Ubah Status Aktif"
+                              aria-label="Ubah Status Aktif"
+                              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                            >
+                              <Power className="h-3.5 w-3.5" />
+                            </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteManagedUser(u)}
+                                title="Hapus Pengguna Permanen"
+                                aria-label="Hapus Pengguna Permanen"
+                                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] font-medium text-slate-400">
+                            Dilindungi Admin
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto md:block">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                 <tr>
@@ -2241,7 +2337,7 @@ export const MasterDataPage: React.FC<{
             </table>
           </div>
 
-          <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
+          <div className="mt-4 flex flex-col gap-2 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
             <span>
               Halaman {userPage} / {userTotalPages}
             </span>
@@ -2250,7 +2346,7 @@ export const MasterDataPage: React.FC<{
                 type="button"
                 disabled={userPage <= 1}
                 onClick={() => void loadUsers(userPage - 1)}
-                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+                className="min-h-[38px] flex-1 rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 sm:min-h-0 sm:flex-none dark:border-slate-700"
               >
                 Prev
               </button>
@@ -2258,7 +2354,7 @@ export const MasterDataPage: React.FC<{
                 type="button"
                 disabled={userPage >= userTotalPages}
                 onClick={() => void loadUsers(userPage + 1)}
-                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+                className="min-h-[38px] flex-1 rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 sm:min-h-0 sm:flex-none dark:border-slate-700"
               >
                 Next
               </button>
@@ -2269,19 +2365,19 @@ export const MasterDataPage: React.FC<{
         {isNonOwnerAdmin && canManageRbac && (
           <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-cyan-700" />
+              <KeyRound className="h-4 w-4 shrink-0 text-cyan-700" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Informasi Lisensi Toko &amp; Delegasi Pengguna
               </h3>
             </div>
             {myLicense && (
-              <div className="mt-3 grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3.5 text-xs sm:grid-cols-4 dark:bg-slate-800/60">
-                <div>
-                  <div className="text-slate-500">Email Admin</div>
-                  <div className="mt-0.5 font-semibold">{myLicense.Email || '-'}</div>
+              <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 p-3 text-xs sm:grid-cols-4 sm:gap-3 sm:p-3.5 dark:bg-slate-800/60">
+                <div className="min-w-0">
+                  <div className="text-[11px] text-slate-500">Email Admin</div>
+                  <div className="mt-0.5 font-semibold break-all">{myLicense.Email || '-'}</div>
                 </div>
-                <div>
-                  <div className="text-slate-500">Status Lisensi</div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-slate-500">Status Lisensi</div>
                   <div
                     className={`mt-0.5 font-bold ${
                       myLicense.IsValid ? 'text-emerald-600' : 'text-rose-600'
@@ -2290,19 +2386,56 @@ export const MasterDataPage: React.FC<{
                     {myLicense.Status || (myLicense.IsValid ? 'AKTIF' : 'NONAKTIF')}
                   </div>
                 </div>
-                <div>
-                  <div className="text-slate-500">Mulai Berlaku</div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-slate-500">Mulai Berlaku</div>
                   <div className="mt-0.5 font-mono">{formatDateID(myLicense.StartDate)}</div>
                 </div>
-                <div>
-                  <div className="text-slate-500">Kedaluwarsa</div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-slate-500">Kedaluwarsa</div>
                   <div className="mt-0.5 font-mono font-bold">
                     {formatDateID(myLicense.ExpiryDate)}
                   </div>
                 </div>
               </div>
             )}
-            <div className="mt-4 overflow-x-auto">
+            <div className="mt-3 space-y-2 md:hidden">
+              {delegatedUsers.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 py-4 text-center text-xs text-slate-500 dark:border-slate-700">
+                  Belum ada lisensi pengguna bawahan yang didelegasikan.
+                </div>
+              ) : (
+                delegatedUsers.map((lic) => (
+                  <div
+                    key={lic.LicenseID}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 font-medium break-all">{lic.Email}</span>
+                      <span
+                        className={`shrink-0 font-bold ${
+                          lic.Status === 'AKTIF' ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {lic.Status}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-slate-500">
+                        s.d. {formatDateID(lic.ExpiryDate)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void toggleDelegatedLicense(lic)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        {lic.Status === 'AKTIF' ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="mt-4 hidden overflow-x-auto md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                   <tr>
@@ -2480,7 +2613,7 @@ export const MasterDataPage: React.FC<{
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="border-b border-slate-100 px-4 py-2.5 sm:px-6 sm:py-3 dark:border-slate-800">
+              <div className="space-y-2 border-b border-slate-100 px-3.5 py-2.5 sm:px-6 sm:py-3 dark:border-slate-800">
                 <div className="relative max-w-sm">
                   <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
@@ -2488,11 +2621,181 @@ export const MasterDataPage: React.FC<{
                     value={rbacSearch}
                     onChange={(e) => setRbacSearch(e.target.value)}
                     placeholder="Cari nama fitur atau kode izin..."
-                    className="w-full rounded-xl border border-slate-300 py-1.5 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-8 text-xs sm:py-1.5 dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
+                <div className="flex items-center gap-1.5 md:hidden">
+                  <div className="no-scrollbar flex min-w-0 flex-1 flex-nowrap gap-1 overflow-x-auto">
+                    {RBAC_ROLES.map((r) => {
+                      const allowedKeys = Object.keys(rbacConfig.features || {});
+                      const allowedSet = new Set(allowedKeys);
+                      const activeCount = (rbacConfig.roles[r] || []).filter((k) =>
+                        allowedSet.has(k),
+                      ).length;
+                      const selected = rbacMobileRole === r;
+                      return (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setRbacMobileRole(r)}
+                          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap ${
+                            selected
+                              ? 'bg-cyan-700 text-white'
+                              : 'border border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {r}{' '}
+                          <span className="font-mono text-[10px] opacity-80">
+                            {activeCount}/{allowedKeys.length}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleAllRbacForRole(rbacMobileRole)}
+                    className="shrink-0 rounded-lg border border-cyan-700 px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap text-cyan-700 dark:border-cyan-500 dark:text-cyan-400"
+                  >
+                    {(() => {
+                      const allowedKeys = Object.keys(rbacConfig.features || {});
+                      const allowedSet = new Set(allowedKeys);
+                      const activeCount = (rbacConfig.roles[rbacMobileRole] || []).filter((k) =>
+                        allowedSet.has(k),
+                      ).length;
+                      return allowedKeys.length > 0 && activeCount >= allowedKeys.length
+                        ? 'Kosongkan'
+                        : 'Semua';
+                    })()}
+                  </button>
+                </div>
               </div>
-              <div className="overflow-x-auto overflow-y-auto p-3 sm:p-6">
+              <div className="flex-1 overflow-y-auto p-3 sm:p-6">
+                {/* Mobile Single-Role Checklist */}
+                <div className="space-y-3 md:hidden">
+                  {(() => {
+                    const featMap = rbacConfig.features || {};
+                    const q = rbacSearch.trim().toLowerCase();
+                    const matchKey = (k: string, fallbackLabel?: string) => {
+                      if (!q) return true;
+                      const text = String(featMap[k] || fallbackLabel || '').toLowerCase();
+                      return k.toLowerCase().includes(q) || text.includes(q);
+                    };
+                    const renderedKeys = new Set<string>();
+                    const sections: React.ReactNode[] = [];
+                    const roleList = rbacConfig.roles[rbacMobileRole] || [];
+
+                    FEATURE_CATALOG_CATEGORIES.forEach((cat) => {
+                      const items: React.ReactNode[] = [];
+                      cat.modules.forEach((mod) => {
+                        const hasMod = Boolean(featMap[mod.key]);
+                        const visibleSubs = (mod.subFeatures || []).filter(
+                          (sub) =>
+                            Boolean(featMap[sub.key]) &&
+                            (matchKey(sub.key, sub.label) || matchKey(mod.key, mod.label)),
+                        );
+                        const modVisible =
+                          hasMod && (matchKey(mod.key, mod.label) || visibleSubs.length > 0);
+                        if (modVisible) {
+                          renderedKeys.add(mod.key);
+                          items.push(
+                            <label
+                              key={mod.key}
+                              className="flex min-h-[42px] cursor-pointer items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                            >
+                              <span className="min-w-0 break-words">
+                                {featMap[mod.key] || mod.label}
+                                <span className="ml-1 font-mono text-[10px] font-normal text-slate-400">
+                                  ({mod.key})
+                                </span>
+                              </span>
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 shrink-0 accent-cyan-700"
+                                checked={roleList.includes(mod.key)}
+                                onChange={() => toggleRbacFeature(rbacMobileRole, mod.key)}
+                              />
+                            </label>,
+                          );
+                        }
+                        visibleSubs.forEach((sub) => {
+                          renderedKeys.add(sub.key);
+                          items.push(
+                            <label
+                              key={sub.key}
+                              className="flex min-h-[38px] cursor-pointer items-center justify-between gap-3 rounded-lg bg-slate-50/70 py-1.5 pr-3 pl-6 text-xs text-slate-700 dark:bg-slate-800/40 dark:text-slate-300"
+                            >
+                              <span className="min-w-0 break-words">
+                                <span className="mr-1 text-slate-400" aria-hidden="true">
+                                  └
+                                </span>
+                                {sub.label}
+                              </span>
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 shrink-0 accent-cyan-700"
+                                checked={roleList.includes(sub.key)}
+                                onChange={() => toggleRbacFeature(rbacMobileRole, sub.key)}
+                              />
+                            </label>,
+                          );
+                        });
+                      });
+                      if (items.length > 0) {
+                        sections.push(
+                          <div
+                            key={`mob-cat-${cat.id}`}
+                            className="space-y-1 rounded-xl border border-slate-200 bg-slate-50/40 p-2 dark:border-slate-800 dark:bg-slate-800/20"
+                          >
+                            <div className="px-1.5 pt-0.5 pb-1 text-[10px] font-bold tracking-wide uppercase text-slate-500">
+                              {cat.label}
+                            </div>
+                            {items}
+                          </div>,
+                        );
+                      }
+                    });
+
+                    const extraEntries = Object.entries(featMap).filter(
+                      ([k, label]) => !renderedKeys.has(k) && matchKey(k, label),
+                    );
+                    if (extraEntries.length > 0) {
+                      sections.push(
+                        <div
+                          key="mob-cat-extra"
+                          className="space-y-1 rounded-xl border border-slate-200 bg-slate-50/40 p-2 dark:border-slate-800 dark:bg-slate-800/20"
+                        >
+                          <div className="px-1.5 pt-0.5 pb-1 text-[10px] font-bold tracking-wide uppercase text-slate-500">
+                            Fitur Lainnya
+                          </div>
+                          {extraEntries.map(([featKey, label]) => (
+                            <label
+                              key={featKey}
+                              className="flex min-h-[40px] cursor-pointer items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 text-xs text-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                            >
+                              <span className="min-w-0 break-words">
+                                {label}
+                                <span className="ml-1 font-mono text-[10px] text-slate-400">
+                                  ({featKey})
+                                </span>
+                              </span>
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 shrink-0 accent-cyan-700"
+                                checked={roleList.includes(featKey)}
+                                onChange={() => toggleRbacFeature(rbacMobileRole, featKey)}
+                              />
+                            </label>
+                          ))}
+                        </div>,
+                      );
+                    }
+                    return sections;
+                  })()}
+                </div>
+
+                {/* Desktop Matrix Table */}
+                <div className="hidden overflow-x-auto md:block">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                     <tr>
@@ -2652,8 +2955,9 @@ export const MasterDataPage: React.FC<{
                     })()}
                   </tbody>
                 </table>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3.5 py-3 sm:px-6 sm:py-4 dark:border-slate-800">
+              <div className="flex flex-col gap-2 border-t border-slate-200 px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => {
@@ -2672,7 +2976,7 @@ export const MasterDataPage: React.FC<{
                       roles: {...rbacConfig.roles, ...filteredDefaults},
                     });
                   }}
-                  className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+                  className="min-h-[38px] w-full rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto dark:border-slate-700"
                 >
                   Reset ke Default
                 </button>

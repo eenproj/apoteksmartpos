@@ -404,17 +404,17 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
   }, [data, soldProductIds]);
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 max-w-full space-y-3 sm:space-y-6">
       {mode === 'returns' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center gap-2">
-            <RotateCcw className="h-4 w-4 text-cyan-700" />
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            <RotateCcw className="h-4 w-4 shrink-0 text-cyan-700" />
+            <h2 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">
               Input Retur Penjualan Multi-Item
             </h2>
           </div>
 
-          <form onSubmit={submitReturn} className="mt-4 space-y-4">
+          <form onSubmit={submitReturn} className="mt-3 space-y-3 sm:mt-4 sm:space-y-4">
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-6">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
@@ -492,8 +492,8 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
               </div>
             </div>
 
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="min-w-[220px] flex-1">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-end sm:gap-3">
+              <div className="min-w-0 flex-1 sm:min-w-[220px]">
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
                   Alasan Retur
                 </label>
@@ -505,106 +505,141 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
-              <button
-                type="button"
-                onClick={addReturnItemToCart}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-400 dark:hover:bg-cyan-950/30"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Tambah ke Daftar Retur</span>
-              </button>
-              <button
-                type="submit"
-                disabled={retBusy}
-                className="rounded-xl bg-cyan-700 px-5 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
-              >
-                {retBusy ? 'Menyimpan...' : `Simpan${retCart.length ? ` (${retCart.length} item)` : ''}`}
-              </button>
+              <div className="flex gap-2 sm:shrink-0">
+                <button
+                  type="button"
+                  onClick={addReturnItemToCart}
+                  className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-700 px-3 py-2 text-xs font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 sm:min-h-0 sm:flex-none sm:px-4 dark:border-cyan-500 dark:text-cyan-400 dark:hover:bg-cyan-950/30"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">Tambah Item</span>
+                  <span className="hidden sm:inline">Tambah ke Daftar Retur</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={retBusy}
+                  className="min-h-[40px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-0 sm:flex-none sm:px-5"
+                >
+                  {retBusy ? 'Menyimpan...' : `Simpan${retCart.length ? ` (${retCart.length})` : ''}`}
+                </button>
+              </div>
             </div>
 
             {retCart.length > 0 && (
-              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800/70">
-                    <tr>
-                      <th className="px-3 py-2 font-semibold">Produk</th>
-                      <th className="px-3 py-2 font-semibold">No. Batch</th>
-                      <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                      <th className="px-3 py-2 font-semibold">Alasan</th>
-                      <th className="px-3 py-2 text-right font-semibold">Hapus</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {retCart.map((it, idx) => (
-                      <tr key={`${it.ProdukID}_${it.NoBatch}`}>
-                        <td className="px-3 py-2 font-semibold">{it.NamaProduk}</td>
-                        <td className="px-3 py-2 font-mono">{it.NoBatch}</td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">
-                          {it.Qty} / {it.MaxQty}
-                        </td>
-                        <td className="px-3 py-2 text-slate-500">{it.Alasan || '-'}</td>
-                        <td className="px-3 py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))}
-                            className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
+              <>
+                <div className="space-y-2 md:hidden">
+                  {retCart.map((it, idx) => (
+                    <div
+                      key={`${it.ProdukID}_${it.NoBatch}`}
+                      className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                          {it.NamaProduk}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                          Batch {it.NoBatch} · Qty {it.Qty}/{it.MaxQty}
+                        </div>
+                        {it.Alasan && (
+                          <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                            {it.Alasan}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Hapus ${it.NamaProduk}`}
+                        onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800/70">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">Produk</th>
+                        <th className="px-3 py-2 font-semibold">No. Batch</th>
+                        <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                        <th className="px-3 py-2 font-semibold">Alasan</th>
+                        <th className="px-3 py-2 text-right font-semibold">Hapus</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {retCart.map((it, idx) => (
+                        <tr key={`${it.ProdukID}_${it.NoBatch}`}>
+                          <td className="px-3 py-2 font-semibold">{it.NamaProduk}</td>
+                          <td className="px-3 py-2 font-mono">{it.NoBatch}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            {it.Qty} / {it.MaxQty}
+                          </td>
+                          <td className="px-3 py-2 text-slate-500">{it.Alasan || '-'}</td>
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))}
+                              className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </form>
         </section>
       )}
 
       {mode === 'sales' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
               <BarChart3 className="h-4 w-4 text-cyan-700" />
-              <span>Ringkasan Penjualan Periode</span>
+              <span>Ringkasan Penjualan</span>
             </div>
             <button
               type="button"
               onClick={() => setShowSummary((v) => !v)}
               className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
             >
-              <span>{showSummary ? 'Sembunyikan' : 'Tampilkan'}</span>
+              <span>{showSummary ? 'Tutup' : 'Buka'}</span>
               {showSummary ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
           </div>
           {showSummary && (
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Periode Filter</div>
-                <div className="mt-1 text-xs font-bold text-slate-900 dark:text-white">
+            <div className="mt-2.5 grid grid-cols-2 gap-2 sm:mt-3 sm:grid-cols-4 sm:gap-3">
+              <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 dark:bg-slate-800/60">
+                <div className="text-[10px] text-slate-500 sm:text-[11px]">Periode Filter</div>
+                <div className="mt-0.5 text-[11px] font-bold text-slate-900 sm:mt-1 sm:text-xs dark:text-white">
                   {fromDate || toDate
                     ? `${fromDate ? formatDateID(fromDate) : 'Awal'} — ${toDate ? formatDateID(toDate) : 'Kini'}`
                     : 'Semua Periode'}
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Total Penjualan</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-emerald-600 tabular-nums">
+              <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 dark:bg-slate-800/60">
+                <div className="text-[10px] text-slate-500 sm:text-[11px]">Total Penjualan</div>
+                <div className="mt-0.5 truncate font-mono text-xs font-extrabold text-emerald-600 tabular-nums sm:mt-1 sm:text-sm">
                   {formatRupiah(
                     summary.total ?? groupedSales.reduce((n, g) => n + g.total, 0),
                   )}
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Jumlah Transaksi</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-slate-900 tabular-nums dark:text-white">
+              <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 dark:bg-slate-800/60">
+                <div className="text-[10px] text-slate-500 sm:text-[11px]">Jumlah Transaksi</div>
+                <div className="mt-0.5 font-mono text-xs font-extrabold text-slate-900 tabular-nums sm:mt-1 sm:text-sm dark:text-white">
                   {formatNumberID(summary.transactions ?? totalRecords)}
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Produk Terjual</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-slate-900 tabular-nums dark:text-white">
+              <div className="rounded-xl bg-slate-50 p-2.5 sm:p-3 dark:bg-slate-800/60">
+                <div className="text-[10px] text-slate-500 sm:text-[11px]">Produk Terjual</div>
+                <div className="mt-0.5 font-mono text-xs font-extrabold text-slate-900 tabular-nums sm:mt-1 sm:text-sm dark:text-white">
                   {formatNumberID(summary.products ?? 0)} jenis
                 </div>
               </div>
@@ -613,9 +648,9 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
         </section>
       )}
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-3">
-          <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
+      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-3">
+          <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
             <div className="relative w-full">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -713,7 +748,172 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        {/* Mobile Card View (< md) */}
+        <div className="mt-3 space-y-2 md:hidden">
+          {mode === 'sales' ? (
+            loading ? (
+              <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                Memuat data transaksi...
+              </div>
+            ) : groupedSales.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                Tidak ada transaksi ditemukan.
+              </div>
+            ) : (
+              groupedSales.map((g) => {
+                const totalQty = g.items.reduce((n, x) => n + Number(x.Qty || 0), 0);
+                return (
+                  <div
+                    key={g.key}
+                    className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                          {g.noStruk}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {formatDateID(g.tanggal)} · {g.customer}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-mono font-extrabold text-slate-900 tabular-nums dark:text-white">
+                          {formatRupiah(g.total)}
+                        </div>
+                        <div
+                          className={`text-[10px] font-bold ${
+                            g.status === 'DIBATALKAN' ? 'text-rose-600' : 'text-emerald-600'
+                          }`}
+                        >
+                          {g.status}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500">
+                      <span>{g.jenisTransaksi}</span>
+                      <span>· {g.metodePembayaran}</span>
+                      <span>· {g.items.length} baris ({totalQty})</span>
+                      {g.noResep && <span>· Resep {g.noResep}</span>}
+                    </div>
+                    {(canDetail || canKebab || canEtiket) && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 dark:border-slate-800">
+                        {canDetail && (
+                          <button
+                            type="button"
+                            onClick={() => setDetailSale(g)}
+                            className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                          >
+                            <Eye className="h-3.5 w-3.5 shrink-0" />
+                            <span>Detail</span>
+                          </button>
+                        )}
+                        {canEtiket && g.status !== 'DIBATALKAN' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewReceipt(null);
+                              setEtiketReceipt(toSaleReceipt(g));
+                            }}
+                            aria-label="Cetak Etiket"
+                            title="Cetak Etiket Obat"
+                            className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-cyan-200 text-cyan-700 hover:bg-cyan-50 dark:border-cyan-900 dark:text-cyan-400"
+                          >
+                            <Tag className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {canKebab && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEtiketReceipt(null);
+                                setPreviewReceipt(toSaleReceipt(g));
+                              }}
+                              aria-label="Cetak Struk"
+                              title="Lihat / Cetak Struk"
+                              className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                            </button>
+                            {g.status !== 'DIBATALKAN' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openSaleReturnFromStruk(g.noStruk)}
+                                  aria-label="Retur"
+                                  title="Retur Penjualan"
+                                  className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50 dark:border-amber-900 dark:text-amber-400"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCancelSale(g.noStruk)}
+                                  aria-label="Batalkan"
+                                  title="Batalkan Penjualan"
+                                  className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900"
+                                >
+                                  <Ban className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )
+          ) : loading ? (
+            <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+              Memuat riwayat retur...
+            </div>
+          ) : groupedReturns.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+              Belum ada riwayat retur penjualan.
+            </div>
+          ) : (
+            groupedReturns.map((g) => (
+              <div
+                key={g.key}
+                className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                      {g.noRetur}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      {formatDateID(g.tanggal)} · Struk <span className="font-mono">{g.noStruk}</span>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="font-mono font-extrabold text-slate-900 tabular-nums dark:text-white">
+                      {formatRupiah(g.total)}
+                    </div>
+                    <div className="text-[10px] font-bold text-emerald-600">{g.status}</div>
+                  </div>
+                </div>
+                <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    {g.items.length} baris item
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDetailReturn(g)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 px-3 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>Detail</span>
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="mt-4 hidden overflow-x-auto md:block">
           {mode === 'sales' ? (
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
@@ -903,16 +1103,16 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
           )}
         </div>
 
-        <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
-          <span>
-            Total {totalRecords} transaksi · Halaman {page} / {totalPages}
+        <div className="mt-3 flex flex-col gap-2 text-xs text-slate-500 sm:mt-4 sm:flex-row sm:items-center sm:justify-between">
+          <span className="tabular-nums">
+            Total {totalRecords} transaksi · Hal {page}/{totalPages}
           </span>
           <div className="flex gap-1.5">
             <button
               type="button"
               disabled={page <= 1}
               onClick={() => void loadData(page - 1)}
-              className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+              className="min-h-[38px] flex-1 rounded-lg border border-slate-200 px-3 py-1.5 font-semibold disabled:opacity-40 sm:min-h-0 sm:flex-none sm:py-1 dark:border-slate-700"
             >
               Prev
             </button>
@@ -920,7 +1120,7 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
               type="button"
               disabled={page >= totalPages}
               onClick={() => void loadData(page + 1)}
-              className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+              className="min-h-[38px] flex-1 rounded-lg border border-slate-200 px-3 py-1.5 font-semibold disabled:opacity-40 sm:min-h-0 sm:flex-none sm:py-1 dark:border-slate-700"
             >
               Next
             </button>
@@ -929,60 +1129,85 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
       </section>
 
       {detailSale && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
+              <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
                 Detail Penjualan · {detailSale.noStruk}
               </h3>
               <button
                 type="button"
+                aria-label="Tutup detail"
                 onClick={() => setDetailSale(null)}
-                className="rounded-lg p-1 text-slate-400"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-3 text-xs text-slate-500">
-              Tanggal: <strong>{formatDateID(detailSale.tanggal)}</strong> · Pelanggan:{' '}
-              <strong>{detailSale.customer}</strong> · Metode:{' '}
-              <strong>{detailSale.metodePembayaran}</strong> · Jenis:{' '}
-              <strong>{detailSale.jenisTransaksi}</strong>
-            </div>
-            <div className="mt-3 max-h-72 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-2 font-semibold">Produk</th>
-                    <th className="py-2 pr-2 font-semibold">Batch</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Harga</th>
-                    <th className="py-2 text-right font-semibold">Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {detailSale.items.map((x, idx) => (
-                    <tr key={idx}>
-                      <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
-                      <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                        {Number(x.Qty || 0)}
-                      </td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                        {formatRupiah(x.HargaJual || 0)}
-                      </td>
-                      <td className="py-2 text-right font-mono font-bold tabular-nums">
+            <div className="flex-1 overflow-y-auto px-4 py-3 sm:px-5">
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-2.5 text-xs sm:flex sm:flex-wrap sm:gap-x-3 sm:gap-y-1 sm:bg-transparent sm:p-0 dark:bg-slate-800/50 sm:dark:bg-transparent">
+                <div className="text-slate-500">Tanggal: <strong className="text-slate-800 dark:text-slate-200">{formatDateID(detailSale.tanggal)}</strong></div>
+                <div className="text-slate-500">Pelanggan: <strong className="text-slate-800 dark:text-slate-200">{detailSale.customer}</strong></div>
+                <div className="text-slate-500">Metode: <strong className="text-slate-800 dark:text-slate-200">{detailSale.metodePembayaran}</strong></div>
+                <div className="text-slate-500">Jenis: <strong className="text-slate-800 dark:text-slate-200">{detailSale.jenisTransaksi}</strong></div>
+              </div>
+              <div className="mt-3 space-y-2 sm:hidden">
+                {detailSale.items.map((x, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 p-2.5 text-xs dark:border-slate-800"
+                  >
+                    <div className="font-bold text-slate-900 dark:text-slate-100">
+                      {String(x.NamaProduk)}
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span className="font-mono">
+                        Batch {String(x.NoBatch || '-')} · {Number(x.Qty || 0)} x {formatRupiah(x.HargaJual || 0)}
+                      </span>
+                      <span className="font-mono font-bold text-slate-900 tabular-nums dark:text-white">
                         {formatRupiah(
                           x.Subtotal ?? Number(x.Qty || 0) * Number(x.HargaJual || 0),
                         )}
-                      </td>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 hidden overflow-x-auto sm:block">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-2 font-semibold">Produk</th>
+                      <th className="py-2 pr-2 font-semibold">Batch</th>
+                      <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                      <th className="py-2 pr-2 text-right font-semibold">Harga</th>
+                      <th className="py-2 text-right font-semibold">Subtotal</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {detailSale.items.map((x, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
+                        <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                          {Number(x.Qty || 0)}
+                        </td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                          {formatRupiah(x.HargaJual || 0)}
+                        </td>
+                        <td className="py-2 text-right font-mono font-bold tabular-nums">
+                          {formatRupiah(
+                            x.Subtotal ?? Number(x.Qty || 0) * Number(x.HargaJual || 0),
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-              <div className="font-mono text-sm font-extrabold text-cyan-700 dark:text-cyan-400">
+            <div className="flex flex-col gap-2.5 border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5 sm:py-3.5 sm:pb-3.5 dark:border-slate-800">
+              <div className="font-mono text-sm font-extrabold text-cyan-700 tabular-nums dark:text-cyan-400">
                 Total: {formatRupiah(detailSale.total)}
               </div>
               <div className="flex flex-wrap gap-2">
@@ -994,9 +1219,10 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                       setDetailSale(null);
                       openSaleReturnFromStruk(struk);
                     }}
-                    className="rounded-xl border border-amber-300 px-3.5 py-2 text-xs font-semibold text-amber-700"
+                    className="min-h-[40px] flex-1 rounded-xl border border-amber-300 px-3 py-2 text-xs font-semibold whitespace-nowrap text-amber-700 sm:min-h-0 sm:flex-none sm:px-3.5"
                   >
-                    Retur Penjualan
+                    <span className="sm:hidden">Retur</span>
+                    <span className="hidden sm:inline">Retur Penjualan</span>
                   </button>
                 )}
                 {canEtiket && detailSale.status !== 'DIBATALKAN' && (
@@ -1008,9 +1234,10 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                       setPreviewReceipt(null);
                       setEtiketReceipt(rec);
                     }}
-                    className="rounded-xl border border-cyan-600/40 bg-cyan-50 px-3.5 py-2 text-xs font-bold text-cyan-800 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+                    className="min-h-[40px] flex-1 rounded-xl border border-cyan-600/40 bg-cyan-50 px-3 py-2 text-xs font-bold whitespace-nowrap text-cyan-800 sm:min-h-0 sm:flex-none sm:px-3.5 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
                   >
-                    Cetak Etiket Obat
+                    <span className="sm:hidden">Etiket</span>
+                    <span className="hidden sm:inline">Cetak Etiket Obat</span>
                   </button>
                 )}
                 <button
@@ -1021,9 +1248,10 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                     setEtiketReceipt(null);
                     setPreviewReceipt(rec);
                   }}
-                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                  className="min-h-[40px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white sm:min-h-0 sm:flex-none"
                 >
-                  Cetak Ulang Struk
+                  <span className="sm:hidden">Cetak Struk</span>
+                  <span className="hidden sm:inline">Cetak Ulang Struk</span>
                 </button>
               </div>
             </div>
@@ -1032,47 +1260,70 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
       )}
 
       {detailReturn && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Detail Retur Penjualan · {detailReturn.noRetur}
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
+              <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                Detail Retur · {detailReturn.noRetur}
               </h3>
               <button
                 type="button"
+                aria-label="Tutup detail retur"
                 onClick={() => setDetailReturn(null)}
-                className="rounded-lg p-1 text-slate-400"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-3 text-xs text-slate-500">
-              Tanggal: <strong>{formatDateID(detailReturn.tanggal)}</strong> · Struk Asal:{' '}
-              <strong className="font-mono">{detailReturn.noStruk}</strong>
-            </div>
-            <div className="mt-3 max-h-64 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-2 font-semibold">Produk</th>
-                    <th className="py-2 pr-2 font-semibold">No. Batch</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
-                    <th className="py-2 font-semibold">Alasan</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {detailReturn.items.map((x, idx) => (
-                    <tr key={idx}>
-                      <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
-                      <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                        {Number(x.Qty || 0)}
-                      </td>
-                      <td className="py-2 text-slate-500">{String(x.Alasan || '-')}</td>
+            <div className="flex-1 overflow-y-auto px-4 py-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-5">
+              <div className="text-xs text-slate-500">
+                Tanggal: <strong className="text-slate-800 dark:text-slate-200">{formatDateID(detailReturn.tanggal)}</strong> · Struk Asal:{' '}
+                <strong className="font-mono text-slate-800 dark:text-slate-200">{detailReturn.noStruk}</strong>
+              </div>
+              <div className="mt-3 space-y-2 sm:hidden">
+                {detailReturn.items.map((x, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 p-2.5 text-xs dark:border-slate-800"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        {String(x.NamaProduk)}
+                      </span>
+                      <span className="font-mono font-bold tabular-nums text-cyan-700 dark:text-cyan-400">
+                        Qty {Number(x.Qty || 0)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">
+                      <span className="font-mono">Batch {String(x.NoBatch || '-')}</span> · {String(x.Alasan || '-')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3 hidden overflow-x-auto sm:block">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-2 font-semibold">Produk</th>
+                      <th className="py-2 pr-2 font-semibold">No. Batch</th>
+                      <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                      <th className="py-2 font-semibold">Alasan</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {detailReturn.items.map((x, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
+                        <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                          {Number(x.Qty || 0)}
+                        </td>
+                        <td className="py-2 text-slate-500">{String(x.Alasan || '-')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>

@@ -209,20 +209,20 @@ export const UserGuidePage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8 pb-12 text-slate-800 dark:text-slate-200">
+    <div className="mx-auto min-w-0 max-w-5xl space-y-4 pb-12 text-slate-800 sm:space-y-8 dark:text-slate-200">
       {/* Header / Judul Buku Panduan */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="bg-slate-900 px-6 py-8 text-white sm:px-8 sm:py-10">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tracking-wide text-cyan-300">
-            <BookOpen className="h-4 w-4" />
+        <div className="bg-slate-900 px-4 py-5 text-white sm:px-8 sm:py-10">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tracking-wide text-cyan-300 sm:gap-2 sm:text-xs">
+            <BookOpen className="h-4 w-4 shrink-0" />
             <span>BUKU PANDUAN PENGGUNA</span>
             <span>·</span>
             <span>APOTEK SMART POS</span>
           </div>
-          <h1 className="mt-3 text-2xl leading-snug font-extrabold tracking-tight text-balance sm:text-3xl">
+          <h1 className="mt-2.5 text-xl leading-snug font-extrabold tracking-tight text-balance sm:mt-3 sm:text-3xl">
             Panduan Praktis Mengelola Apotek Harian — dari Kasir, Stok Batch, hingga Laporan Keuangan
           </h1>
-          <p className="mt-3 max-w-3xl text-sm leading-relaxed text-slate-300">
+          <p className="mt-2.5 max-w-3xl text-xs leading-relaxed text-slate-300 sm:mt-3 sm:text-sm">
             Disusun dengan bahasa sederhana dan diagram alur visual agar pemilik apotek, apoteker,
             bagian kasir, pembelian, dan gudang dapat mengoperasikan aplikasi dengan cepat,
             tertib, dan minim kesalahan.
@@ -230,18 +230,18 @@ export const UserGuidePage: React.FC = () => {
         </div>
 
         {/* Daftar Isi Interaktif */}
-        <div className="p-6 sm:p-8">
-          <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-            <ListChecks className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
-            <span>Daftar Isi — Klik bagian untuk langsung menuju halaman terkait</span>
+        <div className="p-4 sm:p-8">
+          <div className="flex items-start gap-2 text-xs font-bold tracking-wide text-slate-500 uppercase sm:items-center dark:text-slate-400">
+            <ListChecks className="mt-0.5 h-4 w-4 shrink-0 text-cyan-700 sm:mt-0 dark:text-cyan-400" />
+            <span>Daftar Isi — Ketuk bagian untuk langsung menuju panduan</span>
           </div>
-          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:mt-4 sm:grid-cols-2 sm:gap-2.5 lg:grid-cols-3">
             {TABLE_OF_CONTENTS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => scrollToSection(item.id)}
-                className="group rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-left transition hover:border-cyan-600 hover:bg-cyan-50/50 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-cyan-500 dark:hover:bg-cyan-950/30"
+                className="group rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left transition hover:border-cyan-600 hover:bg-cyan-50/50 sm:p-3.5 dark:border-slate-800 dark:bg-slate-800/40 dark:hover:border-cyan-500 dark:hover:bg-cyan-950/30"
               >
                 <div className="text-[11px] font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
                   {item.code}
@@ -261,7 +261,7 @@ export const UserGuidePage: React.FC = () => {
       {/* Kata Pengantar */}
       <section
         id="kata-pengantar"
-        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
       >
         <p className="text-xs font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
           Kata Pengantar
@@ -289,7 +289,7 @@ export const UserGuidePage: React.FC = () => {
       {/* BAB 1: PENGENALAN APLIKASI */}
       <section
         id="bab-1"
-        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
           <LogIn className="h-4 w-4" />
@@ -457,7 +457,7 @@ export const UserGuidePage: React.FC = () => {
       {/* BAB 2: PANDUAN LANGKAH-DEMI-LANGKAH */}
       <section
         id="bab-2"
-        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
           <CheckCircle2 className="h-4 w-4" />
@@ -759,7 +759,7 @@ export const UserGuidePage: React.FC = () => {
       {/* BAB 3: TIPS & TRIK */}
       <section
         id="bab-3"
-        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
           <Lightbulb className="h-4 w-4" />
@@ -871,7 +871,7 @@ export const UserGuidePage: React.FC = () => {
       {/* BAB 4: FAQ */}
       <section
         id="bab-4"
-        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
           <HelpCircle className="h-4 w-4" />
@@ -918,7 +918,7 @@ export const UserGuidePage: React.FC = () => {
       {/* BAB 5: TROUBLESHOOTING */}
       <section
         id="bab-5"
-        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
           <ShieldAlert className="h-4 w-4" />
@@ -1067,7 +1067,7 @@ export const UserGuidePage: React.FC = () => {
       {/* BAB 6: KONTROL PERSEDIAAN (FEFO · MIN-MAX/ROP · PARETO ABC) */}
       <section
         id="bab-6"
-        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
+        className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:p-8 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-cyan-700 uppercase dark:text-cyan-400">
           <SlidersHorizontal className="h-4 w-4" />
@@ -1242,7 +1242,46 @@ export const UserGuidePage: React.FC = () => {
             <h4 className="text-sm font-bold text-slate-900 dark:text-white">
               Arti Status Stok pada Tabel Analisis
             </h4>
-            <div className="mt-2 overflow-x-auto">
+            <div className="mt-2 space-y-2 sm:hidden">
+              {[
+                {
+                  label: 'Kritis',
+                  cls: 'text-rose-600 dark:text-rose-400',
+                  cond: 'Stok efektif 0 atau di bawah batas Safety Stock.',
+                  act: 'Prioritaskan order hari ini agar tidak kehabisan obat.',
+                },
+                {
+                  label: 'Perlu Order',
+                  cls: 'text-amber-600 dark:text-amber-400',
+                  cond: 'Stok efektif di antara Safety Stock dan ROP.',
+                  act: 'Masukkan ke Rencana Pembelian sesuai Saran Order.',
+                },
+                {
+                  label: 'Aman',
+                  cls: 'text-emerald-600 dark:text-emerald-400',
+                  cond: 'Stok efektif di atas ROP dan tidak melebihi Max Stok.',
+                  act: 'Tidak perlu order; cukup pantau kolom Hari Cukup (Cover).',
+                },
+                {
+                  label: 'Overstock',
+                  cls: 'text-indigo-600 dark:text-indigo-400',
+                  cond: 'Stok efektif melebihi batas Max Stok.',
+                  act: 'Tunda pembelian baru dan utamakan batch terdekat ED (FEFO).',
+                },
+              ].map((st) => (
+                <div
+                  key={st.label}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                >
+                  <div className={`font-bold ${st.cls}`}>{st.label}</div>
+                  <p className="mt-1 text-slate-600 dark:text-slate-300">{st.cond}</p>
+                  <p className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Saran: {st.act}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 hidden overflow-x-auto sm:block">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">

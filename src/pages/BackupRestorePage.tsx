@@ -135,11 +135,11 @@ export const BackupRestorePage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-2">
-          <DatabaseBackup className="h-5 w-5 text-cyan-700" />
-          <div>
+    <div className="min-w-0 max-w-full space-y-3 sm:space-y-6">
+      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-start gap-2 sm:items-center">
+          <DatabaseBackup className="mt-0.5 h-5 w-5 shrink-0 text-cyan-700 sm:mt-0" />
+          <div className="min-w-0">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               Backup &amp; Restore Database Toko
             </h2>
@@ -150,14 +150,14 @@ export const BackupRestorePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="mt-5 flex flex-wrap gap-3">
+        <div className="mt-4 flex flex-col gap-2.5 sm:mt-5 sm:flex-row sm:flex-wrap sm:gap-3">
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleExportFull()}
-            className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+            className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-0 sm:w-auto"
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4 shrink-0" />
             <span>Ekspor Full Backup (.json)</span>
           </button>
 
@@ -174,9 +174,9 @@ export const BackupRestorePage: React.FC = () => {
                 type="button"
                 disabled={busy}
                 onClick={() => restoreInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-5 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-50 px-5 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 sm:min-h-0 sm:w-auto dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
               >
-                <Upload className="h-4 w-4" />
+                <Upload className="h-4 w-4 shrink-0" />
                 <span>Restore dari File JSON</span>
               </button>
             </>
@@ -188,26 +188,28 @@ export const BackupRestorePage: React.FC = () => {
         </div>
 
         {backupStatus && (
-          <div className="mt-5 grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-4 text-xs sm:grid-cols-4 dark:bg-slate-800/60">
-            <div>
-              <div className="text-slate-500">Backup Otomatis Drive</div>
-              <div className="mt-0.5 font-bold text-slate-900 dark:text-white">
+          <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 p-3 text-xs sm:mt-5 sm:grid-cols-4 sm:gap-3 sm:p-4 dark:bg-slate-800/60">
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-500">Backup Otomatis Drive</div>
+              <div className="mt-0.5 font-bold break-words text-slate-900 dark:text-white">
                 {backupStatus.scheduled ? 'AKTIF (Terjadwal)' : 'BELUM AKTIF'}
               </div>
             </div>
-            <div>
-              <div className="text-slate-500">Folder Google Drive</div>
-              <div className="mt-0.5 truncate font-semibold">
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-500">Folder Google Drive</div>
+              <div className="mt-0.5 font-semibold break-words sm:truncate">
                 {backupStatus.folderName || (backupStatus.folderConfigured ? 'Terkonfigurasi' : '-')}
               </div>
             </div>
-            <div>
-              <div className="text-slate-500">Sukses Terakhir</div>
-              <div className="mt-0.5 font-mono">{backupStatus.lastSuccess || '-'}</div>
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-500">Sukses Terakhir</div>
+              <div className="mt-0.5 font-mono text-[11px] break-words sm:text-xs">
+                {backupStatus.lastSuccess || '-'}
+              </div>
             </div>
-            <div>
-              <div className="text-slate-500">Durasi Terakhir</div>
-              <div className="mt-0.5 font-mono">
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-500">Durasi Terakhir</div>
+              <div className="mt-0.5 font-mono text-[11px] sm:text-xs">
                 {backupStatus.lastDurationMs ? `${backupStatus.lastDurationMs} ms` : '-'}
               </div>
             </div>
@@ -216,10 +218,10 @@ export const BackupRestorePage: React.FC = () => {
       </section>
 
       {isOwner && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center gap-2">
-            <HardDrive className="h-5 w-5 text-cyan-700" />
-            <div>
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-start gap-2 sm:items-center">
+            <HardDrive className="mt-0.5 h-5 w-5 shrink-0 text-cyan-700 sm:mt-0" />
+            <div className="min-w-0">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
                 Ketahanan Data &amp; Monitoring (Owner)
               </h3>
@@ -230,50 +232,50 @@ export const BackupRestorePage: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-2.5">
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:gap-2.5">
             <button
               type="button"
               disabled={busy}
               onClick={() => void runOwnerAction('Aktifkan Backup Otomatis Drive', 'configureAutomaticBackup')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              className="inline-flex min-h-[40px] w-full items-center justify-start gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto sm:justify-center dark:border-slate-700"
             >
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
               <span>Jadwalkan Backup Otomatis</span>
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => void runOwnerAction('Backup Otomatis Drive Sekarang', 'runAutomaticBackupNow')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              className="inline-flex min-h-[40px] w-full items-center justify-start gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto sm:justify-center dark:border-slate-700"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${busy ? 'animate-spin' : ''}`} />
               <span>Backup Drive Sekarang</span>
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => void runOwnerAction('Integritas Stok Batch', 'getBatchStockIntegrity')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              className="inline-flex min-h-[40px] w-full items-center justify-start gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto sm:justify-center dark:border-slate-700"
             >
-              <Activity className="h-3.5 w-3.5 text-cyan-700" />
+              <Activity className="h-3.5 w-3.5 shrink-0 text-cyan-700" />
               <span>Cek Integritas Stok Batch</span>
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => void runOwnerAction('Kesehatan Spreadsheet', 'getSpreadsheetHealth')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              className="inline-flex min-h-[40px] w-full items-center justify-start gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto sm:justify-center dark:border-slate-700"
             >
-              <Activity className="h-3.5 w-3.5 text-indigo-600" />
+              <Activity className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
               <span>Kesehatan Spreadsheet</span>
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => void runOwnerAction('Validasi File Backup Drive', 'validateBackupFile')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              className="inline-flex min-h-[40px] w-full items-center justify-start gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto sm:justify-center dark:border-slate-700"
             >
-              <FileCheck className="h-3.5 w-3.5 text-emerald-600" />
+              <FileCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
               <span>Validasi Backup Drive</span>
             </button>
             <input
@@ -287,9 +289,9 @@ export const BackupRestorePage: React.FC = () => {
               type="button"
               disabled={busy}
               onClick={() => dryRunInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              className="inline-flex min-h-[40px] w-full items-center justify-start gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto sm:justify-center dark:border-slate-700"
             >
-              <FileCheck className="h-3.5 w-3.5" />
+              <FileCheck className="h-3.5 w-3.5 shrink-0" />
               <span>Dry-Run File Backup</span>
             </button>
             <button
@@ -298,7 +300,7 @@ export const BackupRestorePage: React.FC = () => {
               onClick={() =>
                 void runOwnerAction('Stress Test Read-Only (5x)', 'runTahap4DReadOnlyStressTest', [5])
               }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
+              className="inline-flex min-h-[40px] w-full items-center justify-start gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto sm:justify-center dark:border-slate-700"
             >
               <span>Read-Only Stress Test</span>
             </button>
@@ -313,9 +315,9 @@ export const BackupRestorePage: React.FC = () => {
                   'Jalankan simulasi Failure Injection Suite pada sandbox transaksi?',
                 )
               }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 px-3.5 py-2 text-xs font-semibold text-rose-700 dark:border-rose-900 dark:text-rose-300"
+              className="inline-flex min-h-[40px] w-full items-center justify-start gap-1.5 rounded-xl border border-rose-300 px-3.5 py-2 text-xs font-semibold text-rose-700 sm:min-h-0 sm:w-auto sm:justify-center dark:border-rose-900 dark:text-rose-300"
             >
-              <ShieldAlert className="h-3.5 w-3.5" />
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
               <span>Failure Injection Suite</span>
             </button>
           </div>
@@ -323,18 +325,20 @@ export const BackupRestorePage: React.FC = () => {
       )}
 
       {diagResult && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white">{diagResult.title}</h4>
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-start justify-between gap-2 sm:items-center">
+            <h4 className="min-w-0 text-sm font-bold break-words text-slate-900 dark:text-white">
+              {diagResult.title}
+            </h4>
             <button
               type="button"
               onClick={() => setDiagResult(null)}
-              className="text-xs font-semibold text-slate-500 hover:underline"
+              className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 sm:border-0 sm:p-0 sm:hover:bg-transparent sm:hover:underline dark:border-slate-700 dark:text-slate-300"
             >
-              Tutup Hasil
+              Tutup
             </button>
           </div>
-          <pre className="mt-3 max-h-96 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-[11px] text-emerald-300">
+          <pre className="mt-3 max-h-72 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[10px] text-emerald-300 sm:max-h-96 sm:p-4 sm:text-[11px]">
             {JSON.stringify(diagResult.data, null, 2)}
           </pre>
         </section>

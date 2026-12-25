@@ -570,7 +570,81 @@ export const LaporanConfigPage: React.FC<{
             )}
           </div>
 
-          <div className="mt-4 overflow-x-auto">
+          <div className="mt-3 space-y-2.5 md:hidden">
+            {repLoading ? (
+              <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                Memuat pratinjau laporan...
+              </div>
+            ) : rows.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                Tidak ada baris laporan untuk filter ini.
+              </div>
+            ) : (
+              rows.slice(0, 100).map((r, rIdx) => {
+                const oldVal = Number(r[2] || 0);
+                const newVal = Number(r[3] || 0);
+                const trend =
+                  !isPriceHistory || !Number.isFinite(oldVal) || !Number.isFinite(newVal)
+                    ? ''
+                    : newVal > oldVal
+                      ? '↗ Naik'
+                      : newVal < oldVal
+                        ? '↘ Turun'
+                        : '→ Tetap';
+                return (
+                  <div
+                    key={rIdx}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                      {r.map((cell, cIdx) => {
+                        const label = headers[cIdx] || `Kolom ${cIdx + 1}`;
+                        const isCurrency = currencyCols.has(cIdx);
+                        const valStr = isCurrency ? formatRupiah(cell) : String(cell ?? '-');
+                        return (
+                          <div
+                            key={cIdx}
+                            className={`min-w-0 ${cIdx === 0 && r.length > 2 ? 'col-span-2 border-b border-slate-200/80 pb-1.5 dark:border-slate-700/70' : ''}`}
+                          >
+                            <div className="text-[10px] font-medium text-slate-500">{label}</div>
+                            <div
+                              className={`mt-0.5 break-words ${
+                                cIdx === 0
+                                  ? 'font-semibold text-slate-900 dark:text-white'
+                                  : isCurrency
+                                    ? 'font-mono font-semibold text-cyan-700 tabular-nums dark:text-cyan-400'
+                                    : 'font-mono text-slate-700 tabular-nums dark:text-slate-200'
+                              }`}
+                            >
+                              {valStr}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {isPriceHistory && trend && (
+                        <div className="col-span-2 border-t border-slate-200/80 pt-1.5 dark:border-slate-700/70">
+                          <span className="text-[10px] text-slate-500">Tren: </span>
+                          <span
+                            className={`font-semibold ${
+                              trend.startsWith('↗')
+                                ? 'text-rose-600'
+                                : trend.startsWith('↘')
+                                  ? 'text-emerald-600'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {trend}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto md:block">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                 <tr>
@@ -641,9 +715,9 @@ export const LaporanConfigPage: React.FC<{
             </table>
           </div>
 
-          <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
+          <div className="mt-4 flex flex-col gap-2 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
             <span>
-              Total {formatNumberID(repData?.totalRows ?? rows.length)} baris · Halaman {repPage} /{' '}
+              Total {formatNumberID(repData?.totalRows ?? rows.length)} baris · Hal. {repPage} /{' '}
               {Math.max(1, Number(repData?.totalPages || 1))}
             </span>
             <div className="flex gap-1.5">
@@ -651,7 +725,7 @@ export const LaporanConfigPage: React.FC<{
                 type="button"
                 disabled={repPage <= 1}
                 onClick={() => void loadReport(repPage - 1)}
-                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+                className="min-h-[38px] flex-1 rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 sm:min-h-0 sm:flex-none dark:border-slate-700"
               >
                 Prev
               </button>
@@ -659,7 +733,7 @@ export const LaporanConfigPage: React.FC<{
                 type="button"
                 disabled={repPage >= Math.max(1, Number(repData?.totalPages || 1))}
                 onClick={() => void loadReport(repPage + 1)}
-                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+                className="min-h-[38px] flex-1 rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 sm:min-h-0 sm:flex-none dark:border-slate-700"
               >
                 Next
               </button>
@@ -673,8 +747,8 @@ export const LaporanConfigPage: React.FC<{
   if (mode === 'profilApotek') {
     const safeLogo = sanitizeImageSrc(profForm.logoData);
     return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
+      <section className="min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 sm:pb-4 dark:border-slate-800">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               Profil &amp; Perizinan Apotek
@@ -696,7 +770,7 @@ export const LaporanConfigPage: React.FC<{
                 key={k}
                 type="button"
                 onClick={() => setProfTab(k)}
-                className={`shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap ${
+                className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-bold whitespace-nowrap sm:px-3.5 sm:py-2 sm:text-xs ${
                   profTab === k
                     ? 'bg-cyan-700 text-white'
                     : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
@@ -708,11 +782,11 @@ export const LaporanConfigPage: React.FC<{
           </div>
         </div>
 
-        <form onSubmit={handleSaveProfile} className="mt-5 space-y-5">
+        <form onSubmit={handleSaveProfile} className="mt-4 space-y-4 sm:mt-5 sm:space-y-5">
           {profTab === 'basic' && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2 flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
-                <div className="flex h-16 w-28 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4">
+              <div className="sm:col-span-2 flex flex-col items-start gap-3 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-4 dark:border-slate-800">
+                <div className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
                   {safeLogo ? (
                     <img
                       src={safeLogo}
@@ -723,7 +797,7 @@ export const LaporanConfigPage: React.FC<{
                     <span className="text-[11px] text-slate-400">Belum ada logo</span>
                   )}
                 </div>
-                <div>
+                <div className="w-full sm:w-auto">
                   <input
                     ref={logoInputRef}
                     type="file"
@@ -734,13 +808,13 @@ export const LaporanConfigPage: React.FC<{
                   <button
                     type="button"
                     onClick={() => logoInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold dark:border-slate-700"
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold sm:min-h-0 sm:w-auto dark:border-slate-700"
                   >
-                    <ImagePlus className="h-3.5 w-3.5" />
+                    <ImagePlus className="h-3.5 w-3.5 shrink-0" />
                     <span>Unggah Logo Apotek (Maks 2 MB)</span>
                   </button>
                   {profForm.logoName && (
-                    <p className="mt-1 text-[11px] text-slate-500">File: {profForm.logoName}</p>
+                    <p className="mt-1 text-[11px] break-all text-slate-500">File: {profForm.logoName}</p>
                   )}
                 </div>
               </div>
@@ -857,9 +931,9 @@ export const LaporanConfigPage: React.FC<{
             <button
               type="submit"
               disabled={profSaving}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white"
+              className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white sm:min-h-0 sm:w-auto"
             >
-              <Save className="h-3.5 w-3.5" />
+              <Save className="h-3.5 w-3.5 shrink-0" />
               <span>{profSaving ? 'Menyimpan...' : 'Simpan Profil Apotek'}</span>
             </button>
           </div>
@@ -870,7 +944,7 @@ export const LaporanConfigPage: React.FC<{
 
   if (mode === 'pengaturan') {
     return (
-      <section className="max-w-lg rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+      <section className="max-w-lg rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
         <h2 className="text-base font-bold text-slate-900 dark:text-white">
           Konfigurasi Pajak &amp; Diskon Default
         </h2>
@@ -920,7 +994,7 @@ export const LaporanConfigPage: React.FC<{
           <button
             type="submit"
             disabled={cfgSaving}
-            className="rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white"
+            className="min-h-[42px] w-full rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white sm:min-h-0 sm:w-auto"
           >
             {cfgSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
           </button>
@@ -940,10 +1014,10 @@ export const LaporanConfigPage: React.FC<{
       printerState.supported.serial;
 
     return (
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <div className="space-y-5 xl:col-span-7">
+      <div className="grid min-w-0 max-w-full grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12">
+        <div className="space-y-4 sm:space-y-5 xl:col-span-7">
           {/* Koneksi Printer Thermal */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
@@ -1027,7 +1101,7 @@ export const LaporanConfigPage: React.FC<{
               </div>
             )}
 
-            <div className="mt-4 flex flex-wrap items-center gap-2">
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
               <button
                 type="button"
                 disabled={
@@ -1037,7 +1111,7 @@ export const LaporanConfigPage: React.FC<{
                   (selectedTransport === 'serial' && !printerState.supported.serial)
                 }
                 onClick={() => void connectThermalPrinter(selectedTransport)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-40 sm:min-h-0 sm:w-auto"
               >
                 <Printer className="h-3.5 w-3.5" />
                 <span>
@@ -1050,25 +1124,25 @@ export const LaporanConfigPage: React.FC<{
               </button>
 
               {printerState.connected && (
-                <>
+                <div className="flex w-full gap-2 sm:w-auto">
                   <button
                     type="button"
                     disabled={printerState.printing}
                     onClick={() => void testPrintThermal(rcptDraft)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/30"
+                    className="inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 sm:min-h-0 sm:flex-none dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/30"
                   >
                     <Printer className="h-3.5 w-3.5" />
-                    <span>{printerState.printing ? 'Mencetak...' : 'Tes Cetak Struk'}</span>
+                    <span>{printerState.printing ? 'Mencetak...' : 'Tes Cetak'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void disconnectThermalPrinter()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    className="inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     <Unplug className="h-3.5 w-3.5" />
                     <span>Putuskan</span>
                   </button>
-                </>
+                </div>
               )}
             </div>
 
@@ -1095,7 +1169,7 @@ export const LaporanConfigPage: React.FC<{
           </section>
 
           {/* Kustom Header & Footer Apotek */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               Kustomisasi Header &amp; Footer Apotek
             </h2>
@@ -1237,7 +1311,7 @@ export const LaporanConfigPage: React.FC<{
           </section>
 
           {/* Ukuran Kertas & Isi Detail Struk */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               Ukuran Kertas &amp; Elemen Struk
             </h2>
@@ -1316,11 +1390,11 @@ export const LaporanConfigPage: React.FC<{
               ))}
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <div className="mt-5 flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3 dark:border-slate-800">
               <button
                 type="button"
                 onClick={resetReceiptPrefs}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:w-auto dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Reset Default</span>
@@ -1328,7 +1402,7 @@ export const LaporanConfigPage: React.FC<{
               <button
                 type="button"
                 onClick={() => saveReceiptPrefs(rcptDraft)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto"
               >
                 <Save className="h-3.5 w-3.5" />
                 <span>Simpan Pengaturan Struk</span>
@@ -1339,7 +1413,7 @@ export const LaporanConfigPage: React.FC<{
 
         {/* Live Receipt Preview */}
         <aside className="xl:col-span-5">
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 xl:sticky xl:top-20 dark:border-slate-800 dark:bg-slate-900">
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 xl:sticky xl:top-20 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1356,7 +1430,7 @@ export const LaporanConfigPage: React.FC<{
                   type="button"
                   disabled={printerState.printing}
                   onClick={() => void testPrintThermal(rcptDraft)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-cyan-500 dark:text-cyan-300"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-700 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:text-cyan-300"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Tes Cetak</span>
@@ -1364,7 +1438,7 @@ export const LaporanConfigPage: React.FC<{
               )}
             </div>
 
-            <div className="mt-4 max-h-[70vh] overflow-y-auto rounded-xl bg-slate-100 p-4 dark:bg-slate-950">
+            <div className="mt-3 max-h-[70vh] overflow-y-auto rounded-xl bg-slate-100 p-2.5 sm:mt-4 sm:p-4 dark:bg-slate-950">
               <ThermalReceiptSheet
                 receipt={sampleReceipt}
                 profile={profile}
@@ -1397,14 +1471,14 @@ export const LaporanConfigPage: React.FC<{
   });
 
   return (
-    <div className="space-y-4">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
-          <div className="flex gap-2">
+    <div className="min-w-0 max-w-full space-y-3 sm:space-y-4">
+      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-2.5 border-b border-slate-200 pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 dark:border-slate-800">
+          <div className="no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto sm:w-auto sm:gap-2">
             <button
               type="button"
               onClick={() => setAuditTab('logs')}
-              className={`rounded-xl px-4 py-2 text-xs font-bold ${
+              className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-bold whitespace-nowrap sm:px-4 sm:py-2 sm:text-xs ${
                 auditTab === 'logs'
                   ? 'bg-cyan-700 text-white'
                   : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
@@ -1416,13 +1490,14 @@ export const LaporanConfigPage: React.FC<{
               <button
                 type="button"
                 onClick={() => setAuditTab('retention')}
-                className={`rounded-xl px-4 py-2 text-xs font-bold ${
+                className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-bold whitespace-nowrap sm:px-4 sm:py-2 sm:text-xs ${
                   auditTab === 'retention'
                     ? 'bg-cyan-700 text-white'
                     : 'border border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
                 }`}
               >
-                Retensi &amp; Cadangan Audit
+                Retensi &amp; Cadangan
+                <span className="hidden sm:inline"> Audit</span>
               </button>
             )}
           </div>
@@ -1441,9 +1516,9 @@ export const LaporanConfigPage: React.FC<{
                   );
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 dark:border-cyan-500 dark:text-cyan-400"
+              className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-700 px-3 py-1.5 text-xs font-semibold text-cyan-700 sm:min-h-0 sm:w-auto dark:border-cyan-500 dark:text-cyan-400"
             >
-              <ShieldCheck className="h-3.5 w-3.5" />
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
               <span>Rekonsiliasi Integritas</span>
             </button>
           )}
@@ -1484,7 +1559,42 @@ export const LaporanConfigPage: React.FC<{
                 ))}
               </select>
             </div>
-            <div className="mt-4 overflow-x-auto">
+            <div className="mt-3 space-y-2 md:hidden">
+              {auditLoading ? (
+                <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                  Memuat audit log...
+                </div>
+              ) : filteredAudit.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                  Tidak ada log aktivitas ditemukan.
+                </div>
+              ) : (
+                filteredAudit.slice(0, 120).map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 font-semibold break-words text-slate-900 dark:text-white">
+                        {String(row.Username || row.User || row.Email || '-')}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
+                        {String(row.Aksi || row.Action || '-')}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-slate-500">
+                      <span className="font-mono">{String(row.Timestamp || row.Waktu || '-')}</span>
+                      <span>·</span>
+                      <span className="font-mono">{String(row.Modul || '-')}</span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed break-words text-slate-600 dark:text-slate-300">
+                      {String(row.Detail || row.Keterangan || '-')}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="mt-4 hidden overflow-x-auto md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                   <tr>
@@ -1534,136 +1644,189 @@ export const LaporanConfigPage: React.FC<{
             </div>
           </>
         ) : (
-          <div className="mt-4 space-y-5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl bg-slate-50 p-3.5 text-xs dark:bg-slate-800/60">
-                <div className="text-slate-500">Total Log Aktif</div>
+          <div className="mt-4 space-y-4 sm:space-y-5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+              <div className="min-w-0 rounded-xl bg-slate-50 p-3 text-xs sm:p-3.5 dark:bg-slate-800/60">
+                <div className="text-[11px] text-slate-500">Total Log Aktif</div>
                 <div className="mt-1 font-mono text-base font-extrabold tabular-nums">
                   {formatNumberID(retentionInfo?.activeCount ?? auditRows.length)}
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 text-xs dark:bg-slate-800/60">
-                <div className="text-slate-500">Hampir Kedaluwarsa (&lt;3h)</div>
+              <div className="min-w-0 rounded-xl bg-slate-50 p-3 text-xs sm:p-3.5 dark:bg-slate-800/60">
+                <div className="text-[11px] text-slate-500">Kedaluwarsa (&lt;3h)</div>
                 <div className="mt-1 font-mono text-base font-extrabold text-amber-600 tabular-nums">
                   {formatNumberID(retentionInfo?.warningCount ?? 0)}
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 text-xs dark:bg-slate-800/60">
-                <div className="text-slate-500">Retensi Terakhir</div>
-                <div className="mt-1 font-mono text-xs font-semibold">
+              <div className="min-w-0 rounded-xl bg-slate-50 p-3 text-xs sm:p-3.5 dark:bg-slate-800/60">
+                <div className="text-[11px] text-slate-500">Retensi Terakhir</div>
+                <div className="mt-1 font-mono text-[11px] font-semibold break-words sm:text-xs">
                   {retentionInfo?.lastRun || '-'}
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3.5 text-xs dark:bg-slate-800/60">
-                <div className="text-slate-500">Backup Terakhir</div>
-                <div className="mt-1 truncate font-mono text-xs font-semibold">
+              <div className="min-w-0 rounded-xl bg-slate-50 p-3 text-xs sm:p-3.5 dark:bg-slate-800/60">
+                <div className="text-[11px] text-slate-500">Backup Terakhir</div>
+                <div className="mt-1 font-mono text-[11px] font-semibold break-words sm:truncate sm:text-xs">
                   {retentionInfo?.lastBackup || '-'}
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-end gap-2.5 rounded-xl border border-slate-200 p-4 sm:gap-3 dark:border-slate-800">
-              <div className="min-w-[140px] flex-1 sm:flex-none">
-                <label className="block text-xs font-semibold">Masa Simpan Log (Hari)</label>
-                <select
-                  value={retentionDays}
-                  onChange={(e) => setRetentionDays(Number(e.target.value))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs sm:w-auto dark:border-slate-700 dark:bg-slate-800"
+            <div className="space-y-2.5 rounded-xl border border-slate-200 p-3 sm:flex sm:flex-wrap sm:items-end sm:gap-3 sm:space-y-0 sm:p-4 dark:border-slate-800">
+              <div className="flex items-end gap-2 sm:contents">
+                <div className="min-w-0 flex-1 sm:flex-none">
+                  <label className="block text-xs font-semibold">Masa Simpan Log</label>
+                  <select
+                    value={retentionDays}
+                    onChange={(e) => setRetentionDays(Number(e.target.value))}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs sm:w-auto dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    {[30, 60, 90, 180, 365].map((d) => (
+                      <option key={d} value={d}>
+                        {d} Hari
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  disabled={retentionBusy}
+                  onClick={async () => {
+                    setRetentionBusy(true);
+                    try {
+                      await apotekApi.call('saveAuditLogRetentionSettings', retentionDays);
+                      showToast('Pengaturan retensi audit log disimpan.');
+                      void loadAuditAll();
+                    } catch (err) {
+                      showToast(
+                        err instanceof Error ? err.message : 'Gagal menyimpan retensi.',
+                        'error',
+                      );
+                    } finally {
+                      setRetentionBusy(false);
+                    }
+                  }}
+                  className="min-h-[38px] shrink-0 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white sm:min-h-0"
                 >
-                  {[30, 60, 90, 180, 365].map((d) => (
-                    <option key={d} value={d}>
-                      {d} Hari
-                    </option>
-                  ))}
-                </select>
+                  Simpan Retensi
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={retentionBusy}
-                onClick={async () => {
-                  setRetentionBusy(true);
-                  try {
-                    await apotekApi.call('saveAuditLogRetentionSettings', retentionDays);
-                    showToast('Pengaturan retensi audit log disimpan.');
-                    void loadAuditAll();
-                  } catch (err) {
-                    showToast(
-                      err instanceof Error ? err.message : 'Gagal menyimpan retensi.',
-                      'error',
-                    );
-                  } finally {
-                    setRetentionBusy(false);
-                  }
-                }}
-                className="shrink-0 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white"
-              >
-                Simpan Retensi
-              </button>
-              <button
-                type="button"
-                disabled={retentionBusy}
-                onClick={async () => {
-                  setRetentionBusy(true);
-                  try {
-                    await apotekApi.call('createAuditLogBackup');
-                    showToast('Cadangan Audit Log baru dibuat di Google Drive.');
-                    void loadAuditAll();
-                  } catch (err) {
-                    showToast(
-                      err instanceof Error ? err.message : 'Gagal membuat cadangan audit.',
-                      'error',
-                    );
-                  } finally {
-                    setRetentionBusy(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                <Archive className="h-3.5 w-3.5" />
-                <span>Buat Cadangan Sekarang</span>
-              </button>
-              <button
-                type="button"
-                disabled={retentionBusy}
-                onClick={async () => {
-                  setRetentionBusy(true);
-                  try {
-                    await apotekApi.call('processAuditLogRetentionNow');
-                    showToast('Pembersihan & pengarsipan log kedaluwarsa selesai.');
-                    void loadAuditAll();
-                  } catch (err) {
-                    showToast(
-                      err instanceof Error ? err.message : 'Gagal menjalankan retensi.',
-                      'error',
-                    );
-                  } finally {
-                    setRetentionBusy(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Jalankan Retensi</span>
-              </button>
-              <input
-                ref={restoreAuditRef}
-                type="file"
-                accept=".json,application/json"
-                onChange={(e) => void handleRestoreAuditFile(e)}
-                className="hidden"
-              />
-              <button
-                type="button"
-                disabled={retentionBusy}
-                onClick={() => restoreAuditRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>Pulihkan JSON</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2 sm:contents">
+                <button
+                  type="button"
+                  disabled={retentionBusy}
+                  onClick={async () => {
+                    setRetentionBusy(true);
+                    try {
+                      await apotekApi.call('createAuditLogBackup');
+                      showToast('Cadangan Audit Log baru dibuat di Google Drive.');
+                      void loadAuditAll();
+                    } catch (err) {
+                      showToast(
+                        err instanceof Error ? err.message : 'Gagal membuat cadangan audit.',
+                        'error',
+                      );
+                    } finally {
+                      setRetentionBusy(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold sm:min-h-0 sm:px-3.5 dark:border-slate-700"
+                >
+                  <Archive className="h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">Buat Backup</span>
+                  <span className="hidden sm:inline">Buat Cadangan Sekarang</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={retentionBusy}
+                  onClick={async () => {
+                    setRetentionBusy(true);
+                    try {
+                      await apotekApi.call('processAuditLogRetentionNow');
+                      showToast('Pembersihan & pengarsipan log kedaluwarsa selesai.');
+                      void loadAuditAll();
+                    } catch (err) {
+                      showToast(
+                        err instanceof Error ? err.message : 'Gagal menjalankan retensi.',
+                        'error',
+                      );
+                    } finally {
+                      setRetentionBusy(false);
+                    }
+                  }}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold sm:min-h-0 sm:px-3.5 dark:border-slate-700"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                  <span>Jalankan Retensi</span>
+                </button>
+                <input
+                  ref={restoreAuditRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void handleRestoreAuditFile(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={retentionBusy}
+                  onClick={() => restoreAuditRef.current?.click()}
+                  className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold sm:col-span-1 sm:min-h-0 dark:border-slate-700"
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0" />
+                  <span>Pulihkan JSON</span>
+                </button>
+              </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="space-y-2 md:hidden">
+              {backupFiles.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 py-6 text-center text-xs text-slate-500 dark:border-slate-700">
+                  Belum ada file cadangan Audit Log di Google Drive.
+                </div>
+              ) : (
+                backupFiles.map((bf) => (
+                  <div
+                    key={bf.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="font-mono text-[11px] font-semibold break-all text-slate-900 dark:text-white">
+                      {bf.name}
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-slate-500">
+                      <span>{bf.created || '-'}</span>
+                      <span>·</span>
+                      <span className="font-mono">{bf.size || '-'}</span>
+                      {bf.type && (
+                        <>
+                          <span>·</span>
+                          <span>{bf.type}</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="mt-2.5 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadAuditBackup(bf)}
+                        className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Unduh</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteAuditBackup(bf)}
+                        className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-600 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Hapus</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                   <tr>
