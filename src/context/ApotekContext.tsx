@@ -402,9 +402,11 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     if (!apotekApi.isAuthenticated()) return;
     try {
       const mine = await apotekApi.call<MyFeatureAccessResponse>('getMyFeatureAccess');
-      setFeatureAccess(Array.isArray(mine?.features) ? mine.features : []);
+      const nextFeatures = Array.isArray(mine?.features) ? mine.features : [];
+      setFeatureAccess(nextFeatures);
       setFeatureAccessReady(true);
       featureAccessReadyRef.current = true;
+      apotekApi.persistTabSession({features: nextFeatures});
     } catch {
       // Non-blocking fallback
     }
@@ -734,6 +736,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         setFeatureAccess(bundle.features);
         setFeatureAccessReady(true);
         featureAccessReadyRef.current = true;
+        apotekApi.persistTabSession({features: bundle.features});
       }
       if (bundle.profileComplete !== undefined) {
         setProfileComplete(bundle.profileComplete !== false);
