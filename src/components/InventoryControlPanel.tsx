@@ -10,11 +10,13 @@ import {
   Search,
   ShoppingBag,
   SlidersHorizontal,
+  Trash2,
   X,
 } from 'lucide-react';
 import {InventoryRopSimulator} from './InventoryRopSimulator';
 import {ParetoAbcChart} from './ParetoAbcChart';
 import {AnimatedDataSheet} from './AnimatedSheet';
+import {TableRowActionButton, TableRowActionSheet} from './TableRowActionSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {
@@ -143,6 +145,7 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
   const [applyingMaster, setApplyingMaster] = useState(false);
 
   const [planDraftModal, setPlanDraftModal] = useState<PlanDraftLine[] | null>(null);
+  const [draftActionIdx, setDraftActionIdx] = useState<number | null>(null);
   const [postingPlans, setPostingPlans] = useState(false);
 
   const [policyModal, setPolicyModal] = useState<ProductPolicyEdit | null>(null);
@@ -1528,10 +1531,11 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
       </section>
 
       {/* Modal Review & Kirim ke Rencana Pembelian */}
-      <AnimatedDataSheet data={planDraftModal}>
+      <AnimatedDataSheet data={planDraftModal} variant="table-action" durationMs={220}>
         {(planDraftModal, anim) => (
-        <div className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}>
-          <div className={`${anim.panelClass} flex max-h-[96dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:max-h-[88vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}>
+        <div className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4`}>
+          <div className={`${anim.panelClass} flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white sm:max-h-[88vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}>
+            <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1550,12 +1554,101 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-3">
+            <div className="sheet-scroll-body flex-1 overflow-y-auto px-4 py-3 sm:px-5">
               {activeSuppliers.length === 0 ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
                   Belum ada data Supplier aktif. Tambahkan Supplier terlebih dahulu di Master Data.
                 </div>
               ) : (
+                <>
+                {/* Mobile editable cards with row action menu */}
+                <div className="space-y-2.5 md:hidden">
+                  {planDraftModal.map((line, idx) => (
+                    <div
+                      key={`m-pd-${line.ProdukID}`}
+                      className="rounded-xl border border-slate-200 bg-slate-50/40 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/30"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-bold text-slate-900 dark:text-white">
+                            {line.NamaProduk}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {line.KodeProduk} · Kelas {line.kelasABC} · Stok {line.effectiveStock}/ROP {line.effectiveROP}
+                          </div>
+                        </div>
+                        <TableRowActionButton
+                          label={`Aksi untuk ${line.NamaProduk}`}
+                          onClick={() => setDraftActionIdx(idx)}
+                        />
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-2 gap-2">
+                        <label className="col-span-2 block">
+                          <span className="text-[10px] font-semibold text-slate-500">Supplier PBF</span>
+                          <select
+                            value={line.SupplierID}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setPlanDraftModal((prev) =>
+                                prev
+                                  ? prev.map((row, i) =>
+                                      i === idx ? {...row, SupplierID: nextVal} : row,
+                                    )
+                                  : prev,
+                              );
+                            }}
+                            className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                          >
+                            {activeSuppliers.map((s) => (
+                              <option key={String(s.ID)} value={String(s.ID)}>
+                                {s.Nama}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] font-semibold text-slate-500">Qty Order</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={line.Qty}
+                            onChange={(e) => {
+                              const nextQty = Math.max(1, Number(e.target.value) || 1);
+                              setPlanDraftModal((prev) =>
+                                prev
+                                  ? prev.map((row, i) => (i === idx ? {...row, Qty: nextQty} : row))
+                                  : prev,
+                              );
+                            }}
+                            className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs font-bold tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[10px] font-semibold text-slate-500">Harga Beli</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={line.HargaBeli}
+                            onChange={(e) => {
+                              const nextPrice = Math.max(0, Number(e.target.value) || 0);
+                              setPlanDraftModal((prev) =>
+                                prev
+                                  ? prev.map((row, i) =>
+                                      i === idx ? {...row, HargaBeli: nextPrice} : row,
+                                    )
+                                  : prev,
+                              );
+                            }}
+                            className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop table */}
+                <div className="hidden overflow-x-auto md:block">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     <tr>
@@ -1659,6 +1752,8 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
                     ))}
                   </tbody>
                 </table>
+                </div>
+                </>
               )}
             </div>
 
@@ -2016,6 +2111,44 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
           );
         }}
       </AnimatedDataSheet>
+      <TableRowActionSheet
+        data={
+          draftActionIdx !== null && planDraftModal && planDraftModal[draftActionIdx]
+            ? {idx: draftActionIdx, line: planDraftModal[draftActionIdx]}
+            : null
+        }
+        onClose={() => setDraftActionIdx(null)}
+        eyebrow="Draft Rencana Pembelian"
+        title={({line}) => line.NamaProduk}
+        subtitle={({line}) => `${line.KodeProduk} · Kelas ${line.kelasABC}`}
+        metrics={({line}) => [
+          {
+            label: 'Stok / ROP / Max',
+            value: `${line.effectiveStock} / ${line.effectiveROP} / ${line.effectiveMaxStock}`,
+            mono: true,
+          },
+          {
+            label: 'Estimasi Subtotal',
+            value: formatRupiah(Number(line.Qty || 0) * Number(line.HargaBeli || 0)),
+            align: 'right',
+            mono: true,
+          },
+        ]}
+        actions={({idx}) => [
+          {
+            key: 'remove-draft',
+            label: 'Hapus dari Draft',
+            icon: <Trash2 className="h-4 w-4" />,
+            variant: 'danger',
+            onClick: () => {
+              setPlanDraftModal((prev) =>
+                prev ? prev.filter((_, i) => i !== idx) : prev,
+              );
+              setDraftActionIdx(null);
+            },
+          },
+        ]}
+      />
     </div>
   );
 };

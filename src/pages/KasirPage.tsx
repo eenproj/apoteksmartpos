@@ -2010,11 +2010,11 @@ export const KasirPage: React.FC = () => {
           </div>
         </section>
 
-        <AnimatedDataSheet data={detailGroup}>
+        <AnimatedDataSheet data={detailGroup} variant="table-action" durationMs={220}>
           {(detailGroup, anim) => (
           <div
             onClick={() => setDetailGroup(null)}
-            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4`}
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -2038,7 +2038,32 @@ export const KasirPage: React.FC = () => {
                 <strong>{detailGroup.Customer}</strong> · Pembayaran:{' '}
                 <strong>{detailGroup.MetodePembayaran}</strong>
               </div>
-              <div className="mt-3 max-h-72 overflow-y-auto">
+              {/* Mobile item cards */}
+              <div className="mt-3 max-h-72 space-y-2 overflow-y-auto md:hidden">
+                {detailGroup.items.map((x, idx) => (
+                  <div
+                    key={`m-dg-${idx}`}
+                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/30"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {String(x.NamaProduk)}
+                      </span>
+                      <span className="shrink-0 font-mono font-bold text-slate-900 tabular-nums dark:text-white">
+                        {formatRupiah(x.Subtotal || 0)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                      <span>Qty: {Number(x.Qty || 0)}</span>
+                      <span>· Batch: {String(x.NoBatch || '-')}</span>
+                      <span>· Exp: {formatDateID(x.Expired)}</span>
+                      <span>· {String(x.LokasiDetail || '-')}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {/* Desktop table */}
+              <div className="mt-3 hidden max-h-72 overflow-y-auto md:block">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                     <tr>

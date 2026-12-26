@@ -59,6 +59,10 @@
   --sheet-ease-backdrop: cubic-bezier(0.25, 0.1, 0.25, 1);
   --sheet-duration-enter: 340ms;
   --sheet-duration-exit: 240ms;
+  --table-sheet-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --table-sheet-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --table-sheet-duration-enter: 300ms;
+  --table-sheet-duration-exit: 220ms;
 }
 
 @keyframes apotek-backdrop-in {
@@ -123,6 +127,53 @@
   }
 }
 
+@keyframes apotek-table-backdrop-in {
+  0% {
+    opacity: 0;
+    backdrop-filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    backdrop-filter: blur(4px);
+  }
+}
+
+@keyframes apotek-table-backdrop-out {
+  0% {
+    opacity: 1;
+    backdrop-filter: blur(4px);
+  }
+  100% {
+    opacity: 0;
+    backdrop-filter: blur(0px);
+  }
+}
+
+@keyframes apotek-table-sheet-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes apotek-table-sheet-out {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
 @layer utilities {
   .no-scrollbar {
     -ms-overflow-style: none;
@@ -173,6 +224,43 @@
     }
   }
 
+  .animate-table-sheet-backdrop {
+    will-change: opacity;
+    animation: apotek-table-backdrop-in 260ms var(--table-sheet-ease-enter) both;
+  }
+
+  .animate-table-sheet-backdrop-exit {
+    will-change: opacity;
+    pointer-events: none;
+    animation: apotek-table-backdrop-out 220ms var(--table-sheet-ease-exit) both;
+  }
+
+  .animate-table-sheet-panel {
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    overscroll-behavior: contain;
+    animation: apotek-table-sheet-in var(--table-sheet-duration-enter) var(--table-sheet-ease-enter) both;
+  }
+
+  .animate-table-sheet-panel-exit {
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    pointer-events: none;
+    animation: apotek-table-sheet-out var(--table-sheet-duration-exit) var(--table-sheet-ease-exit) both;
+  }
+
+  @media (min-width: 640px) {
+    .animate-table-sheet-panel {
+      animation: apotek-modal-pop 240ms var(--sheet-ease-modal-enter) both;
+    }
+
+    .animate-table-sheet-panel-exit {
+      animation: apotek-modal-out 180ms var(--sheet-ease-modal-exit) both;
+    }
+  }
+
   .skeleton-shimmer {
     background-image: linear-gradient(
       90deg,
@@ -197,7 +285,11 @@
     .animate-sheet-backdrop,
     .animate-sheet-backdrop-exit,
     .animate-sheet-panel,
-    .animate-sheet-panel-exit {
+    .animate-sheet-panel-exit,
+    .animate-table-sheet-backdrop,
+    .animate-table-sheet-backdrop-exit,
+    .animate-table-sheet-panel,
+    .animate-table-sheet-panel-exit {
       animation: none;
     }
 

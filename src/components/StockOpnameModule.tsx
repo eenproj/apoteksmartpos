@@ -47,6 +47,7 @@ import {
 } from '../types/apotek';
 import {OpnameBeritaAcaraModal, type OpnameBeritaAcaraPayload} from './OpnameBeritaAcaraModal';
 import {AnimatedSheet} from './AnimatedSheet';
+import {TableRowActionButton, TableRowActionSheet} from './TableRowActionSheet';
 
 const OPNAME_MULTISCAN_KEY = 'apotek_opname_multiscan_v1';
 const OPNAME_SCAN_MODE_KEY = 'apotek_opname_scan_mode_v2';
@@ -388,6 +389,20 @@ export const StockOpnameModule: React.FC = () => {
   const [histReason, setHistReason] = useState('all');
   const [histViewMode, setHistViewMode] = useState<HistoryViewMode>('sessions');
   const [beritaAcaraPayload, setBeritaAcaraPayload] = useState<OpnameBeritaAcaraPayload | null>(null);
+  const [actionSession, setActionSession] = useState<{
+    sessionKey: string;
+    noOpname: string;
+    tanggal: string;
+    petugas: string;
+    rows: StockOpnameRecord[];
+    matchCount: number;
+    surplusCount: number;
+    shortageCount: number;
+    sysRp: number;
+    physRp: number;
+    diffRp: number;
+  } | null>(null);
+  const [actionHistoryRow, setActionHistoryRow] = useState<StockOpnameRecord | null>(null);
 
   const productsById = useMemo(() => {
     const map = new Map<string, Product>();
@@ -3393,111 +3408,229 @@ export const StockOpnameModule: React.FC = () => {
               Memuat riwayat opname dan catatan selisih...
             </div>
           ) : histViewMode === 'sessions' ? (
-            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800 dark:text-slate-300">
-                  <tr>
-                    <th className="px-3 py-2.5 font-semibold">No. Opname &amp; Tanggal</th>
-                    <th className="px-3 py-2.5 font-semibold">Petugas</th>
-                    <th className="px-3 py-2.5 text-right font-semibold">Batch Diperiksa</th>
-                    <th className="px-3 py-2.5 text-right font-semibold">Nilai Sistem</th>
-                    <th className="px-3 py-2.5 text-right font-semibold">Nilai Fisik</th>
-                    <th className="px-3 py-2.5 text-right font-semibold">Selisih Netto</th>
-                    <th className="px-3 py-2.5 text-right font-semibold">Berita Acara</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {groupedSessions.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-500">
-                        Belum ada dokumen opname pada filter ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    groupedSessions.map((grp) => (
-                      <tr key={grp.sessionKey} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="px-3 py-2.5">
-                          <div className="font-mono font-bold text-slate-900 dark:text-white">
+            <>
+              {/* Mobile cards with row action menu */}
+              <div className="mt-4 space-y-2.5 md:hidden">
+                {groupedSessions.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                    Belum ada dokumen opname pada filter ini.
+                  </div>
+                ) : (
+                  groupedSessions.map((grp) => (
+                    <div
+                      key={`m-op-${grp.sessionKey}`}
+                      onClick={() => setActionSession(grp)}
+                      className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 text-xs active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-mono font-bold text-slate-900 dark:text-white">
                             {grp.noOpname}
                           </div>
-                          <div className="font-mono text-[11px] text-slate-500">
-                            {formatDateID(grp.tanggal)}
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="font-mono">{formatDateID(grp.tanggal)}</span> · {grp.petugas}
                           </div>
-                        </td>
-                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
-                          {grp.petugas}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                          <div className="font-semibold">{grp.rows.length} baris</div>
-                          <div className="text-[10px] text-slate-500">
-                            Cocok {grp.matchCount} · +{grp.surplusCount} · -{grp.shortageCount}
+                        </div>
+                        <TableRowActionButton
+                          label={`Aksi dokumen ${grp.noOpname}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActionSession(grp);
+                          }}
+                        />
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 border-t border-slate-200/80 pt-2 text-[11px] tabular-nums dark:border-slate-700/70">
+                        <div>
+                          <div className="text-[10px] text-slate-500">Batch Diperiksa</div>
+                          <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                            {grp.rows.length} baris
                           </div>
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                          {formatRupiah(grp.sysRp)}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums">
-                          {formatRupiah(grp.physRp)}
-                        </td>
-                        <td
-                          className={`px-3 py-2.5 text-right font-mono font-bold tabular-nums ${
-                            grp.diffRp > 0
-                              ? 'text-emerald-600'
-                              : grp.diffRp < 0
-                                ? 'text-rose-600'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          {grp.diffRp > 0 ? '+' : ''}
-                          {formatRupiah(grp.diffRp)}
-                        </td>
-                        <td className="px-3 py-2.5 text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const filename = downloadOpnamePdf({
-                                  title: `Berita Acara Stok Opname · ${grp.noOpname}`,
-                                  noOpname: grp.noOpname,
-                                  tanggal: grp.tanggal,
-                                  petugas: grp.petugas,
-                                  apotek: data?.apotek,
-                                  rows: grp.rows,
-                                });
-                                showToast(`PDF "${filename}" berhasil diunduh.`);
-                              }}
-                              title="Unduh langsung laporan opname sebagai file PDF"
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                            >
-                              <FileText className="h-3 w-3" />
-                              <span>PDF</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setBeritaAcaraPayload({
-                                  title: `Berita Acara Stok Opname · ${grp.noOpname}`,
-                                  noOpname: grp.noOpname,
-                                  tanggal: grp.tanggal,
-                                  petugas: grp.petugas,
-                                  rows: grp.rows,
-                                })
-                              }
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-cyan-700 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
-                            >
-                              <FileText className="h-3 w-3" />
-                              <span>Berita Acara</span>
-                            </button>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px] text-slate-500">Selisih Netto</div>
+                          <div
+                            className={`font-mono font-bold ${
+                              grp.diffRp > 0
+                                ? 'text-emerald-600'
+                                : grp.diffRp < 0
+                                  ? 'text-rose-600'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {grp.diffRp > 0 ? '+' : ''}
+                            {formatRupiah(grp.diffRp)}
                           </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Desktop table */}
+              <div className="mt-4 hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                    <tr>
+                      <th className="px-3 py-2.5 font-semibold">No. Opname &amp; Tanggal</th>
+                      <th className="px-3 py-2.5 font-semibold">Petugas</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Batch Diperiksa</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Nilai Sistem</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Nilai Fisik</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Selisih Netto</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Berita Acara</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {groupedSessions.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                          Belum ada dokumen opname pada filter ini.
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ) : (
+                      groupedSessions.map((grp) => (
+                        <tr key={grp.sessionKey} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="px-3 py-2.5">
+                            <div className="font-mono font-bold text-slate-900 dark:text-white">
+                              {grp.noOpname}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500">
+                              {formatDateID(grp.tanggal)}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                            {grp.petugas}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                            <div className="font-semibold">{grp.rows.length} baris</div>
+                            <div className="text-[10px] text-slate-500">
+                              Cocok {grp.matchCount} · +{grp.surplusCount} · -{grp.shortageCount}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                            {formatRupiah(grp.sysRp)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums">
+                            {formatRupiah(grp.physRp)}
+                          </td>
+                          <td
+                            className={`px-3 py-2.5 text-right font-mono font-bold tabular-nums ${
+                              grp.diffRp > 0
+                                ? 'text-emerald-600'
+                                : grp.diffRp < 0
+                                  ? 'text-rose-600'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {grp.diffRp > 0 ? '+' : ''}
+                            {formatRupiah(grp.diffRp)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const filename = downloadOpnamePdf({
+                                    title: `Berita Acara Stok Opname · ${grp.noOpname}`,
+                                    noOpname: grp.noOpname,
+                                    tanggal: grp.tanggal,
+                                    petugas: grp.petugas,
+                                    apotek: data?.apotek,
+                                    rows: grp.rows,
+                                  });
+                                  showToast(`PDF "${filename}" berhasil diunduh.`);
+                                }}
+                                title="Unduh langsung laporan opname sebagai file PDF"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              >
+                                <FileText className="h-3 w-3" />
+                                <span>PDF</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBeritaAcaraPayload({
+                                    title: `Berita Acara Stok Opname · ${grp.noOpname}`,
+                                    noOpname: grp.noOpname,
+                                    tanggal: grp.tanggal,
+                                    petugas: grp.petugas,
+                                    rows: grp.rows,
+                                  })
+                                }
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-cyan-700 px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
+                              >
+                                <FileText className="h-3 w-3" />
+                                <span>Berita Acara</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
           ) : (
-            <div className="mt-4 max-h-[30rem] overflow-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <>
+              {/* Mobile cards with row detail sheet */}
+              <div className="mt-4 space-y-2 md:hidden">
+                {filteredHistoryRows.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                    Tidak ada catatan opname pada filter ini.
+                  </div>
+                ) : (
+                  filteredHistoryRows.slice(0, 200).map((r, i) => {
+                    const adj = Number(r.Penyesuaian || 0);
+                    const valAdj = Number(r.HargaPenyesuaian || 0);
+                    return (
+                      <div
+                        key={`m-opr-${String(r.ID || i)}`}
+                        onClick={() => setActionHistoryRow(r)}
+                        className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 text-xs active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-bold text-slate-900 dark:text-white">
+                              {String(r.NamaProduk || r.ProdukID || '-')}
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                              {formatDateID(r.Tanggal)} · Batch {String(r.NoBatch || '-')}
+                            </div>
+                          </div>
+                          <TableRowActionButton
+                            label={`Detail ${String(r.NamaProduk || r.ProdukID || 'baris opname')}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActionHistoryRow(r);
+                            }}
+                          />
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2 font-mono text-[11px] tabular-nums dark:border-slate-700/70">
+                          <span className="text-slate-600 dark:text-slate-300">
+                            Sis {formatNumberID(r.QtySistem)} · Fis {formatNumberID(r.QtyFisik)}
+                          </span>
+                          <span
+                            className={`font-bold ${
+                              adj > 0
+                                ? 'text-emerald-600'
+                                : adj < 0
+                                  ? 'text-rose-600'
+                                  : 'text-slate-500'
+                            }`}
+                          >
+                            {adj > 0 ? `+${formatNumberID(adj)}` : formatNumberID(adj)} ({valAdj > 0 ? '+' : ''}
+                            {formatRupiah(valAdj)})
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="mt-4 hidden max-h-[30rem] overflow-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-slate-50 text-slate-500 dark:bg-slate-800 dark:text-slate-300">
                   <tr>
@@ -3593,6 +3726,7 @@ export const StockOpnameModule: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </section>
       )}
@@ -4129,6 +4263,133 @@ export const StockOpnameModule: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* MOBILE TABLE ROW ACTION BOTTOM SHEETS */}
+      <TableRowActionSheet
+        data={actionSession}
+        onClose={() => setActionSession(null)}
+        eyebrow="Dokumen Stok Opname"
+        title={(grp) => <span className="font-mono">{grp.noOpname}</span>}
+        subtitle={(grp) => `${formatDateID(grp.tanggal)} · Petugas: ${grp.petugas}`}
+        metrics={(grp) => [
+          {
+            label: 'Batch Diperiksa',
+            value: `${grp.rows.length} baris (=${grp.matchCount} +${grp.surplusCount} -${grp.shortageCount})`,
+            mono: true,
+          },
+          {
+            label: 'Selisih Netto',
+            value: `${grp.diffRp > 0 ? '+' : ''}${formatRupiah(grp.diffRp)}`,
+            align: 'right',
+            mono: true,
+            toneClass:
+              grp.diffRp > 0
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : grp.diffRp < 0
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-slate-600 dark:text-slate-300',
+          },
+          {label: 'Nilai Sistem', value: formatRupiah(grp.sysRp), mono: true},
+          {label: 'Nilai Fisik', value: formatRupiah(grp.physRp), align: 'right', mono: true},
+        ]}
+        actions={(grp) => [
+          {
+            key: 'berita-acara',
+            label: 'Lihat & Cetak Berita Acara',
+            icon: <FileText className="h-4 w-4" />,
+            variant: 'primary',
+            onClick: () => {
+              setActionSession(null);
+              setBeritaAcaraPayload({
+                title: `Berita Acara Stok Opname · ${grp.noOpname}`,
+                noOpname: grp.noOpname,
+                tanggal: grp.tanggal,
+                petugas: grp.petugas,
+                rows: grp.rows,
+              });
+            },
+          },
+          {
+            key: 'download-pdf',
+            label: 'Unduh PDF Opname',
+            icon: <Download className="h-4 w-4" />,
+            variant: 'secondary',
+            onClick: () => {
+              setActionSession(null);
+              const filename = downloadOpnamePdf({
+                title: `Berita Acara Stok Opname · ${grp.noOpname}`,
+                noOpname: grp.noOpname,
+                tanggal: grp.tanggal,
+                petugas: grp.petugas,
+                apotek: data?.apotek,
+                rows: grp.rows,
+              });
+              showToast(`PDF "${filename}" berhasil diunduh.`);
+            },
+          },
+        ]}
+      />
+
+      <TableRowActionSheet
+        data={actionHistoryRow}
+        onClose={() => setActionHistoryRow(null)}
+        eyebrow="Detail Catatan Opname"
+        title={(r) => String(r.NamaProduk || r.ProdukID || '-')}
+        subtitle={(r) =>
+          `${formatDateID(r.Tanggal)} · ${r.NoOpname || '-'} · ${r.DibuatOleh || '-'}`
+        }
+        metrics={(r) => {
+          const adj = Number(r.Penyesuaian || 0);
+          const valAdj = Number(r.HargaPenyesuaian || 0);
+          return [
+            {label: 'No. Batch', value: String(r.NoBatch || '-'), mono: true},
+            {
+              label: 'Kadaluarsa / Rak',
+              value: `${r.Expired ? formatDateID(r.Expired) : '-'}${r.LokasiRak ? ` · ${r.LokasiRak}` : ''}`,
+              align: 'right',
+              mono: true,
+            },
+            {label: 'Stok Sistem', value: formatNumberID(r.QtySistem), mono: true},
+            {
+              label: 'Stok Fisik',
+              value: formatNumberID(r.QtyFisik),
+              align: 'right',
+              mono: true,
+            },
+            {
+              label: 'Selisih Qty',
+              value: adj > 0 ? `+${formatNumberID(adj)}` : formatNumberID(adj),
+              mono: true,
+              toneClass:
+                adj > 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : adj < 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : '',
+            },
+            {
+              label: 'Selisih Nilai',
+              value: `${valAdj > 0 ? '+' : ''}${formatRupiah(valAdj)}`,
+              align: 'right',
+              mono: true,
+              toneClass:
+                valAdj > 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : valAdj < 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : '',
+            },
+          ];
+        }}
+        note={(r) => (
+          <div>
+            <div className="font-semibold text-slate-800 dark:text-slate-100">
+              Alasan: {r.AlasanSelisih || '-'}
+            </div>
+            {r.Catatan && <div className="mt-0.5 text-slate-500 dark:text-slate-400">{r.Catatan}</div>}
+          </div>
+        )}
+      />
 
       {/* BERITA ACARA MODAL */}
       <OpnameBeritaAcaraModal

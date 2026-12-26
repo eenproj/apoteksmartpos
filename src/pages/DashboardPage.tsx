@@ -16,6 +16,7 @@ import {
   DashboardTableCardSkeleton,
   DashboardTopListCardSkeleton,
 } from '../components/DashboardSkeletons';
+import {TableRowActionButton, TableRowActionSheet} from '../components/TableRowActionSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {
@@ -593,6 +594,7 @@ DashboardKpiGrid.displayName = 'DashboardKpiGrid';
 
 const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({alerts}) => {
   const [page, setPage] = useState(1);
+  const [selectedRow, setSelectedRow] = useState<NotificationItem | null>(null);
 
   const totalPages = Math.max(1, Math.ceil(alerts.length / ALERT_PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -635,7 +637,47 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
           <span>CSV</span>
         </button>
       </div>
-      <div className="mt-2.5 overflow-x-auto sm:mt-3">
+      {/* Mobile rows with row action bottom sheet */}
+      <div className="mt-2.5 space-y-2 sm:hidden">
+        {visibleRows.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            Tidak ada peringatan stok minimal.
+          </div>
+        ) : (
+          visibleRows.map((row, idx) => (
+            <div
+              key={`m-sa-${row.KodeProduk || row.NamaProduk}-${idx}`}
+              onClick={() => setSelectedRow(row)}
+              className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/40 px-3 py-2.5 text-xs active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                  {row.NamaProduk}
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                  <span>
+                    Stok: {row.Stok ?? 0} {row.Satuan || ''}
+                  </span>
+                  <span>·</span>
+                  <span className="font-sans font-semibold text-rose-600 dark:text-rose-400">
+                    {row.StatusStok || 'MENIPIS'}
+                  </span>
+                </div>
+              </div>
+              <TableRowActionButton
+                label={`Detail stok ${row.NamaProduk}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedRow(row);
+                }}
+              />
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop table */}
+      <div className="mt-2.5 hidden overflow-x-auto sm:mt-3 sm:block">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <tr>
@@ -671,6 +713,41 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
           </tbody>
         </table>
       </div>
+      <TableRowActionSheet
+        data={selectedRow}
+        onClose={() => setSelectedRow(null)}
+        eyebrow="Peringatan Stok Minimal"
+        title={(row) => row.NamaProduk}
+        subtitle={(row) => `Kode: ${row.KodeProduk || '-'}`}
+        metrics={(row) => [
+          {label: 'Lokasi / Rak', value: row.Lokasi || '-'},
+          {
+            label: 'Status',
+            value: row.StatusStok || 'MENIPIS',
+            align: 'right',
+            toneClass: 'text-rose-600 dark:text-rose-400',
+          },
+          {label: 'Stok Saat Ini', value: `${row.Stok ?? 0} ${row.Satuan || ''}`, mono: true},
+          {
+            label: 'Stok Minimal',
+            value: `${row.StokMinimal ?? 0} ${row.Satuan || ''}`,
+            align: 'right',
+            mono: true,
+          },
+        ]}
+        actions={() => [
+          {
+            key: 'export-csv',
+            label: 'Export Daftar Peringatan (CSV)',
+            icon: <FileDown className="h-4 w-4" />,
+            variant: 'secondary',
+            onClick: () => {
+              setSelectedRow(null);
+              handleExport();
+            },
+          },
+        ]}
+      />
       {alerts.length > ALERT_PAGE_SIZE && (
         <div className="mt-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span>
@@ -704,6 +781,7 @@ StockAlertsCard.displayName = 'StockAlertsCard';
 
 const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({alerts}) => {
   const [page, setPage] = useState(1);
+  const [selectedRow, setSelectedRow] = useState<NotificationItem | null>(null);
 
   const totalPages = Math.max(1, Math.ceil(alerts.length / ALERT_PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -745,7 +823,45 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
           <span>CSV</span>
         </button>
       </div>
-      <div className="mt-2.5 overflow-x-auto sm:mt-3">
+      {/* Mobile rows with row action bottom sheet */}
+      <div className="mt-2.5 space-y-2 sm:hidden">
+        {visibleRows.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            Tidak ada batch mendekati kedaluwarsa.
+          </div>
+        ) : (
+          visibleRows.map((row, idx) => (
+            <div
+              key={`m-ea-${row.NoBatch || row.NamaProduk}-${idx}`}
+              onClick={() => setSelectedRow(row)}
+              className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/40 px-3 py-2.5 text-xs active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                  {row.NamaProduk}
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                  <span>Qty: {row.Qty ?? 0}</span>
+                  <span>·</span>
+                  <span className="font-semibold text-rose-600 dark:text-rose-400">
+                    Exp {row.Expired || '-'}
+                  </span>
+                </div>
+              </div>
+              <TableRowActionButton
+                label={`Detail batch ${row.NoBatch || row.NamaProduk}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedRow(row);
+                }}
+              />
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop table */}
+      <div className="mt-2.5 hidden overflow-x-auto sm:mt-3 sm:block">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <tr>
@@ -781,6 +897,36 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
           </tbody>
         </table>
       </div>
+      <TableRowActionSheet
+        data={selectedRow}
+        onClose={() => setSelectedRow(null)}
+        eyebrow="Batch Mendekati Kedaluwarsa"
+        title={(row) => row.NamaProduk}
+        subtitle={(row) => `Batch: ${row.NoBatch || '-'}`}
+        metrics={(row) => [
+          {label: 'Lokasi / Rak', value: row.Lokasi || '-'},
+          {
+            label: 'Kedaluwarsa',
+            value: row.Expired || '-',
+            align: 'right',
+            mono: true,
+            toneClass: 'text-rose-600 dark:text-rose-400',
+          },
+          {label: 'Sisa Qty', value: `${row.Qty ?? 0}`, mono: true},
+        ]}
+        actions={() => [
+          {
+            key: 'export-csv',
+            label: 'Export Daftar Kedaluwarsa (CSV)',
+            icon: <FileDown className="h-4 w-4" />,
+            variant: 'secondary',
+            onClick: () => {
+              setSelectedRow(null);
+              handleExport();
+            },
+          },
+        ]}
+      />
       {alerts.length > ALERT_PAGE_SIZE && (
         <div className="mt-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span>
