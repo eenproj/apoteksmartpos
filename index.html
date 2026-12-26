@@ -18,14 +18,8 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="dns-prefetch" href="https://script.google.com" />
     <link rel="dns-prefetch" href="https://script.googleusercontent.com" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-      media="print"
-      onload="this.media='all'"
-    />
+    <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
+    <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <noscript>
       <link
         href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
@@ -34,6 +28,30 @@
     </noscript>
     <script>
       try{if(localStorage.getItem('apotek_theme_mode_v1')==='dark')document.documentElement.classList.add('dark')}catch(e){}
+      (function(){
+        var loadCss=function(href){
+          var l=document.createElement('link');
+          l.rel='stylesheet';
+          l.href=href;
+          document.head.appendChild(l);
+        };
+        var schedule=function(fn,ms){
+          if('requestIdleCallback' in window){window.requestIdleCallback(fn,{timeout:ms})}
+          else{window.setTimeout(fn,ms)}
+        };
+        var start=function(){
+          schedule(function(){
+            loadCss('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+            var conn=navigator.connection;
+            if(conn&&(conn.saveData||conn.effectiveType==='slow-2g'||conn.effectiveType==='2g'))return;
+            schedule(function(){
+              loadCss('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+            },2400);
+          },900);
+        };
+        if(document.readyState==='complete')start();
+        else window.addEventListener('load',start,{once:true});
+      })();
     </script>
     <style>
       html,body{margin:0;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,sans-serif}

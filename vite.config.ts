@@ -121,6 +121,7 @@ export default defineConfig(() => {
       },
     ],
     build: {
+      cssMinify: 'lightningcss' as const,
       chunkSizeWarningLimit: 2500,
       rollupOptions: {
         output: {
@@ -134,6 +135,9 @@ export default defineConfig(() => {
             }
             if (id.includes('node_modules/xlsx')) return 'xlsx';
             if (id.includes('node_modules/lucide-react')) return 'icons';
+            if (id.includes('node_modules/jsbarcode') || id.includes('node_modules/qrcode')) {
+              return 'barcode-vendor';
+            }
             return undefined;
           },
         },

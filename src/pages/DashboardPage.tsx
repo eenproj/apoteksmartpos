@@ -34,6 +34,7 @@ import {
   formatNumberID,
   formatRupiah,
 } from '../services/security';
+import {prefetchRoute} from '../utils/routePrefetch';
 import type {
   ChartResponse,
   ChartSeriesPoint,
@@ -523,6 +524,9 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
       <button
         type="button"
         onClick={onOpenNegatif}
+        onMouseEnter={() => prefetchRoute('stok')}
+        onFocus={() => prefetchRoute('stok')}
+        onTouchStart={() => prefetchRoute('stok')}
         className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-rose-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
@@ -541,6 +545,9 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
       <button
         type="button"
         onClick={onOpenNear90d}
+        onMouseEnter={() => prefetchRoute('stok')}
+        onFocus={() => prefetchRoute('stok')}
+        onTouchStart={() => prefetchRoute('stok')}
         className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-amber-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
@@ -559,6 +566,9 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
       <button
         type="button"
         onClick={onOpenExpired}
+        onMouseEnter={() => prefetchRoute('stok')}
+        onFocus={() => prefetchRoute('stok')}
+        onTouchStart={() => prefetchRoute('stok')}
         className={`${showFinance ? '' : 'col-span-2 sm:col-span-1'} min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-rose-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900`}
       >
         <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
@@ -1507,6 +1517,9 @@ export const DashboardPage: React.FC = () => {
             <button
               type="button"
               onClick={handleOpenKasir}
+              onMouseEnter={() => prefetchRoute('kasir')}
+              onFocus={() => prefetchRoute('kasir')}
+              onTouchStart={() => prefetchRoute('kasir')}
               className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:w-auto sm:py-2"
             >
               <span>Buka Menu Kasir</span>

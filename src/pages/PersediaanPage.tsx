@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   Boxes,
@@ -16,11 +16,30 @@ import {
   ShoppingBag,
   X,
 } from 'lucide-react';
-import {BatchLabelPrintModal, type LabelPrintSeed} from '../components/BatchLabelPrintModal';
-import {InventoryControlPanel} from '../components/InventoryControlPanel';
-import {StockMutationSummaryPanel} from '../components/StockMutationSummaryPanel';
-import {StockOpnameModule} from '../components/StockOpnameModule';
+import type {LabelPrintSeed} from '../components/BatchLabelPrintModal';
 import {AnimatedDataSheet} from '../components/AnimatedSheet';
+
+const BatchLabelPrintModal = lazy(() =>
+  import('../components/BatchLabelPrintModal').then((m) => ({default: m.BatchLabelPrintModal})),
+);
+const InventoryControlPanel = lazy(() =>
+  import('../components/InventoryControlPanel').then((m) => ({default: m.InventoryControlPanel})),
+);
+const StockMutationSummaryPanel = lazy(() =>
+  import('../components/StockMutationSummaryPanel').then((m) => ({
+    default: m.StockMutationSummaryPanel,
+  })),
+);
+const StockOpnameModule = lazy(() =>
+  import('../components/StockOpnameModule').then((m) => ({default: m.StockOpnameModule})),
+);
+
+const PersediaanTabFallback: React.FC = () => (
+  <div className="space-y-4">
+    <div className="skeleton-shimmer h-20 rounded-2xl border border-slate-200 dark:border-slate-800" />
+    <div className="skeleton-shimmer h-64 rounded-2xl border border-slate-200 dark:border-slate-800" />
+  </div>
+);
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {exportRowsToCsv, formatDateID, formatRupiah, todayInputDate} from '../services/security';
@@ -79,7 +98,13 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
           </div>
         </div>
       )}
-      {mode === 'opname' ? <StockOpnameModule /> : <PersediaanWorkspace mode={mode} />}
+      {mode === 'opname' ? (
+        <Suspense fallback={<PersediaanTabFallback />}>
+          <StockOpnameModule />
+        </Suspense>
+      ) : (
+        <PersediaanWorkspace mode={mode} />
+      )}
     </div>
   );
 };
@@ -595,15 +620,17 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         </div>
 
         {kartuTab === 'summary' ? (
-          <StockMutationSummaryPanel
-            selectedProductId={ksProdId}
-            onSelectProductForCard={(pid, from, to) => {
-              setKsProdId(pid);
-              setKsFrom(from);
-              setKsTo(to);
-              setKartuTab('history');
-            }}
-          />
+          <Suspense fallback={<PersediaanTabFallback />}>
+            <StockMutationSummaryPanel
+              selectedProductId={ksProdId}
+              onSelectProductForCard={(pid, from, to) => {
+                setKsProdId(pid);
+                setKsFrom(from);
+                setKsTo(to);
+                setKartuTab('history');
+              }}
+            />
+          </Suspense>
         ) : (
           <section className="min-w-0 max-w-full rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-5">
@@ -1033,26 +1060,30 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
       </div>
 
       {stokTab === 'control' && canControlTab ? (
-        <InventoryControlPanel
-          defaultStatusFilter={controlStatusFilter}
-          onJumpToBatches={(q) => {
-            setSearch(q);
-            setExpiryFilter('all');
-            setStatusFilter('all');
-            setLowStockOnly(false);
-            setStokTab('batches');
-          }}
-        />
+        <Suspense fallback={<PersediaanTabFallback />}>
+          <InventoryControlPanel
+            defaultStatusFilter={controlStatusFilter}
+            onJumpToBatches={(q) => {
+              setSearch(q);
+              setExpiryFilter('all');
+              setStatusFilter('all');
+              setLowStockOnly(false);
+              setStokTab('batches');
+            }}
+          />
+        </Suspense>
       ) : stokTab === 'mutations' && canMutationsTab ? (
-        <StockMutationSummaryPanel
-          onSelectProductForCard={(pid, from, to) => {
-            setKsProdId(pid);
-            setKsFrom(from);
-            setKsTo(to);
-            setKartuTab('history');
-            setActivePage('kartuStok');
-          }}
-        />
+        <Suspense fallback={<PersediaanTabFallback />}>
+          <StockMutationSummaryPanel
+            onSelectProductForCard={(pid, from, to) => {
+              setKsProdId(pid);
+              setKsFrom(from);
+              setKsTo(to);
+              setKartuTab('history');
+              setActivePage('kartuStok');
+            }}
+          />
+        </Suspense>
       ) : (
         <>
           <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
@@ -1882,12 +1913,16 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         }}
       </AnimatedDataSheet>
 
-      <BatchLabelPrintModal
-        open={Boolean(labelModalSeeds)}
-        initialItems={labelModalSeeds || []}
-        title="Cetak Label QR Code & Barcode Batch FEFO"
-        onClose={() => setLabelModalSeeds(null)}
-      />
+      {Boolean(labelModalSeeds) && (
+        <Suspense fallback={null}>
+          <BatchLabelPrintModal
+            open
+            initialItems={labelModalSeeds || []}
+            title="Cetak Label QR Code & Barcode Batch FEFO"
+            onClose={() => setLabelModalSeeds(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

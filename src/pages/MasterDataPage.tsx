@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Camera,
   ChevronRight,
@@ -25,9 +25,12 @@ import {
   Warehouse,
   X,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import {BatchLabelPrintModal, type LabelPrintSeed} from '../components/BatchLabelPrintModal';
+import type {LabelPrintSeed} from '../components/BatchLabelPrintModal';
 import {AnimatedDataSheet, AnimatedSheet} from '../components/AnimatedSheet';
+
+const BatchLabelPrintModal = lazy(() =>
+  import('../components/BatchLabelPrintModal').then((m) => ({default: m.BatchLabelPrintModal})),
+);
 import {
   applyHierarchyToggle,
   FEATURE_CATALOG_CATEGORIES,
@@ -855,7 +858,8 @@ export const MasterDataPage: React.FC<{
     }
   };
 
-  const handleExportProductsXlsx = () => {
+  const handleExportProductsXlsx = async () => {
+    const XLSX = await import('xlsx');
     const rows = (data?.master?.produk || products).map((p) => ({
       KodeProduk: p.KodeProduk,
       Barcode: p.Barcode || '',
@@ -944,7 +948,7 @@ export const MasterDataPage: React.FC<{
     if (!file) return;
     e.target.value = '';
     try {
-      const buf = await file.arrayBuffer();
+      const [XLSX, buf] = await Promise.all([import('xlsx'), file.arrayBuffer()]);
       const wb = XLSX.read(buf, {type: 'array'});
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const records = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {defval: ''});
@@ -1339,7 +1343,7 @@ export const MasterDataPage: React.FC<{
                     type="button"
                     title="Ekspor Excel"
                     aria-label="Ekspor Excel"
-                    onClick={handleExportProductsXlsx}
+                    onClick={() => void handleExportProductsXlsx()}
                     className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 text-xs font-semibold sm:h-auto sm:w-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-slate-700"
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
@@ -2079,12 +2083,16 @@ export const MasterDataPage: React.FC<{
           )}
         </AnimatedDataSheet>
 
-        <BatchLabelPrintModal
-          open={Boolean(labelModalSeeds)}
-          initialItems={labelModalSeeds || []}
-          title="Cetak Label QR Code & Barcode Produk / Batch FEFO"
-          onClose={() => setLabelModalSeeds(null)}
-        />
+        {Boolean(labelModalSeeds) && (
+          <Suspense fallback={null}>
+            <BatchLabelPrintModal
+              open
+              initialItems={labelModalSeeds || []}
+              title="Cetak Label QR Code & Barcode Produk / Batch FEFO"
+              onClose={() => setLabelModalSeeds(null)}
+            />
+          </Suspense>
+        )}
       </div>
     );
   }

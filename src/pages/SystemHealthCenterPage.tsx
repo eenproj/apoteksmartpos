@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Activity,
   Archive,
@@ -19,8 +19,11 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import {PwaSyncAndLogsPanel} from '../components/PwaSyncAndLogsPanel';
 import {useApotek} from '../context/ApotekContext';
+
+const PwaSyncAndLogsPanel = lazy(() =>
+  import('../components/PwaSyncAndLogsPanel').then((m) => ({default: m.PwaSyncAndLogsPanel})),
+);
 import {apotekApi} from '../services/apotekApi';
 import type {
   AppPageId,
@@ -1390,7 +1393,16 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
       </div>
 
       {(mode === 'pwaOfflineSync' || mode === 'realtimeLogs') && (
-        <PwaSyncAndLogsPanel mode={mode} isOwner={isOwner} />
+        <Suspense
+          fallback={
+            <div className="space-y-4">
+              <div className="skeleton-shimmer h-20 rounded-2xl border border-slate-200 dark:border-slate-800" />
+              <div className="skeleton-shimmer h-64 rounded-2xl border border-slate-200 dark:border-slate-800" />
+            </div>
+          }
+        >
+          <PwaSyncAndLogsPanel mode={mode} isOwner={isOwner} />
+        </Suspense>
       )}
 
       {/* ================= 1. DASHBOARD HEALTH & INTEGRITAS ================= */}

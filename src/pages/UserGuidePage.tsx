@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {Suspense, lazy, useState} from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -11,13 +11,26 @@ import {
   ShieldAlert,
   SlidersHorizontal,
 } from 'lucide-react';
-import {
-  KasirFlowchart,
-  LoginFlowchart,
-  TroubleshootingFlowchart,
-  WorkflowEndToEndFlowchart,
-} from '../components/GuideFlowcharts';
-import {InventoryRopSimulator} from '../components/InventoryRopSimulator';
+
+const LoginFlowchart = lazy(() =>
+  import('../components/GuideFlowcharts').then((m) => ({default: m.LoginFlowchart})),
+);
+const WorkflowEndToEndFlowchart = lazy(() =>
+  import('../components/GuideFlowcharts').then((m) => ({default: m.WorkflowEndToEndFlowchart})),
+);
+const KasirFlowchart = lazy(() =>
+  import('../components/GuideFlowcharts').then((m) => ({default: m.KasirFlowchart})),
+);
+const TroubleshootingFlowchart = lazy(() =>
+  import('../components/GuideFlowcharts').then((m) => ({default: m.TroubleshootingFlowchart})),
+);
+const InventoryRopSimulator = lazy(() =>
+  import('../components/InventoryRopSimulator').then((m) => ({default: m.InventoryRopSimulator})),
+);
+
+const GuideDiagramFallback: React.FC = () => (
+  <div className="skeleton-shimmer my-4 h-44 rounded-2xl border border-slate-200 dark:border-slate-800" />
+);
 
 interface TocItem {
   id: string;
@@ -450,7 +463,9 @@ export const UserGuidePage: React.FC = () => {
             </li>
           </ol>
 
-          <LoginFlowchart />
+          <Suspense fallback={<GuideDiagramFallback />}>
+            <LoginFlowchart />
+          </Suspense>
         </div>
       </section>
 
@@ -471,7 +486,9 @@ export const UserGuidePage: React.FC = () => {
           data awal hingga menghasilkan laporan bulanan:
         </p>
 
-        <WorkflowEndToEndFlowchart />
+        <Suspense fallback={<GuideDiagramFallback />}>
+          <WorkflowEndToEndFlowchart />
+        </Suspense>
 
         {/* 2.1 Profil Apotek & Master Data */}
         <div className="mt-6 space-y-3 border-t border-slate-100 pt-6 dark:border-slate-800">
@@ -606,7 +623,9 @@ export const UserGuidePage: React.FC = () => {
             </li>
           </ol>
 
-          <KasirFlowchart />
+          <Suspense fallback={<GuideDiagramFallback />}>
+            <KasirFlowchart />
+          </Suspense>
         </div>
 
         {/* 2.4 Stok, Opname & Kartu Stok */}
@@ -931,7 +950,9 @@ export const UserGuidePage: React.FC = () => {
           Jika mengalami kendala saat menggunakan aplikasi, ikuti alur pemeriksaan cepat berikut ini:
         </p>
 
-        <TroubleshootingFlowchart />
+        <Suspense fallback={<GuideDiagramFallback />}>
+          <TroubleshootingFlowchart />
+        </Suspense>
 
         <div className="mt-6 space-y-5 divide-y divide-slate-100 dark:divide-slate-800">
           <div className="pt-2">
@@ -1191,7 +1212,9 @@ export const UserGuidePage: React.FC = () => {
             </p>
           </div>
 
-          <InventoryRopSimulator />
+          <Suspense fallback={<GuideDiagramFallback />}>
+            <InventoryRopSimulator />
+          </Suspense>
         </div>
 
         {/* 6.2 Cara Membuka & Memahami Tampilan */}

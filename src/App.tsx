@@ -7,51 +7,52 @@ import React, {Suspense, lazy, useEffect, useState} from 'react';
 import {ToastContainer} from './components/ToastContainer';
 import {ApotekProvider, useApotek} from './context/ApotekContext';
 import type {AppPageId} from './types/apotek';
+import {pageImporters} from './utils/routePrefetch';
 
 const LoginView = lazy(() =>
-  import('./pages/LoginView').then((m) => ({default: m.LoginView})),
+  pageImporters.loginView().then((m) => ({default: m.LoginView})),
 );
 const ConfirmModal = lazy(() =>
-  import('./components/ConfirmModal').then((m) => ({default: m.ConfirmModal})),
+  pageImporters.confirmModal().then((m) => ({default: m.ConfirmModal})),
 );
 const AppShell = lazy(() =>
-  import('./components/AppShell').then((m) => ({default: m.AppShell})),
+  pageImporters.appShell().then((m) => ({default: m.AppShell})),
 );
 const DashboardPage = lazy(() =>
-  import('./pages/DashboardPage').then((m) => ({default: m.DashboardPage})),
+  pageImporters.dashboard().then((m) => ({default: m.DashboardPage})),
 );
 const KasirPage = lazy(() =>
-  import('./pages/KasirPage').then((m) => ({default: m.KasirPage})),
+  pageImporters.kasir().then((m) => ({default: m.KasirPage})),
 );
 const PenjualanPage = lazy(() =>
-  import('./pages/PenjualanPage').then((m) => ({default: m.PenjualanPage})),
+  pageImporters.penjualan().then((m) => ({default: m.PenjualanPage})),
 );
 const PersediaanPage = lazy(() =>
-  import('./pages/PersediaanPage').then((m) => ({default: m.PersediaanPage})),
+  pageImporters.persediaan().then((m) => ({default: m.PersediaanPage})),
 );
 const PembelianPage = lazy(() =>
-  import('./pages/PembelianPage').then((m) => ({default: m.PembelianPage})),
+  pageImporters.pembelian().then((m) => ({default: m.PembelianPage})),
 );
 const MasterDataPage = lazy(() =>
-  import('./pages/MasterDataPage').then((m) => ({default: m.MasterDataPage})),
+  pageImporters.masterData().then((m) => ({default: m.MasterDataPage})),
 );
 const LaporanConfigPage = lazy(() =>
-  import('./pages/LaporanConfigPage').then((m) => ({default: m.LaporanConfigPage})),
+  pageImporters.laporanConfig().then((m) => ({default: m.LaporanConfigPage})),
 );
 const BackupRestorePage = lazy(() =>
-  import('./pages/BackupRestorePage').then((m) => ({default: m.BackupRestorePage})),
+  pageImporters.backupRestore().then((m) => ({default: m.BackupRestorePage})),
 );
 const LicensingTenantsPage = lazy(() =>
-  import('./pages/LicensingTenantsPage').then((m) => ({default: m.LicensingTenantsPage})),
+  pageImporters.licensingTenants().then((m) => ({default: m.LicensingTenantsPage})),
 );
 const SystemHealthCenterPage = lazy(() =>
-  import('./pages/SystemHealthCenterPage').then((m) => ({default: m.SystemHealthCenterPage})),
+  pageImporters.systemHealthCenter().then((m) => ({default: m.SystemHealthCenterPage})),
 );
 const HostingModularPage = lazy(() =>
-  import('./pages/HostingModularPage').then((m) => ({default: m.HostingModularPage})),
+  pageImporters.hostingModular().then((m) => ({default: m.HostingModularPage})),
 );
 const UserGuidePage = lazy(() =>
-  import('./pages/UserGuidePage').then((m) => ({default: m.UserGuidePage})),
+  pageImporters.userGuide().then((m) => ({default: m.UserGuidePage})),
 );
 
 const WorkspaceShellFallback: React.FC = () => (

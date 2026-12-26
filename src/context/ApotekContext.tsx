@@ -6,13 +6,6 @@ import {
   saveDashboardSnapshot,
 } from '../services/dashboardCache';
 import {
-  buildKasirRevisionToken,
-  buildKasirScope,
-  clearKasirPrefetchMemoryCache,
-  prefetchInventoryBatches,
-  saveKasirSnapshot,
-} from '../services/kasirSearchIndex';
-import {
   getOfflineTenantScope,
   isQueueItemForCurrentTenant,
   normalizeLoadedOfflineQueue,
@@ -996,28 +989,35 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             const roleUpper = String(activeUser?.role || '').toUpperCase();
             const isOwnerUser = roleUpper === 'ADMIN' && Boolean(activeUser?.isLicenseOwner);
             const canUseKasir = isOwnerUser || featureAccessRef.current.includes('kasir');
-            const kScope = buildKasirScope(activeUser);
-            const kRev = buildKasirRevisionToken(m.dataRevision);
-            if (canUseKasir && kScope) {
+            if (canUseKasir && activeUser) {
               const masterProducts = m.master.produk || [];
               window.setTimeout(() => {
                 if (gen !== bootstrapGenRef.current) return;
-                void prefetchInventoryBatches(kScope, kRev)
-                  .then((batches) => {
+                void import('../services/kasirSearchIndex')
+                  .then((kasirIdx) => {
                     if (gen !== bootstrapGenRef.current) return;
-                    saveKasirSnapshot(kScope, {
-                      products: masterProducts,
-                      batches,
-                      dataRevision: m.dataRevision,
-                    });
+                    const kScope = kasirIdx.buildKasirScope(activeUser);
+                    const kRev = kasirIdx.buildKasirRevisionToken(m.dataRevision);
+                    if (!kScope) return;
+                    return kasirIdx
+                      .prefetchInventoryBatches(kScope, kRev)
+                      .then((batches) => {
+                        if (gen !== bootstrapGenRef.current) return;
+                        kasirIdx.saveKasirSnapshot(kScope, {
+                          products: masterProducts,
+                          batches,
+                          dataRevision: m.dataRevision,
+                        });
+                      })
+                      .catch(() => {
+                        kasirIdx.saveKasirSnapshot(kScope, {
+                          products: masterProducts,
+                          batches: [],
+                          dataRevision: m.dataRevision,
+                        });
+                      });
                   })
-                  .catch(() => {
-                    saveKasirSnapshot(kScope, {
-                      products: masterProducts,
-                      batches: [],
-                      dataRevision: m.dataRevision,
-                    });
-                  });
+                  .catch(() => {});
               }, 300);
             }
             return true;
@@ -1460,7 +1460,9 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     bootstrapGenRef.current += 1;
     await apotekApi.logout();
     clearDashboardChartMemoryCache();
-    clearKasirPrefetchMemoryCache();
+    void import('../services/kasirSearchIndex')
+      .then((m) => m.clearKasirPrefetchMemoryCache())
+      .catch(() => {});
     try {
       sessionStorage.removeItem(ACTIVE_PAGE_SESSION_KEY);
     } catch {
