@@ -424,7 +424,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
     <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 md:grid-cols-3 xl:grid-cols-5">
       {showFinance && (
         <>
-          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
               <span className="min-w-0 truncate">Total Penjualan</span>
               <span
@@ -449,7 +449,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
               Total Pembelian
             </div>
@@ -458,7 +458,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
               <span className="min-w-0 truncate">Total Keuntungan</span>
               <span
@@ -483,7 +483,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
               Retur Penjualan
             </div>
@@ -492,7 +492,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900">
             <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
               Retur Pembelian
             </div>
@@ -503,7 +503,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
         </>
       )}
 
-      <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
           Jenis Produk
         </div>
@@ -512,7 +512,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
         </div>
       </div>
 
-      <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+      <div className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
           Total Unit Stok
         </div>
@@ -527,7 +527,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
         onMouseEnter={() => prefetchRoute('stok')}
         onFocus={() => prefetchRoute('stok')}
         onTouchStart={() => prefetchRoute('stok')}
-        className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-rose-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900"
+        className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-rose-300 active:scale-[0.99] sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
           Stok Negatif
@@ -548,7 +548,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
         onMouseEnter={() => prefetchRoute('stok')}
         onFocus={() => prefetchRoute('stok')}
         onTouchStart={() => prefetchRoute('stok')}
-        className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-amber-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900"
+        className="min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-amber-300 active:scale-[0.99] sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
           Dekat ED &lt;90h
@@ -569,7 +569,7 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
         onMouseEnter={() => prefetchRoute('stok')}
         onFocus={() => prefetchRoute('stok')}
         onTouchStart={() => prefetchRoute('stok')}
-        className={`${showFinance ? '' : 'col-span-2 sm:col-span-1'} min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-rose-300 active:scale-[0.99] sm:p-4 dark:border-slate-800 dark:bg-slate-900`}
+        className={`${showFinance ? '' : 'col-span-2 sm:col-span-1'} min-h-[84px] min-w-0 rounded-2xl border border-slate-200 bg-white p-3 text-left transition hover:border-rose-300 active:scale-[0.99] sm:min-h-[96px] sm:p-4 dark:border-slate-800 dark:bg-slate-900`}
       >
         <div className="truncate text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
           Sudah Kadaluarsa
@@ -616,7 +616,7 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
   }, [alerts]);
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+    <section className="min-h-[280px] rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-nowrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
@@ -726,7 +726,7 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
   }, [alerts]);
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+    <section className="min-h-[280px] rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-nowrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
@@ -814,7 +814,7 @@ const TopProductsCard: React.FC<{
   items: Array<{nama: string; qty: number}>;
   periodLabel?: string;
 }> = React.memo(({items, periodLabel}) => (
-  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+  <section className="min-h-[228px] rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
     <div className="flex items-center justify-between gap-2">
       <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white">10 Produk Terlaris</h2>
       {periodLabel && (
@@ -848,7 +848,7 @@ const TopCustomersCard: React.FC<{
   items: Array<{nama: string; total: number}>;
   periodLabel?: string;
 }> = React.memo(({items, periodLabel}) => (
-  <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+  <section className="min-h-[228px] rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
     <div className="flex items-center justify-between gap-2">
       <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white">10 Pelanggan Terloyal</h2>
       {periodLabel && (

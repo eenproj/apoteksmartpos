@@ -351,11 +351,19 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
             <img
               src={safeLogo}
               alt="Logo Apotek"
+              width={36}
+              height={36}
               referrerPolicy="no-referrer"
               className="h-9 w-9 shrink-0 rounded-lg bg-white object-contain p-1"
             />
           ) : (
-            <img src="./icon.svg" alt="APOTEK SMART POS" className="h-9 w-9 shrink-0 rounded-lg" />
+            <img
+              src="./icon.svg"
+              alt="APOTEK SMART POS"
+              width={36}
+              height={36}
+              className="h-9 w-9 shrink-0 rounded-lg"
+            />
           )}
           <div className="min-w-0">
             <div className="truncate text-sm font-bold tracking-tight text-white">
@@ -495,7 +503,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex min-h-[60px] items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
@@ -789,7 +797,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
       {/* Mobile Bottom Nav */}
       <nav
         aria-label="Navigasi cepat mobile"
-        className="no-print fixed right-0 bottom-0 left-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        className="no-print fixed right-0 bottom-0 left-0 z-30 flex min-h-[56px] items-center justify-around border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
         {[
           {id: 'kasir' as AppPageId, label: 'Kasir', icon: ShoppingCart},

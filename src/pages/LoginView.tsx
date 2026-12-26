@@ -217,7 +217,13 @@ export const LoginView: React.FC = () => {
         <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 px-4 py-3.5 backdrop-blur-md sm:px-6 dark:border-slate-800 dark:bg-slate-900/95">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <img src="./icon.svg" alt="APOTEK SMART POS" className="h-8 w-8 rounded-lg" />
+              <img
+                src="./icon.svg"
+                alt="APOTEK SMART POS"
+                width={32}
+                height={32}
+                className="h-8 w-8 shrink-0 rounded-lg"
+              />
               <span className="text-base font-bold tracking-tight whitespace-nowrap">
                 APOTEK · SMART POS
               </span>
@@ -256,7 +262,7 @@ export const LoginView: React.FC = () => {
     <div className="flex min-h-screen flex-col justify-center bg-slate-100 p-4 sm:p-6 lg:p-10 dark:bg-slate-950">
       <div className="mx-auto grid w-full max-w-5xl grid-cols-1 items-stretch overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm lg:grid-cols-12 dark:border-slate-800 dark:bg-slate-900">
         {/* Visual Hero Panel */}
-        <section className="relative flex min-h-[260px] flex-col justify-between overflow-hidden bg-slate-900 p-8 text-white lg:col-span-5 lg:min-h-[600px]">
+        <section className="relative flex min-h-[296px] flex-col justify-between overflow-hidden bg-slate-900 p-8 text-white sm:min-h-[304px] lg:col-span-5 lg:min-h-[600px]">
           {!heroError ? (
             <picture className="absolute inset-0 h-full w-full">
               <source
@@ -266,6 +272,8 @@ export const LoginView: React.FC = () => {
               <img
                 src="./src/assets/images/pharmacy_login_interior_1796531196792.jpg"
                 alt="Interior apotek klinis modern"
+                width={896}
+                height={1200}
                 decoding="async"
                 fetchPriority="high"
                 referrerPolicy="no-referrer"
@@ -278,7 +286,13 @@ export const LoginView: React.FC = () => {
 
           <div className="relative z-10 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <img src="./icon.svg" alt="Logo APOTEK" className="h-9 w-9 rounded-xl" />
+              <img
+                src="./icon.svg"
+                alt="Logo APOTEK"
+                width={36}
+                height={36}
+                className="h-9 w-9 shrink-0 rounded-xl"
+              />
               <span className="text-sm font-bold tracking-tight whitespace-nowrap">
                 APOTEK · SMART POS
               </span>
@@ -305,10 +319,10 @@ export const LoginView: React.FC = () => {
             </p>
           </div>
 
-          <div className="relative z-10 mt-8 flex items-center justify-between gap-3 border-t border-white/15 pt-4 text-xs text-slate-300">
-            <span>{isOnline ? 'Koneksi jaringan aktif' : 'Mode offline siap'}</span>
+          <div className="relative z-10 mt-8 flex min-h-[36px] items-center justify-between gap-3 border-t border-white/15 pt-4 text-xs text-slate-300">
+            <span className="whitespace-nowrap">{isOnline ? 'Koneksi jaringan aktif' : 'Mode offline siap'}</span>
             <span>·</span>
-            <span>PWA Offline-Ready</span>
+            <span className="whitespace-nowrap">PWA Offline-Ready</span>
           </div>
         </section>
 

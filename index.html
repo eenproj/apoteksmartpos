@@ -22,12 +22,13 @@
     <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <noscript>
       <link
-        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=optional"
         rel="stylesheet"
       />
     </noscript>
     <script>
       try{if(localStorage.getItem('apotek_theme_mode_v1')==='dark')document.documentElement.classList.add('dark')}catch(e){}
+      try{if(sessionStorage.getItem('apotek_tab_session_pref_v1')==='1'&&sessionStorage.getItem('apotek_tab_session_v1'))document.documentElement.classList.add('has-tab-session')}catch(e){}
       (function(){
         var loadCss=function(href){
           var l=document.createElement('link');
@@ -35,36 +36,57 @@
           l.href=href;
           document.head.appendChild(l);
         };
-        var schedule=function(fn,ms){
-          if('requestIdleCallback' in window){window.requestIdleCallback(fn,{timeout:ms})}
-          else{window.setTimeout(fn,ms)}
-        };
         var start=function(){
-          schedule(function(){
-            loadCss('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-            var conn=navigator.connection;
-            if(conn&&(conn.saveData||conn.effectiveType==='slow-2g'||conn.effectiveType==='2g'))return;
-            schedule(function(){
-              loadCss('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-            },2400);
-          },900);
+          var conn=navigator.connection;
+          if(conn&&(conn.saveData||conn.effectiveType==='slow-2g'||conn.effectiveType==='2g'))return;
+          loadCss('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=optional');
+          loadCss('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=optional');
         };
         if(document.readyState==='complete')start();
         else window.addEventListener('load',start,{once:true});
       })();
     </script>
     <style>
-      html,body{margin:0;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,sans-serif}
+      html,body{margin:0;background:#f1f5f9;color:#0f172a;font-family:'Plus Jakarta Sans Fallback',system-ui,-apple-system,sans-serif}
       html.dark,html.dark body{background:#020617;color:#f1f5f9}
-      .boot-shell{min-height:100vh;padding:16px;box-sizing:border-box}
-      .boot-bar{height:52px;border-radius:14px;background:rgba(148,163,184,.16);max-width:1440px;margin:0 auto 20px}
-      .boot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-width:1440px;margin:0 auto}
+      html.has-tab-session,html.has-tab-session body{background:#f8fafc}
+      html.dark.has-tab-session,html.dark.has-tab-session body{background:#020617}
+      .boot-login{display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+      .boot-login-card{display:grid;grid-template-columns:1fr;width:100%;max-width:1024px;overflow:hidden;border-radius:24px;border:1px solid #e2e8f0;background:#fff;box-sizing:border-box}
+      html.dark .boot-login-card{border-color:#1e293b;background:#0f172a}
+      .boot-login-hero{min-height:296px;background:#0f172a}
+      .boot-login-form{min-height:420px;padding:24px;box-sizing:border-box;display:flex;flex-direction:column;gap:16px}
+      .boot-line{height:14px;border-radius:8px;background:rgba(148,163,184,.2);width:38%}
+      .boot-title{height:28px;border-radius:10px;background:rgba(148,163,184,.22);width:68%}
+      .boot-input{height:44px;border-radius:12px;background:rgba(148,163,184,.16);width:100%}
+      .boot-btn{height:48px;border-radius:12px;background:rgba(14,116,144,.22);width:100%;margin-top:8px}
+      .boot-shell{display:none;min-height:100vh;padding:16px;box-sizing:border-box}
+      .boot-bar{height:60px;border-radius:16px;background:rgba(148,163,184,.16);max-width:1440px;margin:0 auto 20px}
+      .boot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:1440px;margin:0 auto 20px}
       .boot-card{height:84px;border-radius:16px;background:rgba(148,163,184,.14)}
-      @media(min-width:1024px){.boot-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}}
+      .boot-panel{height:280px;border-radius:16px;background:rgba(148,163,184,.12);max-width:1440px;margin:0 auto}
+      html.has-tab-session .boot-login{display:none}
+      html.has-tab-session .boot-shell{display:block}
+      @media(min-width:640px){.boot-login{padding:24px}.boot-login-form{padding:40px}.boot-grid{gap:14px}.boot-card{height:96px}}
+      @media(min-width:768px){.boot-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+      @media(min-width:1024px){.boot-login{padding:40px}.boot-login-card{grid-template-columns:repeat(12,minmax(0,1fr))}.boot-login-hero{grid-column:span 5;min-height:600px}.boot-login-form{grid-column:span 7;min-height:600px}}
+      @media(min-width:1280px){.boot-grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
     </style>
   </head>
   <body>
     <div id="root">
+      <div class="boot-login" aria-hidden="true">
+        <div class="boot-login-card">
+          <div class="boot-login-hero"></div>
+          <div class="boot-login-form">
+            <div class="boot-line"></div>
+            <div class="boot-title"></div>
+            <div class="boot-input"></div>
+            <div class="boot-input"></div>
+            <div class="boot-btn"></div>
+          </div>
+        </div>
+      </div>
       <div class="boot-shell" aria-hidden="true">
         <div class="boot-bar"></div>
         <div class="boot-grid">
@@ -74,6 +96,7 @@
           <div class="boot-card"></div>
           <div class="boot-card"></div>
         </div>
+        <div class="boot-panel"></div>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

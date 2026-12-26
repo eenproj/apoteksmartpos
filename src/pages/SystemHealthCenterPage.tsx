@@ -1830,7 +1830,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
 
           <Suspense
             fallback={
-              <div className="skeleton-shimmer h-56 rounded-2xl border border-slate-200 dark:border-slate-800" />
+              <div className="skeleton-shimmer min-h-[680px] rounded-2xl border border-slate-200 sm:min-h-[540px] md:min-h-[380px] dark:border-slate-800" />
             }
           >
             <WebVitalsPanel />
@@ -1845,7 +1845,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
 
           <Suspense
             fallback={
-              <div className="skeleton-shimmer h-56 rounded-2xl border border-slate-200 dark:border-slate-800" />
+              <div className="skeleton-shimmer min-h-[680px] rounded-2xl border border-slate-200 sm:min-h-[540px] md:min-h-[380px] dark:border-slate-800" />
             }
           >
             <WebVitalsPanel />

@@ -55,15 +55,37 @@ const UserGuidePage = lazy(() =>
   pageImporters.userGuide().then((m) => ({default: m.UserGuidePage})),
 );
 
+const LoginShellFallback: React.FC = () => (
+  <div
+    className="flex min-h-screen flex-col justify-center bg-slate-100 p-4 sm:p-6 lg:p-10 dark:bg-slate-950"
+    aria-hidden="true"
+  >
+    <div className="mx-auto grid w-full max-w-5xl grid-cols-1 items-stretch overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm lg:grid-cols-12 dark:border-slate-800 dark:bg-slate-900">
+      <div className="min-h-[296px] bg-slate-900 sm:min-h-[304px] lg:col-span-5 lg:min-h-[600px]" />
+      <div className="flex min-h-[420px] flex-col gap-4 p-6 sm:p-10 lg:col-span-7 lg:min-h-[600px]">
+        <div className="skeleton-shimmer h-3.5 w-36 rounded-md" />
+        <div className="skeleton-shimmer h-7 w-64 max-w-full rounded-lg" />
+        <div className="skeleton-shimmer h-4 w-56 max-w-full rounded-md" />
+        <div className="mt-4 space-y-4">
+          <div className="skeleton-shimmer h-11 w-full rounded-xl" />
+          <div className="skeleton-shimmer h-11 w-full rounded-xl" />
+          <div className="skeleton-shimmer h-12 w-full rounded-xl" />
+        </div>
+      </div>
+    </div>
+  </div>
+);
+
 const WorkspaceShellFallback: React.FC = () => (
-  <div className="min-h-screen bg-slate-50 p-4 sm:p-6 dark:bg-slate-950">
-    <div className="mx-auto max-w-7xl space-y-5">
-      <div className="skeleton-shimmer h-14 rounded-2xl border border-slate-200 dark:border-slate-800" />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="skeleton-shimmer h-28 rounded-2xl border border-slate-200 dark:border-slate-800" />
-        <div className="skeleton-shimmer h-28 rounded-2xl border border-slate-200 dark:border-slate-800" />
-        <div className="skeleton-shimmer h-28 rounded-2xl border border-slate-200 dark:border-slate-800" />
-        <div className="skeleton-shimmer h-28 rounded-2xl border border-slate-200 dark:border-slate-800" />
+  <div className="min-h-screen bg-slate-50 p-4 sm:p-6 dark:bg-slate-950" aria-hidden="true">
+    <div className="mx-auto max-w-[1440px] space-y-5">
+      <div className="skeleton-shimmer h-[60px] rounded-2xl border border-slate-200 dark:border-slate-800" />
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 md:grid-cols-3 xl:grid-cols-5">
+        <div className="skeleton-shimmer h-[84px] rounded-2xl border border-slate-200 sm:h-[96px] dark:border-slate-800" />
+        <div className="skeleton-shimmer h-[84px] rounded-2xl border border-slate-200 sm:h-[96px] dark:border-slate-800" />
+        <div className="skeleton-shimmer h-[84px] rounded-2xl border border-slate-200 sm:h-[96px] dark:border-slate-800" />
+        <div className="skeleton-shimmer h-[84px] rounded-2xl border border-slate-200 sm:h-[96px] dark:border-slate-800" />
+        <div className="skeleton-shimmer h-[84px] rounded-2xl border border-slate-200 sm:h-[96px] dark:border-slate-800" />
       </div>
       <div className="skeleton-shimmer h-72 rounded-2xl border border-slate-200 dark:border-slate-800" />
     </div>
@@ -71,7 +93,7 @@ const WorkspaceShellFallback: React.FC = () => (
 );
 
 const PageChunkFallback: React.FC = () => (
-  <div className="space-y-4">
+  <div className="min-h-[60vh] space-y-4" aria-hidden="true">
     <div className="skeleton-shimmer h-24 rounded-2xl border border-slate-200 dark:border-slate-800" />
     <div className="skeleton-shimmer h-64 rounded-2xl border border-slate-200 dark:border-slate-800" />
   </div>
@@ -93,7 +115,7 @@ const ApotekWorkspace: React.FC = () => {
 
   if (!isAuthenticated) {
     return (
-      <Suspense fallback={<WorkspaceShellFallback />}>
+      <Suspense fallback={<LoginShellFallback />}>
         <LoginView />
       </Suspense>
     );
