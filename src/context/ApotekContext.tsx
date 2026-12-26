@@ -12,7 +12,6 @@ import {
   prefetchInventoryBatches,
   saveKasirSnapshot,
 } from '../services/kasirSearchIndex';
-import {buildSampleReceipt, thermalPrinter} from '../services/thermalPrinter';
 import {
   getOfflineTenantScope,
   isQueueItemForCurrentTenant,
@@ -235,6 +234,49 @@ function playSaleChime() {
   }
 }
 
+type ThermalPrinterModule = typeof import('../services/thermalPrinter');
+let thermalPrinterModulePromise: Promise<ThermalPrinterModule> | null = null;
+function loadThermalPrinterModule(): Promise<ThermalPrinterModule> {
+  if (!thermalPrinterModulePromise) {
+    thermalPrinterModulePromise = import('../services/thermalPrinter');
+  }
+  return thermalPrinterModulePromise;
+}
+
+function getInitialThermalPrinterState(): ThermalPrinterState {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      supported: {bluetooth: false, usb: false, serial: false, secureContext: false},
+      connected: false,
+      transport: null,
+      deviceName: '',
+      connecting: false,
+      printing: false,
+      lastError: '',
+    };
+  }
+  const nav = navigator as Navigator & {bluetooth?: unknown; usb?: unknown; serial?: unknown};
+  return {
+    supported: {
+      bluetooth: Boolean(nav.bluetooth),
+      usb: Boolean(nav.usb),
+      serial: Boolean(nav.serial),
+      secureContext: Boolean(window.isSecureContext),
+    },
+    connected: false,
+    transport: null,
+    deviceName: '',
+    connecting: false,
+    printing: false,
+    lastError: '',
+  };
+}
+
+function isAuthSessionError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /sesi|token|autentikasi|unauthorized|expired|kedaluwarsa|login/i.test(msg);
+}
+
 export function ApotekProvider({children}: {children: React.ReactNode}) {
   const isOnline = useOnlineStatus();
   const restoredTabRef = useRef<TabSessionSnapshot | null | undefined>(undefined);
@@ -352,10 +394,20 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const receiptPrefsRef = useRef<ReceiptPrefs>(receiptPrefs);
   receiptPrefsRef.current = receiptPrefs;
   const [printerState, setPrinterState] = useState<ThermalPrinterState>(() =>
-    thermalPrinter.getState(),
+    getInitialThermalPrinterState(),
   );
-
-  useEffect(() => thermalPrinter.subscribe(setPrinterState), []);
+  const thermalUnsubRef = useRef<(() => void) | null>(null);
+  const ensureThermalSubscribed = useCallback((mod: ThermalPrinterModule) => {
+    if (!thermalUnsubRef.current) {
+      thermalUnsubRef.current = mod.thermalPrinter.subscribe(setPrinterState);
+    }
+  }, []);
+  useEffect(() => {
+    return () => {
+      thermalUnsubRef.current?.();
+      thermalUnsubRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -489,12 +541,14 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const connectThermalPrinter = useCallback(
     async (transport: 'bluetooth' | 'usb' | 'serial'): Promise<boolean> => {
       try {
+        const mod = await loadThermalPrinterModule();
+        ensureThermalSubscribed(mod);
         const res =
           transport === 'bluetooth'
-            ? await thermalPrinter.connectBluetooth()
+            ? await mod.thermalPrinter.connectBluetooth()
             : transport === 'usb'
-              ? await thermalPrinter.connectUsb()
-              : await thermalPrinter.connectSerial(receiptPrefsRef.current.serialBaudRate || 9600);
+              ? await mod.thermalPrinter.connectUsb()
+              : await mod.thermalPrinter.connectSerial(receiptPrefsRef.current.serialBaudRate || 9600);
         const updated: ReceiptPrefs = {
           ...receiptPrefsRef.current,
           preferredTransport: transport,
@@ -514,19 +568,24 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         return false;
       }
     },
-    [showToast],
+    [ensureThermalSubscribed, showToast],
   );
 
   const disconnectThermalPrinter = useCallback(async () => {
-    await thermalPrinter.disconnect();
+    if (!thermalPrinterModulePromise) return;
+    const mod = await loadThermalPrinterModule();
+    ensureThermalSubscribed(mod);
+    await mod.thermalPrinter.disconnect();
     showToast('Koneksi printer thermal diputuskan.', 'info');
-  }, [showToast]);
+  }, [ensureThermalSubscribed, showToast]);
 
   const printReceiptThermal = useCallback(
     async (receipt: SaleReceipt, prefsOverride?: ReceiptPrefs): Promise<boolean> => {
       const effectivePrefs = prefsOverride || receiptPrefsRef.current;
       try {
-        await thermalPrinter.printReceipt(
+        const mod = await loadThermalPrinterModule();
+        ensureThermalSubscribed(mod);
+        await mod.thermalPrinter.printReceipt(
           receipt,
           profile,
           effectivePrefs,
@@ -542,15 +601,17 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         return false;
       }
     },
-    [profile, showToast, user?.nama, user?.username],
+    [ensureThermalSubscribed, profile, showToast, user?.nama, user?.username],
   );
 
   const testPrintThermal = useCallback(
     async (prefsOverride?: ReceiptPrefs): Promise<boolean> => {
-      const sample = buildSampleReceipt(user?.nama || user?.username || 'Kasir Apotek');
+      const mod = await loadThermalPrinterModule();
+      ensureThermalSubscribed(mod);
+      const sample = mod.buildSampleReceipt(user?.nama || user?.username || 'Kasir Apotek');
       return printReceiptThermal(sample, prefsOverride);
     },
-    [printReceiptThermal, user?.nama, user?.username],
+    [ensureThermalSubscribed, printReceiptThermal, user?.nama, user?.username],
   );
 
   const persistOfflineQueue = useCallback(
@@ -1011,7 +1072,10 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             });
             return;
           }
-        } catch {
+        } catch (err) {
+          if (isAuthSessionError(err)) {
+            throw err;
+          }
           // Fallback ke bootstrapStartupBundle bila deployment Apps Script belum diperbarui
         }
 
@@ -1034,7 +1098,10 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             applyFastBundleToState(bundle, options?.loginUser);
             return;
           }
-        } catch {
+        } catch (err) {
+          if (isAuthSessionError(err)) {
+            throw err;
+          }
           // Fallback ke alur bertahap lama bila deployment Apps Script belum diperbarui
         }
 
@@ -1417,7 +1484,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     showToast('Anda telah keluar dari sistem.', 'info');
   }, [showToast]);
 
-  // Verify & sync tab-restored session in the background without blocking UI render
+  // Verify & sync tab-restored session after first paint without a redundant validateSession roundtrip
   const restoredSyncRanRef = useRef(false);
   useEffect(() => {
     if (restoredSyncRanRef.current) return;
@@ -1425,22 +1492,34 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     const restored = restoredTabRef.current;
     if (!restored?.user || !isOnline) return;
     const snap = loadDashboardSnapshot(restored.user);
-    void (async () => {
-      try {
-        await apotekApi.call('validateSession');
-        void runProgressiveBootstrap({
-          hasInitialDashboard: Boolean(snap?.dashboard?.cards),
-          revisionFresh: false,
-          needsBrandingRefresh: !snap?.branding?.logoData,
-          loginUser: restored.user,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        if (/sesi|token|autentikasi|unauthorized|expired|kedaluwarsa|login/i.test(msg)) {
+    lastRevisionCheckRef.current = Date.now();
+    let cancelled = false;
+
+    const runSync = () => {
+      if (cancelled) return;
+      void runProgressiveBootstrap({
+        hasInitialDashboard: Boolean(snap?.dashboard?.cards),
+        revisionFresh: false,
+        needsBrandingRefresh: !snap?.branding?.logoData,
+        loginUser: restored.user,
+      }).catch(async (err) => {
+        if (cancelled) return;
+        if (isAuthSessionError(err)) {
           await signOut();
         }
-      }
-    })();
+      });
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      timerId = window.setTimeout(runSync, 120);
+    });
+    let timerId = 0;
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
+    };
   }, [isOnline, runProgressiveBootstrap, signOut]);
 
   useEffect(() => {

@@ -1438,7 +1438,8 @@ class ApotekSecureClient {
         } else if (
           (method === 'bootstrap' ||
             method === 'bootstrapShell' ||
-            method === 'bootstrapStartupBundle') &&
+            method === 'bootstrapStartupBundle' ||
+            method === 'getDashboardFastBundle') &&
           result &&
           typeof result === 'object' &&
           'dataRevision' in (result as Record<string, unknown>)

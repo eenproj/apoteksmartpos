@@ -554,12 +554,19 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                     setNotifOpen((prev) => !prev);
                     setUserMenuOpen(false);
                   }}
-                  aria-label="Peringatan stok dan kedaluwarsa"
+                  aria-label={
+                    alertCount > 0
+                      ? `Peringatan stok dan kedaluwarsa, ${alertCount > 99 ? '99+' : alertCount}`
+                      : 'Peringatan stok dan kedaluwarsa'
+                  }
                   className="relative rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
                   <Bell className="h-4 w-4" />
                   {alertCount > 0 && (
-                    <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums">
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums"
+                    >
                       {alertCount > 99 ? '99+' : alertCount}
                     </span>
                   )}

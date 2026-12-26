@@ -3,13 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, {Suspense, lazy} from 'react';
-import {ConfirmModal} from './components/ConfirmModal';
+import React, {Suspense, lazy, useEffect, useState} from 'react';
 import {ToastContainer} from './components/ToastContainer';
 import {ApotekProvider, useApotek} from './context/ApotekContext';
-import {LoginView} from './pages/LoginView';
 import type {AppPageId} from './types/apotek';
 
+const LoginView = lazy(() =>
+  import('./pages/LoginView').then((m) => ({default: m.LoginView})),
+);
+const ConfirmModal = lazy(() =>
+  import('./components/ConfirmModal').then((m) => ({default: m.ConfirmModal})),
+);
 const AppShell = lazy(() =>
   import('./components/AppShell').then((m) => ({default: m.AppShell})),
 );
@@ -87,7 +91,11 @@ const ApotekWorkspace: React.FC = () => {
   } = useApotek();
 
   if (!isAuthenticated) {
-    return <LoginView />;
+    return (
+      <Suspense fallback={<WorkspaceShellFallback />}>
+        <LoginView />
+      </Suspense>
+    );
   }
 
   const role = String(user?.role || '').toUpperCase();
@@ -212,11 +220,29 @@ const ApotekWorkspace: React.FC = () => {
   );
 };
 
+const LazyConfirmModal: React.FC = () => {
+  const {confirmState} = useApotek();
+  const [activated, setActivated] = useState(false);
+
+  useEffect(() => {
+    if (confirmState && !activated) {
+      setActivated(true);
+    }
+  }, [activated, confirmState]);
+
+  if (!activated) return null;
+  return (
+    <Suspense fallback={null}>
+      <ConfirmModal />
+    </Suspense>
+  );
+};
+
 export default function App() {
   return (
     <ApotekProvider>
       <ApotekWorkspace />
-      <ConfirmModal />
+      <LazyConfirmModal />
       <ToastContainer />
     </ApotekProvider>
   );

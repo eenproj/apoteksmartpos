@@ -252,7 +252,7 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">{title}</h3>
+            <h2 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">{title}</h2>
             <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
               {loading ? 'Memuat periode...' : response?.title || 'Periode aktif'}
             </p>
@@ -312,7 +312,7 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
           {loading ? (
             <DashboardChartBodySkeleton />
           ) : !geometry ? (
-            <div className="flex h-[230px] items-center justify-center rounded-xl border border-dashed border-slate-200 text-xs text-slate-500 dark:border-slate-800">
+            <div className="flex h-[230px] items-center justify-center rounded-xl border border-dashed border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
               Belum ada data grafik untuk periode ini.
             </div>
           ) : (
@@ -380,7 +380,7 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
                       x={bar.cx}
                       y={CHART_HEIGHT - 12}
                       textAnchor="middle"
-                      className="fill-slate-500 text-[10px]"
+                      className="fill-slate-500 text-[10px] dark:fill-slate-400"
                     >
                       {bar.label}
                     </text>
@@ -429,10 +429,10 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
               <span
                 className={`inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] font-semibold sm:text-xs ${
                   salesTrend.direction === 'up'
-                    ? 'text-emerald-600'
+                    ? 'text-emerald-600 dark:text-emerald-400'
                     : salesTrend.direction === 'down'
-                      ? 'text-rose-600'
-                      : 'text-slate-500'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {salesTrend.direction === 'up' ? (
@@ -463,10 +463,10 @@ const DashboardKpiGrid: React.FC<DashboardKpiGridProps> = React.memo(
               <span
                 className={`inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] font-semibold sm:text-xs ${
                   profitTrend.direction === 'up'
-                    ? 'text-emerald-600'
+                    ? 'text-emerald-600 dark:text-emerald-400'
                     : profitTrend.direction === 'down'
-                      ? 'text-rose-600'
-                      : 'text-slate-500'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 {profitTrend.direction === 'up' ? (
@@ -610,9 +610,9 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
       <div className="flex flex-nowrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-          <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+          <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white">
             Peringatan Stok ({alerts.length})
-          </h3>
+          </h2>
         </div>
         <button
           type="button"
@@ -625,7 +625,7 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
       </div>
       <div className="mt-2.5 overflow-x-auto sm:mt-3">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+          <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <tr>
               <th className="py-2 pr-3 font-semibold">Produk</th>
               <th className="py-2 pr-3 font-semibold">Lokasi</th>
@@ -636,7 +636,7 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={4} className="py-6 text-center text-slate-500">
+                <td colSpan={4} className="py-6 text-center text-slate-500 dark:text-slate-400">
                   Tidak ada peringatan stok minimal.
                 </td>
               </tr>
@@ -646,7 +646,7 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
                   <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-slate-100">
                     {row.NamaProduk}
                   </td>
-                  <td className="py-2.5 pr-3 text-slate-500">{row.Lokasi || '-'}</td>
+                  <td className="py-2.5 pr-3 text-slate-500 dark:text-slate-400">{row.Lokasi || '-'}</td>
                   <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
                     {row.Stok ?? 0} {row.Satuan || ''}
                   </td>
@@ -660,7 +660,7 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
         </table>
       </div>
       {alerts.length > ALERT_PAGE_SIZE && (
-        <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
+        <div className="mt-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span>
             Halaman {safePage} / {totalPages}
           </span>
@@ -720,9 +720,9 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
       <div className="flex flex-nowrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
-          <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+          <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white">
             Batch Kedaluwarsa ({alerts.length})
-          </h3>
+          </h2>
         </div>
         <button
           type="button"
@@ -735,7 +735,7 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
       </div>
       <div className="mt-2.5 overflow-x-auto sm:mt-3">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+          <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <tr>
               <th className="py-2 pr-3 font-semibold">Produk</th>
               <th className="py-2 pr-3 font-semibold">Batch</th>
@@ -746,7 +746,7 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={4} className="py-6 text-center text-slate-500">
+                <td colSpan={4} className="py-6 text-center text-slate-500 dark:text-slate-400">
                   Tidak ada batch mendekati kedaluwarsa.
                 </td>
               </tr>
@@ -756,7 +756,7 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
                   <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-slate-100">
                     {row.NamaProduk}
                   </td>
-                  <td className="py-2.5 pr-3 font-mono text-slate-500">{row.NoBatch || '-'}</td>
+                  <td className="py-2.5 pr-3 font-mono text-slate-500 dark:text-slate-400">{row.NoBatch || '-'}</td>
                   <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
                     {row.Qty ?? 0}
                   </td>
@@ -770,7 +770,7 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
         </table>
       </div>
       {alerts.length > ALERT_PAGE_SIZE && (
-        <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
+        <div className="mt-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span>
             Halaman {safePage} / {totalPages}
           </span>
@@ -806,7 +806,7 @@ const TopProductsCard: React.FC<{
 }> = React.memo(({items, periodLabel}) => (
   <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
     <div className="flex items-center justify-between gap-2">
-      <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">10 Produk Terlaris</h3>
+      <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white">10 Produk Terlaris</h2>
       {periodLabel && (
         <span className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
           {periodLabel}
@@ -815,7 +815,7 @@ const TopProductsCard: React.FC<{
     </div>
     <ul className="mt-2.5 divide-y divide-slate-100 text-xs sm:mt-3 dark:divide-slate-800">
       {items.length === 0 ? (
-        <li className="py-4 text-slate-500">Belum ada data penjualan.</li>
+        <li className="py-4 text-slate-500 dark:text-slate-400">Belum ada data penjualan.</li>
       ) : (
         items.map((item, idx) => (
           <li key={`${item.nama}-${idx}`} className="flex items-center justify-between gap-2 py-2 sm:py-2.5">
@@ -840,7 +840,7 @@ const TopCustomersCard: React.FC<{
 }> = React.memo(({items, periodLabel}) => (
   <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
     <div className="flex items-center justify-between gap-2">
-      <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">10 Pelanggan Terloyal</h3>
+      <h2 className="truncate text-sm font-bold text-slate-900 dark:text-white">10 Pelanggan Terloyal</h2>
       {periodLabel && (
         <span className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
           {periodLabel}
@@ -849,7 +849,7 @@ const TopCustomersCard: React.FC<{
     </div>
     <ul className="mt-2.5 divide-y divide-slate-100 text-xs sm:mt-3 dark:divide-slate-800">
       {items.length === 0 ? (
-        <li className="py-4 text-slate-500">Belum ada data pelanggan.</li>
+        <li className="py-4 text-slate-500 dark:text-slate-400">Belum ada data pelanggan.</li>
       ) : (
         items.map((item, idx) => (
           <li key={`${item.nama}-${idx}`} className="flex items-center justify-between gap-2 py-2 sm:py-2.5">
@@ -993,12 +993,18 @@ export const DashboardPage: React.FC = () => {
   );
 
   useEffect(() => {
+    if (moneyMode === 'monthly' && moneyOffset === 0 && !embeddedDefaultChart && isDashboardSyncing) {
+      return;
+    }
     void ensureChartLoaded(moneyMode, moneyOffset);
-  }, [ensureChartLoaded, moneyMode, moneyOffset]);
+  }, [embeddedDefaultChart, ensureChartLoaded, isDashboardSyncing, moneyMode, moneyOffset]);
 
   useEffect(() => {
+    if (activityMode === 'monthly' && activityOffset === 0 && !embeddedDefaultChart && isDashboardSyncing) {
+      return;
+    }
     void ensureChartLoaded(activityMode, activityOffset);
-  }, [ensureChartLoaded, activityMode, activityOffset]);
+  }, [activityMode, activityOffset, embeddedDefaultChart, ensureChartLoaded, isDashboardSyncing]);
 
   const activeRangeBounds = useMemo(
     () => (dateRange === 'all' ? null : computeQuickRangeBounds(dateRange)),
