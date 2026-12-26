@@ -61,7 +61,7 @@ interface NavGroup {
   items: Array<{
     id: AppPageId;
     label: string;
-    icon: React.ComponentType<{className?: string}>;
+    icon: React.ComponentType<{className?: string; width?: number; height?: number}>;
     adminOnly?: boolean;
     ownerOnly?: boolean;
   }>;
@@ -181,6 +181,33 @@ const PAGE_LABELS: Record<AppPageId, string> = {
   dataArchiving: 'Arsip & Retensi Data',
 };
 
+const HeaderClock: React.FC = React.memo(() => {
+  const [clockText, setClockText] = useState(() =>
+    new Date().toLocaleTimeString('id-ID', {hour: '2-digit', minute: '2-digit', second: '2-digit'}),
+  );
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setClockText(
+        new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  return (
+    <span className="hidden min-w-[68px] text-right font-mono text-xs text-slate-500 xl:inline tabular-nums dark:text-slate-400">
+      {clockText}
+    </span>
+  );
+});
+
+HeaderClock.displayName = 'HeaderClock';
+
 export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   const {
     isOnline,
@@ -214,7 +241,6 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   const [confirmPwd, setConfirmPwd] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [pwdSaving, setPwdSaving] = useState(false);
-  const [clockText, setClockText] = useState('');
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     penjualan: true,
@@ -225,18 +251,6 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
     ownerLicensing: false,
     ownerHealth: true,
   });
-
-  useEffect(() => {
-    const tick = () => {
-      const now = new Date();
-      setClockText(
-        now.toLocaleTimeString('id-ID', {hour: '2-digit', minute: '2-digit', second: '2-digit'}),
-      );
-    };
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, []);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -502,19 +516,19 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
-        <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="flex min-h-[60px] items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
+        <header className="no-print sticky top-0 z-30 h-[60px] border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex h-full items-center justify-between gap-4 px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Buka menu navigasi"
-                className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                <Menu className="h-4 w-4" />
+                <Menu className="h-4 w-4" width={16} height={16} />
               </button>
               <div className="flex min-w-0 items-center gap-2 text-sm">
-                <span className="hidden font-bold tracking-tight text-slate-900 sm:inline whitespace-nowrap dark:text-white">
+                <span className="hidden font-bold tracking-tight whitespace-nowrap text-slate-900 sm:inline dark:text-white">
                   APOTEK · SMART POS
                 </span>
                 <span className="hidden text-slate-400 sm:inline" aria-hidden="true">
@@ -531,25 +545,25 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                 <button
                   type="button"
                   onClick={() => void syncOfflineQueue(true)}
-                  className="hidden items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 whitespace-nowrap hover:bg-amber-100 sm:inline-flex"
+                  className="hidden items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-amber-800 hover:bg-amber-100 sm:inline-flex"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" width={14} height={14} />
                   <span>Sinkronkan ({pendingOffline})</span>
                 </button>
               )}
 
-              {clockText && (
-                <span className="hidden min-w-[64px] text-right font-mono text-xs text-slate-500 xl:inline tabular-nums dark:text-slate-400">
-                  {clockText}
-                </span>
-              )}
+              <HeaderClock />
 
               <span
                 className={`hidden items-center gap-1.5 text-xs font-medium whitespace-nowrap md:inline-flex ${
                   isOnline ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'
                 }`}
               >
-                {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+                {isOnline ? (
+                  <Wifi className="h-3.5 w-3.5 shrink-0" width={14} height={14} />
+                ) : (
+                  <WifiOff className="h-3.5 w-3.5 shrink-0" width={14} height={14} />
+                )}
                 <span>{isOnline ? 'Terhubung' : 'Offline'}</span>
               </span>
 
@@ -559,9 +573,13 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                 disabled={isBootstrapping || !isOnline}
                 title="Muat ulang data dari server"
                 aria-label="Muat ulang data dari server"
-                className="rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                <RefreshCw className={`h-4 w-4 ${isBootstrapping ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  className={`h-4 w-4 ${isBootstrapping ? 'animate-spin' : ''}`}
+                  width={16}
+                  height={16}
+                />
               </button>
 
               <button
@@ -569,12 +587,16 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                 onClick={toggleDarkMode}
                 title={darkMode ? 'Beralih ke mode terang' : 'Beralih ke mode gelap'}
                 aria-label="Ubah tema"
-                className="rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                {darkMode ? (
+                  <Sun className="h-4 w-4" width={16} height={16} />
+                ) : (
+                  <Moon className="h-4 w-4" width={16} height={16} />
+                )}
               </button>
 
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -588,7 +610,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                   }
                   className="relative rounded-lg border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  <Bell className="h-4 w-4" />
+                  <Bell className="h-4 w-4" width={16} height={16} />
                   {alertCount > 0 && (
                     <span
                       aria-hidden="true"
@@ -827,7 +849,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="h-4 w-4 shrink-0" width={16} height={16} />
                 <span>{item.label}</span>
               </button>
             );
@@ -837,7 +859,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
           onClick={() => setMobileMenuOpen(true)}
           className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400"
         >
-          <Menu className="h-4 w-4" />
+          <Menu className="h-4 w-4 shrink-0" width={16} height={16} />
           <span>Menu</span>
         </button>
       </nav>

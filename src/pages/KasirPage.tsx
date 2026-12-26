@@ -2663,7 +2663,7 @@ export const KasirPage: React.FC = () => {
 
             {/* Mobile & Tablet Card View (always active in compactMode, or < lg in standard mode) */}
             <div
-              className={`mt-2.5 overflow-y-auto pr-0.5 sm:mt-3 ${
+              className={`mt-2.5 min-h-[260px] overflow-y-auto pr-0.5 sm:mt-3 ${
                 compactMode ? 'max-h-[540px]' : 'max-h-[420px] lg:hidden'
               }`}
             >
@@ -2673,7 +2673,7 @@ export const KasirPage: React.FC = () => {
                 </div>
               ) : (
                 <div
-                  className={`grid gap-2.5 ${
+                  className={`grid auto-rows-fr gap-2.5 ${
                     compactMode
                       ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3'
                       : 'grid-cols-1 sm:grid-cols-2'
@@ -2691,8 +2691,8 @@ export const KasirPage: React.FC = () => {
                         key={pid}
                         type="button"
                         onClick={() => void addProductToCart(prod)}
-                        className={`group flex w-full cursor-pointer flex-col justify-between rounded-xl border text-left transition duration-150 focus-visible:ring-2 focus-visible:ring-cyan-600 focus-visible:outline-none active:bg-cyan-100/60 ${
-                          compactMode ? 'min-h-[88px] p-3' : 'p-3.5 hover:-translate-y-0.5'
+                        className={`group flex h-full w-full cursor-pointer flex-col justify-between rounded-xl border text-left transition duration-150 focus-visible:ring-2 focus-visible:ring-cyan-600 focus-visible:outline-none active:bg-cyan-100/60 ${
+                          compactMode ? 'min-h-[96px] p-3' : 'min-h-[124px] p-3.5 hover:-translate-y-0.5'
                         } ${
                           isCursor
                             ? 'border-cyan-600 bg-cyan-50/70 dark:border-cyan-500 dark:bg-cyan-950/35'
@@ -2741,7 +2741,7 @@ export const KasirPage: React.FC = () => {
                             </div>
                           </div>
                           <span className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-white transition-colors group-hover:bg-cyan-800">
-                            <Plus className="h-3.5 w-3.5" />
+                            <Plus className="h-3.5 w-3.5 shrink-0" width={14} height={14} />
                             <span>Tambah</span>
                           </span>
                         </div>

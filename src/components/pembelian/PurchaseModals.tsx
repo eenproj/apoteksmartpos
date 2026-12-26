@@ -3,6 +3,22 @@ import {AlertTriangle, Ban, Calendar, Edit3, FileText, Package, PackageCheck, Pr
 import {formatDateID, formatRupiah} from '../../services/security';
 import {AnimatedDataSheet} from '../AnimatedSheet';
 
+export interface PlanOptionRow {
+  planID: string | number;
+  Tanggal: string;
+  ProdukID: string | number;
+  KodeProduk: string;
+  NamaProduk: string;
+  Barcode?: string;
+  SupplierID: string | number;
+  SupplierNama: string;
+  SatuanID?: string | number;
+  QtyRencana: number;
+  SisaStok: number;
+  HargaBeli: number;
+  Status?: string;
+}
+
 export interface PoOptionRow {
   ID: string | number;
   NoPesanan: string;
@@ -75,6 +91,10 @@ interface PurchaseModalsProps {
   setDetailPo: React.Dispatch<React.SetStateAction<GroupedPo | null>>;
   detailDoc: GroupedDoc | null;
   setDetailDoc: React.Dispatch<React.SetStateAction<GroupedDoc | null>>;
+  detailPlan?: PlanOptionRow | null;
+  setDetailPlan?: React.Dispatch<React.SetStateAction<PlanOptionRow | null>>;
+  onEditPlan?: (plan: PlanOptionRow) => void;
+  onDeletePlan?: (planId: string | number, namaProduk: string) => void;
   onReceivePo?: (noPesanan: string) => void;
   onPrintPo?: (noPesanan: string, status: string) => void;
   onCancelPo?: (noPesanan: string) => void;
@@ -120,6 +140,10 @@ export const PurchaseModals: React.FC<PurchaseModalsProps> = ({
   setDetailPo,
   detailDoc,
   setDetailDoc,
+  detailPlan = null,
+  setDetailPlan,
+  onEditPlan,
+  onDeletePlan,
   onReceivePo,
   onPrintPo,
   onCancelPo,
@@ -703,6 +727,143 @@ export const PurchaseModals: React.FC<PurchaseModalsProps> = ({
             </div>
           </div>
         )}
+      </AnimatedDataSheet>
+
+      {/* Detail Rencana Pembelian Bottom Sheet */}
+      <AnimatedDataSheet data={detailPlan}>
+        {(plan, anim) => {
+          const st = String(plan.Status || 'RENCANA').toUpperCase();
+          const estSubtotal = Number(plan.QtyRencana || 0) * Number(plan.HargaBeli || 0);
+          return (
+            <div
+              onClick={() => setDetailPlan?.(null)}
+              className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Detail rencana pembelian"
+                onClick={(e) => e.stopPropagation()}
+                className={`${anim.panelClass} flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}
+              >
+                <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+                <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                        {plan.NamaProduk}
+                      </h3>
+                      <span
+                        className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                          st === 'DIPESAN'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                            : 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300'
+                        }`}
+                      >
+                        {st}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                      {plan.KodeProduk}
+                      {plan.Barcode ? ` · ${plan.Barcode}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailPlan?.(null)}
+                    aria-label="Tutup detail rencana"
+                    className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" width={16} height={16} />
+                  </button>
+                </div>
+
+                <div className="sheet-scroll-body flex-1 space-y-3 overflow-y-auto p-4 text-xs sm:p-5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                      <div className="text-[10px] font-medium text-slate-500">Tanggal</div>
+                      <div className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-white">
+                        {formatDateID(plan.Tanggal)}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                      <div className="text-[10px] font-medium text-slate-500">Sisa Stok</div>
+                      <div className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                        {plan.SisaStok}
+                      </div>
+                    </div>
+                    <div className="col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                      <div className="text-[10px] font-medium text-slate-500">Supplier</div>
+                      <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                        {plan.SupplierNama || '-'}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                      <div className="text-[10px] font-medium text-slate-500">Qty Rencana</div>
+                      <div className="mt-0.5 font-mono text-sm font-extrabold tabular-nums text-cyan-700 dark:text-cyan-400">
+                        {plan.QtyRencana}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                      <div className="text-[10px] font-medium text-slate-500">Harga Beli Est.</div>
+                      <div className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                        {formatRupiah(Number(plan.HargaBeli || 0))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl border border-cyan-200 bg-cyan-50/70 px-3.5 py-2.5 dark:border-cyan-900/60 dark:bg-cyan-950/30">
+                    <span className="font-semibold text-cyan-900 dark:text-cyan-200">
+                      Est. Subtotal
+                    </span>
+                    <span className="font-mono text-sm font-extrabold tabular-nums text-cyan-800 dark:text-cyan-300">
+                      {formatRupiah(estSubtotal)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-4 py-3 sm:px-5 dark:border-slate-800">
+                  {st === 'RENCANA' && (
+                    <>
+                      {onDeletePlan && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailPlan?.(null);
+                            onDeletePlan(plan.planID, plan.NamaProduk);
+                          }}
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 sm:min-h-0 sm:flex-none dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+                        >
+                          <span>Hapus</span>
+                        </button>
+                      )}
+                      {onEditPlan && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailPlan?.(null);
+                            onEditPlan(plan);
+                          }}
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:flex-none"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" width={14} height={14} />
+                          <span>Edit Qty</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDetailPlan?.(null)}
+                    className="min-h-[40px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 sm:min-h-0 sm:w-auto dark:border-slate-700 dark:text-slate-200"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }}
       </AnimatedDataSheet>
     </>
   );

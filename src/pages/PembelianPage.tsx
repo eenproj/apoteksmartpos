@@ -50,21 +50,7 @@ import type {
   PurchaseReturnPrintData,
 } from '../types/apotek';
 
-interface PlanOptionRow {
-  planID: string | number;
-  Tanggal: string;
-  ProdukID: string | number;
-  KodeProduk: string;
-  NamaProduk: string;
-  Barcode?: string;
-  SupplierID: string | number;
-  SupplierNama: string;
-  SatuanID?: string | number;
-  QtyRencana: number;
-  SisaStok: number;
-  HargaBeli: number;
-  Status?: string;
-}
+import type {PlanOptionRow} from '../components/pembelian/PurchaseModals';
 
 interface OpenPoItem {
   ProdukID: string;
@@ -382,6 +368,7 @@ export const PembelianPage: React.FC<{
   const [editPlanModal, setEditPlanModal] = useState<{id: string; nama: string; qty: string} | null>(
     null,
   );
+  const [detailPlan, setDetailPlan] = useState<PlanOptionRow | null>(null);
   const [purchaseHistoryRows, setPurchaseHistoryRows] = useState<Array<Record<string, unknown>>>(
     [],
   );
@@ -1816,7 +1803,7 @@ export const PembelianPage: React.FC<{
             </Suspense>
           )}
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1860,7 +1847,114 @@ export const PembelianPage: React.FC<{
               </div>
             </div>
 
-            <div className="mt-3 overflow-x-auto">
+            {/* Mobile Cards */}
+            <div className="mt-3 space-y-2.5 md:hidden">
+              {loading ? (
+                <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                  Memuat rencana pembelian...
+                </div>
+              ) : filteredPlans.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                  Tidak ada rencana pembelian.
+                </div>
+              ) : (
+                filteredPlans.map((r) => {
+                  const st = String(r.Status || 'RENCANA').toUpperCase();
+                  const subtotal = Number(r.QtyRencana || 0) * Number(r.HargaBeli || 0);
+                  return (
+                    <div
+                      key={`m-plan-${String(r.planID)}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setDetailPlan(r)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setDetailPlan(r);
+                        }
+                      }}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs transition active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/40"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-bold text-slate-900 dark:text-white">
+                            {r.NamaProduk}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                            {r.SupplierNama || '-'} · {formatDateID(r.Tanggal)}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                            st === 'DIPESAN'
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300'
+                          }`}
+                        >
+                          {st}
+                        </span>
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
+                        <div className="min-w-0">
+                          <div className="text-[10px] text-slate-500">Sisa Stok</div>
+                          <div className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                            {r.SisaStok}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] text-slate-500">Qty</div>
+                          <div className="font-mono font-bold tabular-nums text-cyan-700 dark:text-cyan-400">
+                            {r.QtyRencana}
+                          </div>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <div className="text-[10px] text-slate-500">Subtotal</div>
+                          <div className="truncate font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                            {formatRupiah(subtotal)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
+                        {st === 'RENCANA' ? (
+                          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditPlanModal({
+                                  id: String(r.planID),
+                                  nama: r.NamaProduk,
+                                  qty: String(r.QtyRencana),
+                                })
+                              }
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" width={14} height={14} />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeletePlan(r.planID, r.NamaProduk)}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" width={14} height={14} />
+                              <span>Hapus</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Sudah dibuat SP</span>
+                        )}
+                        <span className="shrink-0 text-[11px] font-semibold text-cyan-700 dark:text-cyan-400">
+                          Detail ›
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="mt-3 hidden overflow-x-auto md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                   <tr>
@@ -1922,7 +2016,7 @@ export const PembelianPage: React.FC<{
                                   title="Edit Qty"
                                   className="rounded-lg border border-slate-200 p-1 text-slate-600 hover:bg-slate-100 dark:border-slate-700"
                                 >
-                                  <Edit3 className="h-3.5 w-3.5" />
+                                  <Edit3 className="h-3.5 w-3.5" width={14} height={14} />
                                 </button>
                                 <button
                                   type="button"
@@ -1930,7 +2024,7 @@ export const PembelianPage: React.FC<{
                                   title="Hapus Rencana"
                                   className="rounded-lg border border-rose-200 p-1 text-rose-600 hover:bg-rose-50 dark:border-rose-900"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <Trash2 className="h-3.5 w-3.5" width={14} height={14} />
                                 </button>
                               </div>
                             )}
@@ -3394,6 +3488,16 @@ export const PembelianPage: React.FC<{
         setDetailPo={setDetailPo}
         detailDoc={detailDoc}
         setDetailDoc={setDetailDoc}
+        detailPlan={detailPlan}
+        setDetailPlan={setDetailPlan}
+        onEditPlan={(plan) =>
+          setEditPlanModal({
+            id: String(plan.planID),
+            nama: plan.NamaProduk,
+            qty: String(plan.QtyRencana),
+          })
+        }
+        onDeletePlan={(planId, namaProduk) => void handleDeletePlan(planId, namaProduk)}
         onReceivePo={jumpToPurchaseFromPo}
         onPrintPo={(noPo, status) => void handlePrintPo(noPo, status)}
         onCancelPo={(noPo) => void handleCancelPo(noPo)}
