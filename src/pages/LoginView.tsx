@@ -240,7 +240,7 @@ export const LoginView: React.FC = () => {
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
           <Suspense
             fallback={
-              <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+              <div className="min-h-[70vh] space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
                 <div className="skeleton-shimmer h-6 w-56 rounded-lg" />
                 <div className="skeleton-shimmer h-4 w-full rounded-md" />
                 <div className="skeleton-shimmer h-4 w-4/5 rounded-md" />
@@ -278,7 +278,7 @@ export const LoginView: React.FC = () => {
                 fetchPriority="high"
                 referrerPolicy="no-referrer"
                 onError={() => setHeroError(true)}
-                className="h-full w-full object-cover"
+                className="aspect-[896/1200] h-full w-full object-cover"
               />
             </picture>
           ) : null}
@@ -499,18 +499,14 @@ export const LoginView: React.FC = () => {
             </form>
           </div>
 
-          <div className="mt-8 border-t border-slate-200 pt-5 dark:border-slate-800">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                <span>
-                  {keepTabSession
-                    ? 'Sesi aktif hanya di tab ini dan otomatis terhapus saat tab ditutup'
-                    : 'Token akses disimpan hanya di memori browser'}
-                </span>
-              </span>
-            </div>
-          </div>
+          <p className="mt-8 flex min-h-[24px] items-center gap-1.5 border-t border-slate-200 pt-5 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>
+              {keepTabSession
+                ? 'Sesi aktif hanya di tab ini dan otomatis terhapus saat tab ditutup'
+                : 'Token akses disimpan hanya di memori browser'}
+            </span>
+          </p>
         </section>
       </div>
 

@@ -29,7 +29,7 @@ const InventoryRopSimulator = lazy(() =>
 );
 
 const GuideDiagramFallback: React.FC = () => (
-  <div className="skeleton-shimmer my-4 h-44 rounded-2xl border border-slate-200 dark:border-slate-800" />
+  <div className="skeleton-shimmer my-4 aspect-[16/7] min-h-[260px] w-full rounded-2xl border border-slate-200 dark:border-slate-800" />
 );
 
 interface TocItem {

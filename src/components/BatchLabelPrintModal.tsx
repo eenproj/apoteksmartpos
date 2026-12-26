@@ -668,7 +668,9 @@ export const BatchLabelPrintModal: React.FC<{
                 <img
                   src={qrUrl}
                   alt={`QR ${item.KodeProduk}`}
-                  className="h-full w-full object-contain"
+                  width={64}
+                  height={64}
+                  className="aspect-square h-full w-full object-contain"
                   style={{imageRendering: 'pixelated'}}
                 />
               ) : (
@@ -710,6 +712,8 @@ export const BatchLabelPrintModal: React.FC<{
               <img
                 src={barcodeUrl}
                 alt={`Barcode ${barcodeVal}`}
+                width={160}
+                height={compact ? 16 : wide ? 24 : 20}
                 className={`w-full object-fill ${compact ? 'h-4' : wide ? 'h-6' : 'h-5'}`}
               />
             ) : (

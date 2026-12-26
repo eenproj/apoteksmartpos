@@ -33,7 +33,13 @@ export const PrintDocumentModal: React.FC<{
         >
               {poLogo && (
                 <div className="mb-4 flex justify-center">
-                  <img src={poLogo} alt="Logo Apotek" className="max-h-14 max-w-[220px] object-contain" />
+                  <img
+                    src={poLogo}
+                    alt="Logo Apotek"
+                    width={220}
+                    height={56}
+                    className="max-h-14 max-w-[220px] object-contain"
+                  />
                 </div>
               )}
 
@@ -171,7 +177,13 @@ export const PrintDocumentModal: React.FC<{
                   </p>
                 </div>
                 {retLogo && (
-                  <img src={retLogo} alt="Logo Apotek" className="max-h-14 max-w-[140px] object-contain" />
+                  <img
+                    src={retLogo}
+                    alt="Logo Apotek"
+                    width={140}
+                    height={56}
+                    className="max-h-14 max-w-[140px] object-contain"
+                  />
                 )}
               </div>
 

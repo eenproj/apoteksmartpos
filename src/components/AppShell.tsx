@@ -501,7 +501,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
         <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
           <div className="flex min-h-[60px] items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
@@ -539,7 +539,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
               )}
 
               {clockText && (
-                <span className="hidden font-mono text-xs text-slate-500 xl:inline tabular-nums dark:text-slate-400">
+                <span className="hidden min-w-[64px] text-right font-mono text-xs text-slate-500 xl:inline tabular-nums dark:text-slate-400">
                   {clockText}
                 </span>
               )}
@@ -759,7 +759,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                 )}
               </div>
 
-              <div className="hidden sm:block">
+              <div className="hidden shrink-0 sm:flex sm:items-center">
                 <PWAInstallButton />
               </div>
             </div>

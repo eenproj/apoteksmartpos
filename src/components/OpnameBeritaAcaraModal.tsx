@@ -94,7 +94,9 @@ export const OpnameBeritaAcaraModal: React.FC<{
             <img
               src={logoSrc}
               alt="Logo Apotek"
-              className="h-12 w-12 rounded-lg border border-slate-200 object-contain"
+              width={48}
+              height={48}
+              className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 object-contain"
             />
           )}
           <div>

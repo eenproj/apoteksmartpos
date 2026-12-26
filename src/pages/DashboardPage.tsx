@@ -250,7 +250,7 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
     }, []);
 
     return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+      <section className="min-h-[346px] rounded-2xl border border-slate-200 bg-white p-3.5 sm:min-h-[364px] sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">{title}</h2>
@@ -319,8 +319,10 @@ const DualBarChart: React.FC<DualBarChartProps> = React.memo(
           ) : (
             <div className="overflow-x-auto">
               <svg
+                width={CHART_WIDTH}
+                height={CHART_HEIGHT}
                 viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-                className="h-[230px] w-full min-w-[460px]"
+                className="aspect-[620/250] h-[230px] w-full min-w-[460px]"
                 role="img"
                 aria-label={title}
               >

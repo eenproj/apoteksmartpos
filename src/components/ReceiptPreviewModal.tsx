@@ -56,8 +56,10 @@ export const ThermalReceiptSheet: React.FC<{
           <img
             src={safeLogo}
             alt={headerTitle}
+            width={160}
+            height={48}
             referrerPolicy="no-referrer"
-            className={`mb-1.5 max-h-12 w-auto object-contain grayscale ${
+            className={`mb-1.5 max-h-12 w-auto max-w-[160px] object-contain grayscale ${
               prefs.headerAlign === 'left' ? '' : 'mx-auto'
             }`}
           />

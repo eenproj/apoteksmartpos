@@ -1805,7 +1805,7 @@ export const PembelianPage: React.FC<{
           {showRopSuggestions && (
             <Suspense
               fallback={
-                <div className="skeleton-shimmer h-56 rounded-2xl border border-slate-200 dark:border-slate-800" />
+                <div className="skeleton-shimmer min-h-[340px] rounded-2xl border border-slate-200 dark:border-slate-800" />
               }
             >
               <InventoryControlPanel

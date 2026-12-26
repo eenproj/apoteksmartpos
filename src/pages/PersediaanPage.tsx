@@ -35,7 +35,7 @@ const StockOpnameModule = lazy(() =>
 );
 
 const PersediaanTabFallback: React.FC = () => (
-  <div className="space-y-4">
+  <div className="min-h-[360px] space-y-4">
     <div className="skeleton-shimmer h-20 rounded-2xl border border-slate-200 dark:border-slate-800" />
     <div className="skeleton-shimmer h-64 rounded-2xl border border-slate-200 dark:border-slate-800" />
   </div>

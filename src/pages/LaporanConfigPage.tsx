@@ -1223,6 +1223,8 @@ export const LaporanConfigPage: React.FC<{
                       <img
                         src={safeLogo}
                         alt="Logo Apotek"
+                        width={112}
+                        height={64}
                         className="max-h-full max-w-full object-contain"
                       />
                     ) : (
@@ -1946,7 +1948,7 @@ export const LaporanConfigPage: React.FC<{
             <div className="mt-3 max-h-[70vh] overflow-y-auto rounded-xl bg-slate-100 p-2.5 sm:mt-4 sm:p-4 dark:bg-slate-950">
               {sampleReceipt ? (
                 <Suspense
-                  fallback={<div className="skeleton-shimmer h-64 w-full rounded-xl" />}
+                  fallback={<div className="skeleton-shimmer min-h-[380px] w-full rounded-xl" />}
                 >
                   <ThermalReceiptSheet
                     receipt={sampleReceipt}
@@ -1956,7 +1958,7 @@ export const LaporanConfigPage: React.FC<{
                   />
                 </Suspense>
               ) : (
-                <div className="skeleton-shimmer h-64 w-full rounded-xl" />
+                <div className="skeleton-shimmer min-h-[380px] w-full rounded-xl" />
               )}
             </div>
           </section>
