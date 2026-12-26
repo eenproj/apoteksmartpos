@@ -33,12 +33,6 @@ import {
 } from '../constants/featureCatalog';
 import {apotekApi} from '../services/apotekApi';
 import {todayInputDate} from '../services/security';
-import {
-  exportLicensesExcel,
-  exportLicensesPdf,
-  exportTenantsExcel,
-  exportTenantsPdf,
-} from '../services/tenantLicenseExport';
 import type {
   LicenseRecord,
   TenantLicenseDetails,
@@ -857,8 +851,9 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 <button
                   type="button"
                   disabled={filteredLicenses.length === 0}
-                  onClick={() => {
+                  onClick={async () => {
                     try {
+                      const {exportLicensesPdf} = await import('../services/tenantLicenseExport');
                       exportLicensesPdf(filteredLicenses, orgName, searchQuery.trim() || undefined);
                       showToast('Laporan PDF lisensi berhasil diunduh.');
                     } catch (err) {
@@ -874,8 +869,9 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 <button
                   type="button"
                   disabled={filteredLicenses.length === 0}
-                  onClick={() => {
+                  onClick={async () => {
                     try {
+                      const {exportLicensesExcel} = await import('../services/tenantLicenseExport');
                       exportLicensesExcel(filteredLicenses, searchQuery.trim() || undefined);
                       showToast('Laporan Excel lisensi berhasil diunduh.');
                     } catch (err) {
@@ -1113,8 +1109,9 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 <button
                   type="button"
                   disabled={filteredTenants.length === 0}
-                  onClick={() => {
+                  onClick={async () => {
                     try {
+                      const {exportTenantsPdf} = await import('../services/tenantLicenseExport');
                       exportTenantsPdf(filteredTenants, orgName, searchQuery.trim() || undefined);
                       showToast('Laporan PDF tenant berhasil diunduh.');
                     } catch (err) {
@@ -1130,8 +1127,9 @@ export const LicensingTenantsPage: React.FC<LicensingTenantsPageProps> = ({mode}
                 <button
                   type="button"
                   disabled={filteredTenants.length === 0}
-                  onClick={() => {
+                  onClick={async () => {
                     try {
+                      const {exportTenantsExcel} = await import('../services/tenantLicenseExport');
                       exportTenantsExcel(filteredTenants, searchQuery.trim() || undefined);
                       showToast('Laporan Excel tenant berhasil diunduh.');
                     } catch (err) {

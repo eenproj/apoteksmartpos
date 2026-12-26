@@ -258,13 +258,21 @@ export const LoginView: React.FC = () => {
         {/* Visual Hero Panel */}
         <section className="relative flex min-h-[260px] flex-col justify-between overflow-hidden bg-slate-900 p-8 text-white lg:col-span-5 lg:min-h-[600px]">
           {!heroError ? (
-            <img
-              src="./src/assets/images/pharmacy_login_interior_1796531196792.jpg"
-              alt="Interior apotek klinis modern"
-              referrerPolicy="no-referrer"
-              onError={() => setHeroError(true)}
-              className="absolute inset-0 h-full w-full object-cover"
-            />
+            <picture className="absolute inset-0 h-full w-full">
+              <source
+                srcSet="./src/assets/images/pharmacy_login_interior_1796531196792.webp"
+                type="image/webp"
+              />
+              <img
+                src="./src/assets/images/pharmacy_login_interior_1796531196792.jpg"
+                alt="Interior apotek klinis modern"
+                decoding="async"
+                fetchPriority="high"
+                referrerPolicy="no-referrer"
+                onError={() => setHeroError(true)}
+                className="h-full w-full object-cover"
+              />
+            </picture>
           ) : null}
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-slate-950/35" />
 

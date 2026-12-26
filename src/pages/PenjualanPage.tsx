@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Ban,
   BarChart3,
@@ -14,8 +14,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {KasirEtiketPrintModal} from '../components/kasir/KasirEtiketPrintModal';
-import {ReceiptPreviewModal} from '../components/ReceiptPreviewModal';
+
+const KasirEtiketPrintModal = lazy(() =>
+  import('../components/kasir/KasirEtiketPrintModal').then((m) => ({
+    default: m.KasirEtiketPrintModal,
+  })),
+);
+const ReceiptPreviewModal = lazy(() =>
+  import('../components/ReceiptPreviewModal').then((m) => ({
+    default: m.ReceiptPreviewModal,
+  })),
+);
 import {AnimatedDataSheet} from '../components/AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
@@ -1538,36 +1547,44 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
         )}
       </AnimatedDataSheet>
 
-      <ReceiptPreviewModal
-        receipt={previewReceipt}
-        onClose={() => setPreviewReceipt(null)}
-        onOpenEtiket={
-          canEtiket && previewReceipt
-            ? () => {
-                const target = previewReceipt;
-                setPreviewReceipt(null);
-                setEtiketReceipt(target);
-              }
-            : undefined
-        }
-      />
+      {previewReceipt && (
+        <Suspense fallback={null}>
+          <ReceiptPreviewModal
+            receipt={previewReceipt}
+            onClose={() => setPreviewReceipt(null)}
+            onOpenEtiket={
+              canEtiket && previewReceipt
+                ? () => {
+                    const target = previewReceipt;
+                    setPreviewReceipt(null);
+                    setEtiketReceipt(target);
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
+      )}
 
-      <KasirEtiketPrintModal
-        open={Boolean(etiketReceipt)}
-        receipt={etiketReceipt}
-        profile={profile}
-        onClose={() => setEtiketReceipt(null)}
-        onOpenReceipt={
-          etiketReceipt
-            ? () => {
-                const target = etiketReceipt;
-                setEtiketReceipt(null);
-                setPreviewReceipt(target);
-              }
-            : undefined
-        }
-        showToast={showToast}
-      />
+      {etiketReceipt && (
+        <Suspense fallback={null}>
+          <KasirEtiketPrintModal
+            open={Boolean(etiketReceipt)}
+            receipt={etiketReceipt}
+            profile={profile}
+            onClose={() => setEtiketReceipt(null)}
+            onOpenReceipt={
+              etiketReceipt
+                ? () => {
+                    const target = etiketReceipt;
+                    setEtiketReceipt(null);
+                    setPreviewReceipt(target);
+                  }
+                : undefined
+            }
+            showToast={showToast}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

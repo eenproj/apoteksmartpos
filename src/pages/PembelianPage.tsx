@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -18,8 +18,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {InventoryControlPanel} from '../components/InventoryControlPanel';
-import {PrintDocumentModal} from '../components/PrintDocumentModal';
+
+const InventoryControlPanel = lazy(() =>
+  import('../components/InventoryControlPanel').then((m) => ({
+    default: m.InventoryControlPanel,
+  })),
+);
+const PrintDocumentModal = lazy(() =>
+  import('../components/PrintDocumentModal').then((m) => ({
+    default: m.PrintDocumentModal,
+  })),
+);
 import {
   PurchaseModals,
   type EditReturnItemRow,
@@ -1794,11 +1803,17 @@ export const PembelianPage: React.FC<{
           </section>
 
           {showRopSuggestions && (
-            <InventoryControlPanel
-              defaultStatusFilter="reorder"
-              onPlansCreated={() => void loadList()}
-              onJumpToBatches={(q) => openStockWithPreset({search: q, tab: 'batches'})}
-            />
+            <Suspense
+              fallback={
+                <div className="skeleton-shimmer h-56 rounded-2xl border border-slate-200 dark:border-slate-800" />
+              }
+            >
+              <InventoryControlPanel
+                defaultStatusFilter="reorder"
+                onPlansCreated={() => void loadList()}
+                onJumpToBatches={(q) => openStockWithPreset({search: q, tab: 'batches'})}
+              />
+            </Suspense>
           )}
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -3198,14 +3213,18 @@ export const PembelianPage: React.FC<{
         setDetailDoc={setDetailDoc}
       />
 
-      <PrintDocumentModal
-        poData={poPrintData}
-        returnData={retPrintData}
-        onClose={() => {
-          setPoPrintData(null);
-          setRetPrintData(null);
-        }}
-      />
+      {Boolean(poPrintData || retPrintData) && (
+        <Suspense fallback={null}>
+          <PrintDocumentModal
+            poData={poPrintData}
+            returnData={retPrintData}
+            onClose={() => {
+              setPoPrintData(null);
+              setRetPrintData(null);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

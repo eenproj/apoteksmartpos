@@ -4,11 +4,16 @@ import './index.css';
 
 createRoot(document.getElementById('root')!).render(<App />);
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  const scheduleRegister = () => {
+if (typeof window !== 'undefined') {
+  const schedulePostLoad = () => {
     const run = () => {
-      void import('virtual:pwa-register').then(({registerSW}) => {
-        registerSW({immediate: false});
+      if ('serviceWorker' in navigator) {
+        void import('virtual:pwa-register').then(({registerSW}) => {
+          registerSW({immediate: false});
+        });
+      }
+      void import('./services/webVitalsMonitor').then(({startWebVitalsMonitoring}) => {
+        startWebVitalsMonitoring();
       });
     };
     const idleWin = window as Window & {
@@ -21,8 +26,8 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
     }
   };
   if (document.readyState === 'complete') {
-    scheduleRegister();
+    schedulePostLoad();
   } else {
-    window.addEventListener('load', scheduleRegister, {once: true});
+    window.addEventListener('load', schedulePostLoad, {once: true});
   }
 }

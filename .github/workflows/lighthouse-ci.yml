@@ -1,0 +1,61 @@
+name: Lighthouse CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lighthouse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production bundle & analyzer
+        env:
+          NODE_ENV: production
+          ANALYZE: 'true'
+        run: npm run build
+
+      - name: Run Lighthouse CI
+        run: npm run lhci
+
+      - name: Upload bundle analysis report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-analysis-report
+          path: stats/bundle-report.html
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Lighthouse CI reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouseci-reports
+          path: .lighthouseci/
+          if-no-files-found: ignore
+          retention-days: 14

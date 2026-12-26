@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Archive,
   Bluetooth,
@@ -22,7 +22,11 @@ import {
   Usb,
   X,
 } from 'lucide-react';
-import {ThermalReceiptSheet} from '../components/ReceiptPreviewModal';
+const ThermalReceiptSheet = lazy(() =>
+  import('../components/ReceiptPreviewModal').then((m) => ({
+    default: m.ThermalReceiptSheet,
+  })),
+);
 import {AnimatedDataSheet, AnimatedSheet} from '../components/AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
@@ -32,8 +36,7 @@ import {
   formatRupiah,
   sanitizeImageSrc,
 } from '../services/security';
-import {buildSampleReceipt} from '../services/thermalPrinter';
-import type {ApotekProfile, ReportPreviewResponse} from '../types/apotek';
+import type {ApotekProfile, ReportPreviewResponse, SaleReceipt} from '../types/apotek';
 
 interface AuditBackupFileRow {
   id: string;
@@ -135,10 +138,18 @@ export const LaporanConfigPage: React.FC<{
     setRcptDraft(receiptPrefs);
   }, [receiptPrefs]);
 
-  const sampleReceipt = useMemo(
-    () => buildSampleReceipt(user?.nama || user?.username || 'Kasir Apotek'),
-    [user?.nama, user?.username],
-  );
+  const [sampleReceipt, setSampleReceipt] = useState<SaleReceipt | null>(null);
+  useEffect(() => {
+    if (mode !== 'printerStruk') return;
+    let active = true;
+    const cashier = user?.nama || user?.username || 'Kasir Apotek';
+    void import('../services/thermalPrinter').then((m) => {
+      if (active) setSampleReceipt(m.buildSampleReceipt(cashier));
+    });
+    return () => {
+      active = false;
+    };
+  }, [mode, user?.nama, user?.username]);
 
   // Audit Log state
   const [auditTab, setAuditTab] = useState<'logs' | 'retention'>('logs');
@@ -1933,12 +1944,20 @@ export const LaporanConfigPage: React.FC<{
             </div>
 
             <div className="mt-3 max-h-[70vh] overflow-y-auto rounded-xl bg-slate-100 p-2.5 sm:mt-4 sm:p-4 dark:bg-slate-950">
-              <ThermalReceiptSheet
-                receipt={sampleReceipt}
-                profile={profile}
-                prefs={rcptDraft}
-                cashierName={user?.nama || user?.username}
-              />
+              {sampleReceipt ? (
+                <Suspense
+                  fallback={<div className="skeleton-shimmer h-64 w-full rounded-xl" />}
+                >
+                  <ThermalReceiptSheet
+                    receipt={sampleReceipt}
+                    profile={profile}
+                    prefs={rcptDraft}
+                    cashierName={user?.nama || user?.username}
+                  />
+                </Suspense>
+              ) : (
+                <div className="skeleton-shimmer h-64 w-full rounded-xl" />
+              )}
             </div>
           </section>
         </aside>

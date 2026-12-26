@@ -24,6 +24,9 @@ import {useApotek} from '../context/ApotekContext';
 const PwaSyncAndLogsPanel = lazy(() =>
   import('../components/PwaSyncAndLogsPanel').then((m) => ({default: m.PwaSyncAndLogsPanel})),
 );
+const WebVitalsPanel = lazy(() =>
+  import('../components/WebVitalsPanel').then((m) => ({default: m.WebVitalsPanel})),
+);
 import {apotekApi} from '../services/apotekApi';
 import type {
   AppPageId,
@@ -1714,6 +1717,14 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
               )}
             </section>
           </div>
+
+          <Suspense
+            fallback={
+              <div className="skeleton-shimmer h-56 rounded-2xl border border-slate-200 dark:border-slate-800" />
+            }
+          >
+            <WebVitalsPanel />
+          </Suspense>
         </div>
       )}
 
@@ -1721,6 +1732,14 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
       {mode === 'systemHealth' && (
         <div className="space-y-6">
           {renderTenantPicker()}
+
+          <Suspense
+            fallback={
+              <div className="skeleton-shimmer h-56 rounded-2xl border border-slate-200 dark:border-slate-800" />
+            }
+          >
+            <WebVitalsPanel />
+          </Suspense>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-3">
