@@ -1,5 +1,5 @@
 import React from 'react';
-import {AlertTriangle, Calendar, Package, X} from 'lucide-react';
+import {AlertTriangle, Ban, Calendar, Edit3, FileText, Package, PackageCheck, Printer, X} from 'lucide-react';
 import {formatDateID, formatRupiah} from '../../services/security';
 import {AnimatedDataSheet} from '../AnimatedSheet';
 
@@ -75,6 +75,11 @@ interface PurchaseModalsProps {
   setDetailPo: React.Dispatch<React.SetStateAction<GroupedPo | null>>;
   detailDoc: GroupedDoc | null;
   setDetailDoc: React.Dispatch<React.SetStateAction<GroupedDoc | null>>;
+  onReceivePo?: (noPesanan: string) => void;
+  onPrintPo?: (noPesanan: string, status: string) => void;
+  onCancelPo?: (noPesanan: string) => void;
+  onEditReturn?: (doc: GroupedDoc) => void;
+  onPrintReturn?: (docNo: string) => void;
 }
 
 function getExpiryTone(rawDate: unknown): {label: string; className: string} | null {
@@ -115,6 +120,11 @@ export const PurchaseModals: React.FC<PurchaseModalsProps> = ({
   setDetailPo,
   detailDoc,
   setDetailDoc,
+  onReceivePo,
+  onPrintPo,
+  onCancelPo,
+  onEditReturn,
+  onPrintReturn,
 }) => {
   return (
     <>
@@ -458,20 +468,61 @@ export const PurchaseModals: React.FC<PurchaseModalsProps> = ({
                 </table>
               </div>
 
-              <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800">
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                   {po.items.length} item · Estimasi{' '}
                   <strong className="font-mono text-slate-900 dark:text-white">
                     {formatRupiah(po.Total)}
                   </strong>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setDetailPo(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                >
-                  Tutup
-                </button>
+                <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:justify-end">
+                  {po.Status === 'SELESAI' && onReceivePo && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailPo(null);
+                        onReceivePo(po.NoPesanan);
+                      }}
+                      className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 sm:min-h-0 sm:flex-none"
+                    >
+                      <PackageCheck className="h-3.5 w-3.5" />
+                      <span>Terima & Batch</span>
+                    </button>
+                  )}
+                  {po.Status !== 'DIBATALKAN' && onPrintPo && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailPo(null);
+                        onPrintPo(po.NoPesanan, po.Status);
+                      }}
+                      className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-xl bg-cyan-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-800 sm:min-h-0 sm:flex-none"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>Cetak SP</span>
+                    </button>
+                  )}
+                  {po.Status === 'DIPESAN' && onCancelPo && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailPo(null);
+                        onCancelPo(po.NoPesanan);
+                      }}
+                      className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 sm:min-h-0 dark:border-rose-900 dark:text-rose-400"
+                    >
+                      <Ban className="h-3.5 w-3.5" />
+                      <span>Batal</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDetailPo(null)}
+                    className="min-h-[38px] rounded-xl border border-slate-300 px-4 py-1.5 text-xs font-semibold text-slate-700 sm:min-h-0 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -602,20 +653,52 @@ export const PurchaseModals: React.FC<PurchaseModalsProps> = ({
                 </table>
               </div>
 
-              <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800">
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                   {doc.items.length} item batch · Total{' '}
                   <strong className="font-mono text-slate-900 dark:text-white">
                     {formatRupiah(doc.total)}
                   </strong>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setDetailDoc(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                >
-                  Tutup
-                </button>
+                <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:justify-end">
+                  {mode === 'returBeli' &&
+                    doc.status !== 'DIBATALKAN' &&
+                    doc.status !== 'BATAL' &&
+                    doc.status !== 'VOID' &&
+                    onEditReturn && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetailDoc(null);
+                          onEditReturn(doc);
+                        }}
+                        className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>Edit Qty</span>
+                      </button>
+                    )}
+                  {mode === 'returBeli' && onPrintReturn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailDoc(null);
+                        onPrintReturn(doc.docNo);
+                      }}
+                      className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-xl bg-cyan-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-800 sm:min-h-0 sm:flex-none"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span>Blanko</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDetailDoc(null)}
+                    className="min-h-[38px] rounded-xl border border-slate-300 px-4 py-1.5 text-xs font-semibold text-slate-700 sm:min-h-0 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
             </div>
           </div>

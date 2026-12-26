@@ -13,9 +13,11 @@ import {
   Trash2,
   Wifi,
   WifiOff,
+  X,
   XCircle,
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
+import {AnimatedDataSheet} from './AnimatedSheet';
 import {
   apotekApi,
   type ApiDiagnosticLogEntry,
@@ -144,6 +146,11 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
   const [cacheStats, setCacheStats] = useState<CacheTelemetryStats>(() =>
     apotekApi.getCacheTelemetryStats(),
   );
+  const [selectedQueueItem, setSelectedQueueItem] = useState<(typeof offlineQueue)[number] | null>(
+    null,
+  );
+  const [selectedStreamLog, setSelectedStreamLog] = useState<ApiDiagnosticLogEntry | null>(null);
+  const [selectedAuditRow, setSelectedAuditRow] = useState<Record<string, unknown> | null>(null);
   const [storageKeys, setStorageKeys] = useState<LocalStorageEntryInfo[]>([]);
 
   const collectStorageAndSwInfo = useCallback(async () => {
@@ -548,7 +555,94 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             )}
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          {/* Mobile Cards: Antrean Offline PWA */}
+          <div className="mt-4 space-y-2 md:hidden">
+            {offlineQueue.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                Tidak ada transaksi di antrean offline. Seluruh transaksi sudah tersinkron dengan server.
+              </div>
+            ) : (
+              offlineQueue.map((item) => {
+                const payload = (item.payload || {}) as {
+                  total?: number;
+                  customer?: string;
+                  metodePembayaran?: string;
+                  items?: Array<{harga?: number; qty?: number}>;
+                };
+                const payloadItems = Array.isArray(payload.items)
+                  ? payload.items
+                  : Array.isArray(item.receipt?.items)
+                    ? item.receipt.items
+                    : [];
+                const total = Number(
+                  item.receipt?.total ??
+                    payload.total ??
+                    payloadItems.reduce(
+                      (s, it) => s + Number(it.harga || 0) * Number(it.qty || 0),
+                      0,
+                    ),
+                );
+                const customerLabel = String(item.receipt?.customer || payload.customer || 'Umum');
+                const paymentLabel = String(
+                  item.receipt?.metodePembayaran || payload.metodePembayaran || 'TUNAI',
+                );
+                const isFailed = item.status === 'FAILED';
+                const isSynced = item.status === 'SYNCED';
+                const isSyncingItem = item.status === 'SYNCING';
+                return (
+                  <div
+                    key={`m-oq-${item.id}`}
+                    onClick={() => setSelectedQueueItem(item)}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-slate-900 dark:text-white">
+                          {customerLabel}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {formatDateTimeFull(item.createdAt)} · {paymentLabel}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 inline-flex items-center gap-1 font-mono text-[10px] font-bold ${
+                          isSynced
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : isFailed
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : isSyncingItem
+                                ? 'text-cyan-700 dark:text-cyan-400'
+                                : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
+                        {item.status}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                        {payloadItems.length} item · Rp {total.toLocaleString('id-ID')}
+                      </span>
+                      {canPwaQueueActions && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeOfflineQueueItem(item.id);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto rounded-lg border border-slate-200 md:block dark:border-slate-800">
             <table className="w-full min-w-[680px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                 <tr>
@@ -997,7 +1091,47 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          {/* Mobile Cards: Log Stream Real-Time */}
+          <div className="mt-4 space-y-2 md:hidden">
+            {filteredStreamLogs.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                Belum ada catatan aktivitas pada filter ini.
+              </div>
+            ) : (
+              filteredStreamLogs.map((entry) => (
+                <button
+                  key={`m-log-${entry.id}`}
+                  type="button"
+                  onClick={() => setSelectedStreamLog(entry)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-left text-xs active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/40"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`font-mono text-[11px] font-bold ${levelTextClass(entry.level)}`}>
+                      {entry.level} · {entry.source}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {formatTimestampMs(entry.timestamp)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <span className="truncate font-mono font-semibold text-slate-900 dark:text-white">
+                      {entry.method}
+                    </span>
+                    {typeof entry.durationMs === 'number' && (
+                      <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                        {entry.durationMs} ms
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    {entry.message}
+                  </p>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto rounded-lg border border-slate-200 md:block dark:border-slate-800">
             <table className="w-full min-w-[720px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                 <tr>
@@ -1094,7 +1228,45 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
           )}
 
-          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          {/* Mobile Cards: Audit Log Server */}
+          <div className="mt-4 space-y-2 md:hidden">
+            {auditLoading && auditRows.length === 0 ? (
+              Array.from({length: 3}).map((_, idx) => (
+                <div key={`m-aud-sk-${idx}`} className="skeleton-shimmer h-16 rounded-xl" />
+              ))
+            ) : filteredAuditRows.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                Belum ada entri Audit Log server yang cocok.
+              </div>
+            ) : (
+              filteredAuditRows.slice(0, 100).map((row, idx) => (
+                <button
+                  key={`m-aud-${String(row.ID || idx)}`}
+                  type="button"
+                  onClick={() => setSelectedAuditRow(row)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-left text-xs active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/40"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-[11px] font-bold text-cyan-700 dark:text-cyan-400">
+                      {String(row.Aksi || '—')}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                      {formatDateTimeFull(String(row.Waktu || ''))}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-semibold text-slate-900 dark:text-white">
+                    {String(row.Nama || row.Username || '—')} ·{' '}
+                    <span className="font-mono font-normal text-slate-500">{String(row.Modul || '—')}</span>
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-300">
+                    {String(row.Detail || '—')}
+                  </p>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto rounded-lg border border-slate-200 md:block dark:border-slate-800">
             <table className="w-full min-w-[700px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                 <tr>
@@ -1146,6 +1318,219 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
           </div>
         </section>
       )}
+
+      {/* Detail Bottom Sheets */}
+      <AnimatedDataSheet data={selectedQueueItem}>
+        {(item, anim) => {
+          const payload = (item.payload || {}) as {
+            total?: number;
+            customer?: string;
+            metodePembayaran?: string;
+          };
+          const customerLabel = String(item.receipt?.customer || payload.customer || 'Umum');
+          const paymentLabel = String(
+            item.receipt?.metodePembayaran || payload.metodePembayaran || 'TUNAI',
+          );
+          const total = Number(item.receipt?.total ?? payload.total ?? 0);
+          return (
+            <div
+              onClick={() => setSelectedQueueItem(null)}
+              className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Detail Antrean Offline"
+                onClick={(e) => e.stopPropagation()}
+                className={`${anim.panelClass} w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
+              >
+                <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[10px] font-bold uppercase text-cyan-700 dark:text-cyan-400">
+                      Antrean Offline · {item.status}
+                    </div>
+                    <h3 className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
+                      {customerLabel}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedQueueItem(null)}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <dl className="mt-3 space-y-2 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Waktu Simpan</dt>
+                    <dd className="font-mono text-slate-900 dark:text-white">{formatDateTimeFull(item.createdAt)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Pembayaran</dt>
+                    <dd className="font-semibold text-slate-900 dark:text-white">{paymentLabel}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Total</dt>
+                    <dd className="font-mono font-bold text-slate-900 dark:text-white">
+                      Rp {total.toLocaleString('id-ID')}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Percobaan</dt>
+                    <dd className="font-mono text-slate-900 dark:text-white">{item.attempts ?? 0}x</dd>
+                  </div>
+                </dl>
+                {item.error && (
+                  <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
+                    {item.error}
+                  </div>
+                )}
+                <div className="mt-4 flex gap-2">
+                  {canPwaQueueActions && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removeOfflineQueueItem(item.id);
+                        setSelectedQueueItem(null);
+                      }}
+                      className="min-h-[40px] flex-1 rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 dark:border-rose-900 dark:text-rose-400"
+                    >
+                      Hapus Antrean
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedQueueItem(null)}
+                    className="min-h-[40px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }}
+      </AnimatedDataSheet>
+
+      <AnimatedDataSheet data={selectedStreamLog}>
+        {(entry, anim) => (
+          <div
+            onClick={() => setSelectedStreamLog(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Detail Log Diagnostik"
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className={`font-mono text-[10px] font-bold uppercase ${levelTextClass(entry.level)}`}>
+                    {entry.level} · {entry.source}
+                  </div>
+                  <h3 className="mt-0.5 break-all font-mono text-sm font-bold text-slate-900 dark:text-white">
+                    {entry.method}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedStreamLog(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <dl className="mt-3 space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Waktu</dt>
+                  <dd className="font-mono text-slate-900 dark:text-white">{formatTimestampMs(entry.timestamp)}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Durasi</dt>
+                  <dd className="font-mono text-slate-900 dark:text-white">
+                    {typeof entry.durationMs === 'number' ? `${entry.durationMs} ms` : '—'}
+                  </dd>
+                </div>
+              </dl>
+              <div className="mt-3 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs break-words text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
+                {entry.message}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedStreamLog(null)}
+                className="mt-4 min-h-[40px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </AnimatedDataSheet>
+
+      <AnimatedDataSheet data={selectedAuditRow}>
+        {(row, anim) => (
+          <div
+            onClick={() => setSelectedAuditRow(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Detail Audit Log Server"
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-mono text-[10px] font-bold uppercase text-cyan-700 dark:text-cyan-400">
+                    Audit Log · {String(row.Modul || '—')}
+                  </div>
+                  <h3 className="mt-0.5 break-all font-mono text-sm font-bold text-slate-900 dark:text-white">
+                    {String(row.Aksi || '—')}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAuditRow(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <dl className="mt-3 space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs dark:bg-slate-800/60">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Pengguna</dt>
+                  <dd className="font-semibold text-slate-900 dark:text-white">
+                    {String(row.Nama || row.Username || '—')}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-slate-500">Waktu</dt>
+                  <dd className="font-mono text-slate-900 dark:text-white">
+                    {formatDateTimeFull(String(row.Waktu || ''))}
+                  </dd>
+                </div>
+              </dl>
+              <div className="mt-3 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs break-words text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
+                {String(row.Detail || '—')}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedAuditRow(null)}
+                className="mt-4 min-h-[40px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </AnimatedDataSheet>
     </div>
   );
 };

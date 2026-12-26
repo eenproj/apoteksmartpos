@@ -53,6 +53,7 @@ import {AnimatedDataSheet, AnimatedSheet} from '../components/AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {isSafeNetworkOfflineError} from '../services/offlineQueue';
+import {calculateCartTotals} from '../services/kasirCalculations';
 import {createBarcodeDetector, openCameraMediaStream} from '../services/barcodeScanner';
 import {
   buildFefoBatchMap,
@@ -661,16 +662,14 @@ export const KasirPage: React.FC = () => {
   }, [cart]);
 
   const totals = useMemo(() => {
-    const biayaRacikTotal = cart.reduce((sum, x) => sum + Number(x.biayaRacik || 0), 0);
-    const subtotal = cart.reduce(
-      (sum, x) => sum + Number(x.Qty || 0) * Number(x.HargaJual || 0) + Number(x.biayaRacik || 0),
-      0,
-    );
-    const discount = Math.round(subtotal * (Math.max(0, discountPercent) / 100));
-    const afterDiscount = Math.max(0, subtotal - discount);
-    const tax = Math.round(afterDiscount * (Math.max(0, taxPercent) / 100));
-    const total = Math.max(0, afterDiscount + tax);
-    return {subtotal, biayaRacikTotal, discount, tax, total};
+    const calc = calculateCartTotals(cart, discountPercent, taxPercent);
+    return {
+      subtotal: calc.subtotal,
+      biayaRacikTotal: calc.biayaRacikTotal,
+      discount: calc.discount,
+      tax: calc.tax,
+      total: calc.total,
+    };
   }, [cart, discountPercent, taxPercent]);
 
   const allProductsMapRef = useRef<Map<string, Product>>(new Map());

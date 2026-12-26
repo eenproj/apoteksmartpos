@@ -2051,7 +2051,107 @@ export const PembelianPage: React.FC<{
                 </div>
               )}
 
-              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              {/* Mobile Cards: Daftar Rencana Siap Dipesan */}
+              <div className="space-y-2 md:hidden">
+                {openPlanOptions.length > 0 && (
+                  <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-200">
+                    <span className="inline-flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={
+                          openPlanOptions.length > 0 &&
+                          selectedPlanIds.length === openPlanOptions.length
+                        }
+                        onChange={(e) =>
+                          setSelectedPlanIds(
+                            e.target.checked
+                              ? openPlanOptions.map((p) => String(p.planID))
+                              : [],
+                          )
+                        }
+                      />
+                      <span>Pilih Semua Rencana ({openPlanOptions.length})</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-cyan-700 dark:text-cyan-400">
+                      {selectedPlanIds.length} dipilih
+                    </span>
+                  </label>
+                )}
+                {openPlanOptions.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                    Tidak ada Rencana Pembelian berstatus RENCANA yang siap dipesan.
+                  </div>
+                ) : (
+                  openPlanOptions.map((p) => {
+                    const id = String(p.planID);
+                    const checked = selectedPlanIds.includes(id);
+                    return (
+                      <div
+                        key={`m-po-plan-${id}`}
+                        onClick={() =>
+                          setSelectedPlanIds((prev) =>
+                            checked ? prev.filter((x) => x !== id) : [...prev, id],
+                          )
+                        }
+                        className={`cursor-pointer rounded-xl border p-3 text-xs transition-colors active:scale-[0.99] ${
+                          checked
+                            ? 'border-cyan-500 bg-cyan-50/50 dark:border-cyan-600 dark:bg-cyan-950/30'
+                            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) =>
+                              setSelectedPlanIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, id]
+                                  : prev.filter((x) => x !== id),
+                              )
+                            }
+                            className="mt-0.5 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              {p.NamaProduk}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              {p.SupplierNama} · <span className="font-mono">{formatDateID(p.Tanggal)}</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditPlanModal({
+                                id,
+                                nama: p.NamaProduk,
+                                qty: String(p.QtyRencana),
+                              });
+                            }}
+                            aria-label={`Edit qty rencana ${p.NamaProduk}`}
+                            className="shrink-0 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-2 font-mono text-[11px] tabular-nums dark:border-slate-700/70">
+                          <span className="text-slate-500 dark:text-slate-400">
+                            Qty: <strong className="text-slate-900 dark:text-white">{p.QtyRencana}</strong>
+                          </span>
+                          <span className="font-bold text-cyan-700 dark:text-cyan-400">
+                            {formatRupiah(Number(p.QtyRencana) * Number(p.HargaBeli))}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
                     <tr>
@@ -3115,7 +3215,90 @@ export const PembelianPage: React.FC<{
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Riwayat Retur Pembelian
             </h3>
-            <div className="mt-3 overflow-x-auto">
+            {/* Mobile Cards: Riwayat Retur Pembelian */}
+            <div className="mt-3 space-y-2.5 md:hidden">
+              {loading ? (
+                <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                  Memuat riwayat retur pembelian...
+                </div>
+              ) : groupedTxDocs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                  Belum ada retur pembelian.
+                </div>
+              ) : (
+                groupedTxDocs.map((doc) => {
+                  const isCancelled =
+                    doc.status === 'DIBATALKAN' || doc.status === 'BATAL' || doc.status === 'VOID';
+                  return (
+                    <div
+                      key={`m-ret-${doc.docNo}`}
+                      onClick={() => setDetailDoc(doc)}
+                      className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/30"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-mono text-xs font-bold text-cyan-700 dark:text-cyan-400">
+                            {doc.docNo}
+                          </div>
+                          <div className="mt-0.5 truncate text-xs font-semibold text-slate-900 dark:text-white">
+                            {doc.supplier}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                            isCancelled
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {doc.status || 'POSTED'}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                        <span className="font-mono">{formatDateID(doc.tanggal)}</span>
+                        <span className="truncate font-mono">Faktur: {doc.refNo}</span>
+                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                          {formatRupiah(doc.total)}
+                        </span>
+                      </div>
+                      <div
+                        className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-700/70"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setDetailDoc(doc)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        >
+                          <Eye className="h-3 w-3" />
+                          <span>Detail</span>
+                        </button>
+                        {!isCancelled && (
+                          <button
+                            type="button"
+                            onClick={() => openEditReturnModal(doc)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            <Edit3 className="h-3 w-3" />
+                            <span>Edit Qty</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handlePrintPurchaseReturn(doc.docNo)}
+                          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                        >
+                          <FileText className="h-3 w-3" />
+                          <span>Blanko</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="mt-3 hidden overflow-x-auto md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                   <tr>
@@ -3211,6 +3394,11 @@ export const PembelianPage: React.FC<{
         setDetailPo={setDetailPo}
         detailDoc={detailDoc}
         setDetailDoc={setDetailDoc}
+        onReceivePo={jumpToPurchaseFromPo}
+        onPrintPo={(noPo, status) => void handlePrintPo(noPo, status)}
+        onCancelPo={(noPo) => void handleCancelPo(noPo)}
+        onEditReturn={openEditReturnModal}
+        onPrintReturn={(docNo) => void handlePrintPurchaseReturn(docNo)}
       />
 
       {Boolean(poPrintData || retPrintData) && (

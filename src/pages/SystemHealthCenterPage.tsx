@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
+import {AnimatedDataSheet} from '../components/AnimatedSheet';
 
 const PwaSyncAndLogsPanel = lazy(() =>
   import('../components/PwaSyncAndLogsPanel').then((m) => ({default: m.PwaSyncAndLogsPanel})),
@@ -359,6 +360,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
   const [multiArchStatuses, setMultiArchStatuses] = useState<
     Array<{tenantCode: string; tenantName: string; status: ArchiveStatusPayload}>
   >([]);
+  const [selectedHistory, setSelectedHistory] = useState<SystemHealthHistoryItem | null>(null);
 
   const activeTenants = useMemo(
     () => tenants.filter((t) => String(t.status || 'AKTIF').toUpperCase() === 'AKTIF'),
@@ -1876,7 +1878,54 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
               </select>
             </div>
 
-            <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            {/* Mobile Cards: Riwayat Eksekusi System Health */}
+            <div className="mt-3 space-y-2 md:hidden">
+              {healthHistory.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-xs text-slate-400 dark:border-slate-700">
+                  Belum ada riwayat eksekusi.
+                </div>
+              ) : (
+                healthHistory
+                  .slice(shHistPage * shHistPageSize, (shHistPage + 1) * shHistPageSize)
+                  .map((h, i) => (
+                    <button
+                      key={`m-hist-${h.executionId || i}`}
+                      type="button"
+                      onClick={() => setSelectedHistory(h)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-left text-xs transition-colors active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/40"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                          {formatDateTime(h.startedAt || h.finishedAt || h.savedAt)}
+                        </span>
+                        <span className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(h.status)}`}>
+                          {h.status || 'INFO'}
+                        </span>
+                      </div>
+                      <div className="mt-2 grid grid-cols-4 gap-1.5 text-center font-mono text-[10px]">
+                        <div className="rounded-lg bg-white px-1.5 py-1 dark:bg-slate-900">
+                          <div className="text-slate-400">Toko</div>
+                          <div className="font-bold text-slate-800 dark:text-slate-100">{h.tenantCount ?? 0}</div>
+                        </div>
+                        <div className="rounded-lg bg-white px-1.5 py-1 dark:bg-slate-900">
+                          <div className="text-emerald-600 dark:text-emerald-400">PASS</div>
+                          <div className="font-bold text-emerald-700 dark:text-emerald-300">{h.counts?.PASS ?? 0}</div>
+                        </div>
+                        <div className="rounded-lg bg-white px-1.5 py-1 dark:bg-slate-900">
+                          <div className="text-amber-600 dark:text-amber-400">WARN</div>
+                          <div className="font-bold text-amber-700 dark:text-amber-300">{h.counts?.WARNING ?? 0}</div>
+                        </div>
+                        <div className="rounded-lg bg-white px-1.5 py-1 dark:bg-slate-900">
+                          <div className="text-rose-600 dark:text-rose-400">FAIL</div>
+                          <div className="font-bold text-rose-700 dark:text-rose-300">{h.counts?.FAIL ?? 0}</div>
+                        </div>
+                      </div>
+                    </button>
+                  ))
+              )}
+            </div>
+
+            <div className="mt-3 hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
               <table className="w-full min-w-[600px] text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800/70">
                   <tr>
@@ -2217,7 +2266,149 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                     />
                   </div>
 
-                  <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
+                  {/* Mobile Cards: Repair Rows */}
+                  <div className="space-y-2.5 md:hidden">
+                    {repairRows.map((row, rIdx) => (
+                      <div
+                        key={`m-rep-${row.id}`}
+                        className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs dark:border-slate-700 dark:bg-slate-800/40"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                            Baris Perbaikan #{rIdx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={repairRows.length <= 1}
+                            onClick={() =>
+                              setRepairRows((prev) => prev.filter((x) => x.id !== row.id))
+                            }
+                            aria-label={`Hapus baris perbaikan ${rIdx + 1}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-600 disabled:opacity-40 dark:border-rose-900 dark:text-rose-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="block">
+                            <span className="text-[10px] font-semibold text-slate-500">Sheet</span>
+                            <select
+                              value={row.sheet}
+                              onChange={(e) => {
+                                const nextSheet = e.target.value as 'BATCH' | 'KARTU_STOK';
+                                setRepairRows((prev) =>
+                                  prev.map((x) =>
+                                    x.id === row.id
+                                      ? {
+                                          ...x,
+                                          sheet: nextSheet,
+                                          field: nextSheet === 'BATCH' ? 'Qty' : 'QtyMasuk',
+                                        }
+                                      : x,
+                                  ),
+                                );
+                              }}
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                            >
+                              <option value="BATCH">BATCH</option>
+                              <option value="KARTU_STOK">KARTU_STOK</option>
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] font-semibold text-slate-500">Baris (&ge;2)</span>
+                            <input
+                              type="number"
+                              min={2}
+                              value={row.row}
+                              onChange={(e) =>
+                                setRepairRows((prev) =>
+                                  prev.map((x) => (x.id === row.id ? {...x, row: e.target.value} : x)),
+                                )
+                              }
+                              placeholder="2"
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                            />
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <label className="block">
+                            <span className="text-[10px] font-semibold text-slate-500">Field</span>
+                            <select
+                              value={row.field}
+                              onChange={(e) =>
+                                setRepairRows((prev) =>
+                                  prev.map((x) =>
+                                    x.id === row.id
+                                      ? {...x, field: e.target.value as RepairRowInput['field']}
+                                      : x,
+                                  ),
+                                )
+                              }
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                            >
+                              {row.sheet === 'BATCH' ? (
+                                <option value="Qty">Qty</option>
+                              ) : (
+                                <>
+                                  <option value="QtyMasuk">QtyMasuk</option>
+                                  <option value="QtyKeluar">QtyKeluar</option>
+                                </>
+                              )}
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] font-semibold text-slate-500">Before</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              value={row.before}
+                              onChange={(e) =>
+                                setRepairRows((prev) =>
+                                  prev.map((x) => (x.id === row.id ? {...x, before: e.target.value} : x)),
+                                )
+                              }
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="text-[10px] font-semibold text-slate-500">After</span>
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              value={row.after}
+                              onChange={(e) =>
+                                setRepairRows((prev) =>
+                                  prev.map((x) => (x.id === row.id ? {...x, after: e.target.value} : x)),
+                                )
+                              }
+                              className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                            />
+                          </label>
+                        </div>
+                        <label className="block">
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            Bukti Sumber (&ge;10 karakter)
+                          </span>
+                          <input
+                            type="text"
+                            value={row.evidence}
+                            onChange={(e) =>
+                              setRepairRows((prev) =>
+                                prev.map((x) => (x.id === row.id ? {...x, evidence: e.target.value} : x)),
+                              )
+                            }
+                            placeholder="No. faktur/struk/opname"
+                            className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                          />
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-700">
                     <table className="w-full min-w-[760px] text-left text-xs">
                       <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800">
                         <tr>
@@ -2978,7 +3169,34 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                     Eksekusi Terakhir: <b>{archStatus.lastRun || 'Belum pernah'}</b>
                   </span>
                 </div>
-                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                {/* Mobile Cards: Status Arsip */}
+                <div className="space-y-2 md:hidden">
+                  {(archStatus.sources || []).map((s) => (
+                    <div
+                      key={`m-arch-${s.source}`}
+                      className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                    >
+                      <div className="font-mono font-bold text-slate-900 dark:text-white">
+                        {s.source}
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        Arsip: {s.archive}
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums">
+                        <div className="rounded-lg bg-white px-2.5 py-1.5 dark:bg-slate-900">
+                          <span className="text-slate-500">Aktif:</span>{' '}
+                          <strong className="text-slate-900 dark:text-white">{s.activeRows}</strong>
+                        </div>
+                        <div className="rounded-lg bg-white px-2.5 py-1.5 dark:bg-slate-900">
+                          <span className="text-slate-500">Arsip:</span>{' '}
+                          <strong className="text-cyan-700 dark:text-cyan-400">{s.archivedRows}</strong>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
                   <table className="w-full min-w-[520px] text-left text-xs">
                     <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800/70">
                       <tr>
@@ -3041,7 +3259,60 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             </div>
 
             {multiArchStatuses.length > 0 && (
-              <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <>
+              {/* Mobile Cards: Pengarsipan Lintas Toko */}
+              <div className="mt-4 space-y-2.5 md:hidden">
+                {multiArchStatuses.map((item) => (
+                  <div
+                    key={`m-march-${item.tenantCode}`}
+                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-bold text-slate-900 dark:text-white">
+                          {item.tenantName}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500">
+                          {item.tenantCode}
+                        </div>
+                      </div>
+                      <span className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(item.status.enabled ? 'PASS' : 'WARNING')}`}>
+                        {item.status.enabled ? 'AKTIF' : 'NONAKTIF'}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono">Retensi: {item.status.retentionDays} hari</span>
+                      <span className="truncate">{item.status.lastRun || 'Belum pernah'}</span>
+                    </div>
+                    <div className="mt-2.5 flex items-center gap-2 border-t border-slate-200/80 pt-2 dark:border-slate-700/70">
+                      <button
+                        type="button"
+                        disabled={archBusy}
+                        onClick={() =>
+                          void handleSaveTenantArchive(
+                            item.tenantCode,
+                            item.status.retentionDays || 730,
+                            !item.status.enabled,
+                          )
+                        }
+                        className="min-h-[36px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        {item.status.enabled ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={archBusy}
+                        onClick={() => void handleRunTenantArchive(item.tenantCode)}
+                        className="min-h-[36px] flex-1 rounded-lg bg-cyan-700 px-2.5 py-1.5 text-[11px] font-bold text-white"
+                      >
+                        Arsipkan
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-4 hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
                 <table className="w-full min-w-[700px] text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800/70">
                     <tr>
@@ -3101,6 +3372,7 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                   </tbody>
                 </table>
               </div>
+              </>
             )}
               </section>
             </>
@@ -3108,26 +3380,117 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
         </div>
       )}
 
-      {/* ================= KPI DETAIL MODAL ================= */}
-      {kpiModalKey && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Rincian Penilaian KPI: {kpiDefinitions[kpiModalKey].title}
+      {/* ================= HEALTH HISTORY DETAIL BOTTOM SHEET ================= */}
+      <AnimatedDataSheet data={selectedHistory}>
+        {(h, anim) => (
+          <div
+            onClick={() => setSelectedHistory(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Detail Riwayat System Health"
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} w-full max-w-md rounded-t-2xl border border-slate-200 bg-white p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                    Riwayat System Health
+                  </div>
+                  <h3 className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                    {formatDateTime(h.startedAt || h.finishedAt || h.savedAt)}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedHistory(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/70">
+                <span className="text-slate-500 dark:text-slate-400">Status Eksekusi</span>
+                <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(h.status)}`}>
+                  {h.status || 'INFO'}
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-xl border border-slate-200 p-2.5 dark:border-slate-800">
+                  <div className="text-[10px] text-slate-500">Jumlah Toko</div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-slate-900 dark:text-white">
+                    {h.tenantCount ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-2.5 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+                  <div className="text-[10px] text-emerald-700 dark:text-emerald-400">PASS</div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-emerald-700 dark:text-emerald-300">
+                    {h.counts?.PASS ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-2.5 dark:border-amber-900/60 dark:bg-amber-950/20">
+                  <div className="text-[10px] text-amber-700 dark:text-amber-400">WARNING</div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-amber-700 dark:text-amber-300">
+                    {h.counts?.WARNING ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-2.5 dark:border-rose-900/60 dark:bg-rose-950/20">
+                  <div className="text-[10px] text-rose-700 dark:text-rose-400">FAIL</div>
+                  <div className="mt-0.5 font-mono text-base font-bold text-rose-700 dark:text-rose-300">
+                    {h.counts?.FAIL ?? 0}
+                  </div>
+                </div>
+              </div>
+              {h.executionId && (
+                <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2 font-mono text-[11px] text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
+                  ID: {h.executionId}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedHistory(null)}
+                className="mt-4 min-h-[40px] w-full rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        )}
+      </AnimatedDataSheet>
+
+      {/* ================= KPI DETAIL MODAL / BOTTOM SHEET ================= */}
+      <AnimatedDataSheet data={kpiModalKey}>
+        {(activeKpiKey, anim) => (
+        <div
+          onClick={() => setKpiModalKey(null)}
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className={`${anim.panelClass} flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[88vh] sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}
+          >
+            <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+                  Rincian Penilaian KPI: {kpiDefinitions[activeKpiKey].title}
                 </h3>
-                <p className="text-xs text-slate-500">{kpiDefinitions[kpiModalKey].desc}</p>
+                <p className="text-xs text-slate-500">{kpiDefinitions[activeKpiKey].desc}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setKpiModalKey(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+            <div className="sheet-scroll-body flex-1 space-y-4 overflow-y-auto p-4 text-xs sm:p-5">
               <input
                 type="search"
                 value={kpiTenantFilter}
@@ -3135,7 +3498,52 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                 placeholder="Cari nama atau kode toko..."
                 className="w-full max-w-sm rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
               />
-              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              {/* Mobile Cards */}
+              <div className="space-y-2 md:hidden">
+                {tenantScoreList
+                  .filter(
+                    (t) =>
+                      !kpiTenantFilter.trim() ||
+                      `${t.tenantName} ${t.tenantCode}`
+                        .toLowerCase()
+                        .includes(kpiTenantFilter.trim().toLowerCase()),
+                  )
+                  .map((t) => {
+                    const relevant = (activeKpiKey === 'performance' ? t.health : t.all).filter(
+                      kpiDefinitions[activeKpiKey].match,
+                    );
+                    const sc = scoreChecks(relevant);
+                    return (
+                      <div
+                        key={`m-kpi-${t.tenantCode}`}
+                        className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-bold text-slate-900 dark:text-white">{t.tenantName}</div>
+                            <div className="font-mono text-[10px] text-slate-500">{t.tenantCode}</div>
+                          </div>
+                          <span className="shrink-0 font-mono text-sm font-black text-cyan-700 dark:text-cyan-400">
+                            {sc.score == null ? '—' : `${sc.score}/100`}
+                          </span>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
+                          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                            P:{sc.pass} · W:{sc.warn} · F:{sc.fail}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setKpiSelectedTenant(t.tenantCode)}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-cyan-700 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400"
+                          >
+                            Detail
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
                 <table className="w-full min-w-[580px] text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800/70">
                     <tr>
@@ -3157,8 +3565,8 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                             .includes(kpiTenantFilter.trim().toLowerCase()),
                       )
                       .map((t) => {
-                        const relevant = (kpiModalKey === 'performance' ? t.health : t.all).filter(
-                          kpiDefinitions[kpiModalKey].match,
+                        const relevant = (activeKpiKey === 'performance' ? t.health : t.all).filter(
+                          kpiDefinitions[activeKpiKey].match,
                         );
                         const sc = scoreChecks(relevant);
                         return (
@@ -3194,8 +3602,8 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
               {kpiSelectedTenant && (() => {
                 const target = tenantScoreList.find((x) => x.tenantCode === kpiSelectedTenant);
                 if (!target) return null;
-                const checks = (kpiModalKey === 'performance' ? target.health : target.all).filter(
-                  kpiDefinitions[kpiModalKey].match,
+                const checks = (activeKpiKey === 'performance' ? target.health : target.all).filter(
+                  kpiDefinitions[activeKpiKey].match,
                 );
                 return (
                   <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/50">
@@ -3231,15 +3639,26 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             </div>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
 
-      {/* ================= TENANT SCORE RECAP MODAL ================= */}
-      {tenantModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+      {/* ================= TENANT SCORE RECAP MODAL / BOTTOM SHEET ================= */}
+      <AnimatedDataSheet data={tenantModalOpen ? true : null}>
+        {(_open, anim) => (
+        <div
+          onClick={() => setTenantModalOpen(false)}
+          className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className={`${anim.panelClass} flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-h-[88vh] sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}
+          >
+            <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">
                   Rekap Skor Kesehatan &amp; Integritas per Toko
                 </h3>
                 <p className="text-xs text-slate-500">
@@ -3249,12 +3668,12 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
               <button
                 type="button"
                 onClick={() => setTenantModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+            <div className="sheet-scroll-body flex-1 space-y-4 overflow-y-auto p-4 text-xs sm:p-5">
               <input
                 type="search"
                 value={tenantModalFilter}
@@ -3262,7 +3681,46 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                 placeholder="Cari toko/apotek..."
                 className="w-full max-w-sm rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
               />
-              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              {/* Mobile Cards */}
+              <div className="space-y-2 md:hidden">
+                {tenantScoreList
+                  .filter(
+                    (t) =>
+                      !tenantModalFilter.trim() ||
+                      `${t.tenantName} ${t.tenantCode}`
+                        .toLowerCase()
+                        .includes(tenantModalFilter.trim().toLowerCase()),
+                  )
+                  .map((t) => (
+                    <div
+                      key={`m-trc-${t.tenantCode}`}
+                      className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-bold text-slate-900 dark:text-white">{t.tenantName}</div>
+                          <div className="font-mono text-[10px] text-slate-500">{t.tenantCode}</div>
+                        </div>
+                        <span className="shrink-0 font-mono text-sm font-black text-cyan-700 dark:text-cyan-400">
+                          {t.overall.score == null ? '—' : `${t.overall.score}/100`}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
+                        <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                          P:{t.overall.pass} · W:{t.overall.warn} · F:{t.overall.fail}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTenantModalSelected(t.tenantCode)}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-cyan-700 dark:border-slate-700 dark:bg-slate-900 dark:text-cyan-400"
+                        >
+                          Detail
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+              <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
                 <table className="w-full min-w-[580px] text-left text-xs">
                   <thead className="bg-slate-50 text-[11px] uppercase text-slate-500 dark:bg-slate-800/70">
                     <tr>
@@ -3368,7 +3826,8 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             </div>
           </div>
         </div>
-      )}
+        )}
+      </AnimatedDataSheet>
     </div>
   );
 };
