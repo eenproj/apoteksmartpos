@@ -7,6 +7,7 @@ import {
   resolveReceiptLicenseLines,
 } from '../services/thermalPrinter';
 import type {ApotekProfile, ReceiptPrefs, SaleReceipt} from '../types/apotek';
+import {AnimatedDataSheet} from './AnimatedSheet';
 import {PrintPortal} from './PrintPortal';
 
 export const ThermalReceiptSheet: React.FC<{
@@ -247,8 +248,6 @@ export const ReceiptPreviewModal: React.FC<{
     printReceiptThermal,
   } = useApotek();
 
-  if (!receipt) return null;
-
   const is58 = receiptPrefs.receiptWidth === '58';
   const pageCss = is58
     ? '@page { size: 58mm auto; margin: 2mm; }'
@@ -258,162 +257,176 @@ export const ReceiptPreviewModal: React.FC<{
 
   return (
     <>
-      <div
-        className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
-        role="dialog"
-        aria-modal="true"
-      >
-        <div className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Pratinjau Struk Transaksi
-              </h3>
-              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                {printerState.connected
-                  ? `Printer siap: ${printerState.deviceName} (${String(printerState.transport).toUpperCase()})`
-                  : `Kertas ${receiptPrefs.receiptWidth} mm · Printer thermal belum terhubung`}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Tutup pratinjau struk"
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+      <AnimatedDataSheet data={receipt}>
+        {(activeReceipt, anim) => (
+          <div
+            onClick={onClose}
+            className={`no-print fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:items-center sm:p-4 ${anim.backdropClass}`}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900 ${anim.panelClass}`}
             >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+              <div className="flex justify-center pt-2 sm:hidden">
+                <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+              </div>
 
-          <div className="overflow-y-auto bg-slate-100 p-5 dark:bg-slate-950">
-            <ThermalReceiptSheet
-              receipt={receipt}
-              profile={profile}
-              prefs={receiptPrefs}
-              cashierName={cashierName}
-            />
-          </div>
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+                <div className="min-w-0 pr-2">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Pratinjau Struk Transaksi
+                  </h3>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    {printerState.connected
+                      ? `Printer siap: ${printerState.deviceName} (${String(printerState.transport).toUpperCase()})`
+                      : `Kertas ${receiptPrefs.receiptWidth} mm · Printer thermal belum terhubung`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Tutup pratinjau struk"
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
-          <div className="space-y-2.5 border-t border-slate-200 px-5 py-3.5 dark:border-slate-800">
-            {!printerState.connected && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
-                <span>Hubungkan printer langsung:</span>
-                <div className="flex flex-wrap gap-1.5">
+              <div className="sheet-scroll-body overflow-y-auto bg-slate-100 p-4 sm:p-5 dark:bg-slate-950">
+                <ThermalReceiptSheet
+                  receipt={activeReceipt}
+                  profile={profile}
+                  prefs={receiptPrefs}
+                  cashierName={cashierName}
+                />
+              </div>
+
+              <div className="space-y-2.5 border-t border-slate-200 px-4 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3.5 dark:border-slate-800">
+                {!printerState.connected && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                    <span>Hubungkan printer langsung:</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={printerState.connecting || !printerState.supported.bluetooth}
+                        onClick={() => void connectThermalPrinter('bluetooth')}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <Bluetooth className="h-3 w-3" />
+                        <span>Bluetooth</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={printerState.connecting || !printerState.supported.usb}
+                        onClick={() => void connectThermalPrinter('usb')}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <Usb className="h-3 w-3" />
+                        <span>USB</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={printerState.connecting || !printerState.supported.serial}
+                        onClick={() => void connectThermalPrinter('serial')}
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <Cable className="h-3 w-3" />
+                        <span>Serial COM</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
                   <button
                     type="button"
-                    disabled={printerState.connecting || !printerState.supported.bluetooth}
-                    onClick={() => void connectThermalPrinter('bluetooth')}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    onClick={onClose}
+                    className="shrink-0 whitespace-nowrap rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs font-semibold text-slate-700 sm:py-2 dark:border-slate-700 dark:text-slate-300"
                   >
-                    <Bluetooth className="h-3 w-3" />
-                    <span>Bluetooth</span>
+                    Tutup
                   </button>
+                  {onOpenEtiket && (
+                    <button
+                      type="button"
+                      onClick={onOpenEtiket}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3.5 py-2.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100 sm:py-2 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+                    >
+                      <Tag className="h-3.5 w-3.5" />
+                      <span>Etiket Obat</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={printerState.connecting || !printerState.supported.usb}
-                    onClick={() => void connectThermalPrinter('usb')}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    onClick={() => window.print()}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:py-2 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
-                    <Usb className="h-3 w-3" />
-                    <span>USB</span>
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>Cetak Browser</span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={printerState.connecting || !printerState.supported.serial}
-                    onClick={() => void connectThermalPrinter('serial')}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    <Cable className="h-3 w-3" />
-                    <span>Serial COM</span>
-                  </button>
+                  {printerState.connected ? (
+                    <button
+                      type="button"
+                      disabled={printerState.printing}
+                      onClick={() => void printReceiptThermal(activeReceipt)}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:py-2"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>{printerState.printing ? 'Mencetak...' : 'Cetak Thermal'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={
+                        printerState.connecting ||
+                        (!printerState.supported.bluetooth &&
+                          !printerState.supported.usb &&
+                          !printerState.supported.serial)
+                      }
+                      onClick={async () => {
+                        const target =
+                          receiptPrefs.preferredTransport === 'usb' && printerState.supported.usb
+                            ? 'usb'
+                            : receiptPrefs.preferredTransport === 'serial' &&
+                                printerState.supported.serial
+                              ? 'serial'
+                              : printerState.supported.bluetooth
+                                ? 'bluetooth'
+                                : printerState.supported.usb
+                                  ? 'usb'
+                                  : 'serial';
+                        const ok = await connectThermalPrinter(target);
+                        if (ok) {
+                          await printReceiptThermal(activeReceipt);
+                        }
+                      }}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:py-2"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>
+                        {printerState.connecting ? 'Menghubungkan...' : 'Hubungkan & Cetak'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-300"
-              >
-                Tutup
-              </button>
-              {onOpenEtiket && (
-                <button
-                  type="button"
-                  onClick={onOpenEtiket}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3.5 py-2 text-xs font-bold text-cyan-800 hover:bg-cyan-100 whitespace-nowrap shrink-0 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
-                >
-                  <Tag className="h-3.5 w-3.5" />
-                  <span>Etiket Obat</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>Cetak Browser</span>
-              </button>
-              {printerState.connected ? (
-                <button
-                  type="button"
-                  disabled={printerState.printing}
-                  onClick={() => void printReceiptThermal(receipt)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>{printerState.printing ? 'Mencetak...' : 'Cetak Thermal'}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={
-                    printerState.connecting ||
-                    (!printerState.supported.bluetooth &&
-                      !printerState.supported.usb &&
-                      !printerState.supported.serial)
-                  }
-                  onClick={async () => {
-                    const target =
-                      receiptPrefs.preferredTransport === 'usb' && printerState.supported.usb
-                        ? 'usb'
-                        : receiptPrefs.preferredTransport === 'serial' &&
-                            printerState.supported.serial
-                          ? 'serial'
-                          : printerState.supported.bluetooth
-                            ? 'bluetooth'
-                            : printerState.supported.usb
-                              ? 'usb'
-                              : 'serial';
-                    const ok = await connectThermalPrinter(target);
-                    if (ok) {
-                      await printReceiptThermal(receipt);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>
-                    {printerState.connecting ? 'Menghubungkan...' : 'Hubungkan & Cetak'}
-                  </span>
-                </button>
-              )}
             </div>
           </div>
-        </div>
-      </div>
+        )}
+      </AnimatedDataSheet>
 
-      <PrintPortal pageCss={pageCss}>
-        <ThermalReceiptSheet
-          receipt={receipt}
-          profile={profile}
-          prefs={receiptPrefs}
-          cashierName={cashierName}
-          forPrint
-        />
-      </PrintPortal>
+      {receipt && (
+        <PrintPortal pageCss={pageCss}>
+          <ThermalReceiptSheet
+            receipt={receipt}
+            profile={profile}
+            prefs={receiptPrefs}
+            cashierName={cashierName}
+            forPrint
+          />
+        </PrintPortal>
+      )}
     </>
   );
 };

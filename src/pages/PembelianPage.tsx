@@ -427,6 +427,7 @@ export const PembelianPage: React.FC<{
   const [invBusy, setInvBusy] = useState(false);
   const [invOverLimitWarning, setInvOverLimitWarning] = useState('');
   const [selesaiPoList, setSelesaiPoList] = useState<OpenPoGroup[]>([]);
+  const [pendingInvPoNo, setPendingInvPoNo] = useState('');
   const [txRows, setTxRows] = useState<Array<Record<string, unknown>>>([]);
   const [detailDoc, setDetailDoc] = useState<GroupedDoc | null>(null);
 
@@ -1155,27 +1156,73 @@ export const PembelianPage: React.FC<{
     [],
   );
 
-  const onSelectInvPo = (noPo: string) => {
-    setInvNoPesanan(noPo);
-    setInvOverLimitWarning('');
-    const po = selesaiPoList.find((x) => x.NoPesanan === noPo);
-    if (po) {
-      setInvSupplierId(po.SupplierID);
-      if (po.items.length) {
-        const first = po.items[0];
-        const staged = invCartQtyByProd.get(first.ProdukID) || 0;
-        const remAfterCart = Math.max(0, first.remainingQty - staged);
-        setInvLineProdId(first.ProdukID);
-        setInvLineQty(String(remAfterCart > 0 ? remAfterCart : first.remainingQty));
-        setInvLinePrice(String(first.HargaBeli));
+  const onSelectInvPo = useCallback(
+    (noPo: string) => {
+      setInvNoPesanan(noPo);
+      setInvOverLimitWarning('');
+      const po = selesaiPoList.find((x) => x.NoPesanan === noPo);
+      if (po) {
+        setInvSupplierId(po.SupplierID);
+        if (po.items.length) {
+          const first = po.items[0];
+          const staged = invCartQtyByProd.get(first.ProdukID) || 0;
+          const remAfterCart = Math.max(0, first.remainingQty - staged);
+          setInvLineProdId(first.ProdukID);
+          setInvLineQty(String(remAfterCart > 0 ? remAfterCart : first.remainingQty));
+          setInvLinePrice(String(first.HargaBeli));
+        } else {
+          setInvLineProdId('');
+          setInvLineQty('1');
+        }
       } else {
         setInvLineProdId('');
         setInvLineQty('1');
       }
-    } else {
-      setInvLineProdId('');
-      setInvLineQty('1');
+    },
+    [invCartQtyByProd, selesaiPoList],
+  );
+
+  useEffect(() => {
+    if (mode !== 'pembelian' || !pendingInvPoNo || loading) return;
+    const match = selesaiPoList.find((x) => x.NoPesanan === pendingInvPoNo);
+    if (match) {
+      onSelectInvPo(pendingInvPoNo);
+      setPendingInvPoNo('');
     }
+  }, [mode, pendingInvPoNo, loading, selesaiPoList, onSelectInvPo]);
+
+  const jumpToPurchaseFromPo = useCallback(
+    (noPo: string) => {
+      setPendingInvPoNo(noPo);
+      setActivePage('pembelian');
+    },
+    [setActivePage],
+  );
+
+  const getExpiryBadge = (raw: string): {label: string; className: string} | null => {
+    const clean = String(raw || '').trim();
+    if (!clean) return null;
+    const d = new Date(clean.includes('T') ? clean : `${clean}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return null;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diffDays = Math.ceil((d.getTime() - today.getTime()) / 86400000);
+    if (diffDays < 0) {
+      return {
+        label: 'ED Lewat',
+        className: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+      };
+    }
+    if (diffDays <= 90) {
+      return {
+        label: `${diffDays} hr lagi`,
+        className: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+      };
+    }
+    return {
+      label: 'ED Aman',
+      className: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300',
+    };
   };
 
   const addInvoiceItemToCart = () => {
@@ -2099,7 +2146,99 @@ export const PembelianPage: React.FC<{
                 </select>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="space-y-2.5 md:hidden">
+                {loading ? (
+                  <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                    Memuat daftar PO...
+                  </div>
+                ) : groupedPos.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                    Belum ada pesanan pembelian.
+                  </div>
+                ) : (
+                  groupedPos.map((po) => (
+                    <div
+                      key={po.NoPesanan}
+                      onClick={() => setDetailPo(po)}
+                      className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/30"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-mono text-xs font-bold text-cyan-700 dark:text-cyan-400">
+                            {po.NoPesanan}
+                          </div>
+                          <div className="mt-0.5 truncate text-xs font-semibold text-slate-900 dark:text-white">
+                            {po.SupplierNama}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                            po.Status === 'DIBATALKAN'
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              : po.Status === 'DIPESAN'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {po.Status}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                        <span className="font-mono">{formatDateID(po.Tanggal)}</span>
+                        <span>{po.items.length} item</span>
+                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                          {formatRupiah(po.Total)}
+                        </span>
+                      </div>
+                      <div
+                        className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-700/70"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setDetailPo(po)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        >
+                          <Eye className="h-3 w-3" />
+                          <span>Detail</span>
+                        </button>
+                        {po.Status === 'SELESAI' && (
+                          <button
+                            type="button"
+                            onClick={() => jumpToPurchaseFromPo(po.NoPesanan)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white"
+                          >
+                            <PackageCheck className="h-3 w-3" />
+                            <span>Terima & Batch</span>
+                          </button>
+                        )}
+                        {po.Status !== 'DIBATALKAN' && (
+                          <button
+                            type="button"
+                            onClick={() => void handlePrintPo(po.NoPesanan, po.Status)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-cyan-700 px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                          >
+                            <Printer className="h-3 w-3" />
+                            <span>Cetak SP</span>
+                          </button>
+                        )}
+                        {po.Status === 'DIPESAN' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCancelPo(po.NoPesanan)}
+                            className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1.5 text-[11px] font-semibold text-rose-600 dark:border-rose-900"
+                          >
+                            <Ban className="h-3 w-3" />
+                            <span>Batal</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                     <tr>
@@ -2162,6 +2301,17 @@ export const PembelianPage: React.FC<{
                               >
                                 <Eye className="h-3.5 w-3.5" />
                               </button>
+                              {po.Status === 'SELESAI' && (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToPurchaseFromPo(po.NoPesanan)}
+                                  title="Terima Barang & Input Batch"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                >
+                                  <PackageCheck className="h-3 w-3" />
+                                  <span>Terima & Batch</span>
+                                </button>
+                              )}
                               {po.Status !== 'DIBATALKAN' && (
                                 <button
                                   type="button"
@@ -2344,87 +2494,131 @@ export const PembelianPage: React.FC<{
                 </div>
               )}
 
-              <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-800/20">
+                <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Input Item Obat, Nomor Batch & Tanggal Expired
+                </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
-                  <select
-                    value={invLineProdId}
-                    onChange={(e) => {
-                      const pid = e.target.value;
-                      setInvOverLimitWarning('');
-                      setInvLineProdId(pid);
-                      if (selectedSelesaiPo) {
-                        const poItem = selectedSelesaiPo.items.find((it) => it.ProdukID === pid);
-                        if (poItem) {
-                          const staged = invCartQtyByProd.get(pid) || 0;
-                          const remAfterCart = Math.max(0, poItem.remainingQty - staged);
-                          setInvLineQty(String(remAfterCart > 0 ? remAfterCart : poItem.remainingQty));
-                          setInvLinePrice(String(poItem.HargaBeli || 0));
-                          return;
-                        }
-                      }
-                      const p = productById.get(pid);
-                      if (p) setInvLinePrice(String(p.HargaBeli || 0));
-                    }}
-                    className="lg:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                  >
-                    <option value="">
-                      {selectedSelesaiPo
-                        ? 'Pilih Produk Belum Diposting dari PO...'
-                        : 'Pilih Produk...'}
-                    </option>
-                    {selectedSelesaiPo
-                      ? selectedSelesaiPo.items.map((it) => (
-                          <option key={it.ProdukID} value={it.ProdukID}>
-                            {it.NamaProduk} ({it.KodeProduk}) — Sisa belum diposting:{' '}
-                            {it.remainingQty}
-                          </option>
-                        ))
-                      : (data?.master?.produk || []).map((p) => (
-                          <option key={String(p.ID)} value={String(p.ID)}>
-                            {p.NamaProduk} ({p.KodeProduk})
-                          </option>
-                        ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={invLineBatch}
-                    onChange={(e) => setInvLineBatch(e.target.value)}
-                    placeholder="No. Batch (wajib)"
-                    className="rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                  <input
-                    type="date"
-                    value={invLineExp}
-                    onChange={(e) => setInvLineExp(e.target.value)}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                  <input
-                    type="text"
-                    value={invLineLoc}
-                    onChange={(e) => setInvLineLoc(e.target.value)}
-                    placeholder="Lokasi Rak / Kotak"
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                  <div className="flex gap-1.5">
-                    <input
-                      type="number"
-                      min={1}
-                      value={invLineQty}
+                  <div className="lg:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Produk Obat *
+                    </label>
+                    <select
+                      value={invLineProdId}
                       onChange={(e) => {
+                        const pid = e.target.value;
                         setInvOverLimitWarning('');
-                        setInvLineQty(e.target.value);
+                        setInvLineProdId(pid);
+                        if (selectedSelesaiPo) {
+                          const poItem = selectedSelesaiPo.items.find((it) => it.ProdukID === pid);
+                          if (poItem) {
+                            const staged = invCartQtyByProd.get(pid) || 0;
+                            const remAfterCart = Math.max(0, poItem.remainingQty - staged);
+                            setInvLineQty(String(remAfterCart > 0 ? remAfterCart : poItem.remainingQty));
+                            setInvLinePrice(String(poItem.HargaBeli || 0));
+                            return;
+                          }
+                        }
+                        const p = productById.get(pid);
+                        if (p) setInvLinePrice(String(p.HargaBeli || 0));
                       }}
-                      placeholder="Qty"
-                      className="w-20 rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
-                    />
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    >
+                      <option value="">
+                        {selectedSelesaiPo
+                          ? 'Pilih Produk Belum Diposting dari PO...'
+                          : 'Pilih Produk...'}
+                      </option>
+                      {selectedSelesaiPo
+                        ? selectedSelesaiPo.items.map((it) => (
+                            <option key={it.ProdukID} value={it.ProdukID}>
+                              {it.NamaProduk} ({it.KodeProduk}) — Sisa belum diposting:{' '}
+                              {it.remainingQty}
+                            </option>
+                          ))
+                        : (data?.master?.produk || []).map((p) => (
+                            <option key={String(p.ID)} value={String(p.ID)}>
+                              {p.NamaProduk} ({p.KodeProduk})
+                            </option>
+                          ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      No. Batch *
+                    </label>
                     <input
-                      type="number"
-                      min={0}
-                      value={invLinePrice}
-                      onChange={(e) => setInvLinePrice(e.target.value)}
-                      placeholder="Harga"
-                      className="min-w-0 flex-1 rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                      type="text"
+                      value={invLineBatch}
+                      onChange={(e) => setInvLineBatch(e.target.value)}
+                      placeholder="Contoh: B2604A"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
                     />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between gap-1">
+                      <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        Tgl. Expired *
+                      </label>
+                      {(() => {
+                        const badge = getExpiryBadge(invLineExp);
+                        if (!badge) return null;
+                        return (
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badge.className}`}>
+                            {badge.label}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                    <input
+                      type="date"
+                      value={invLineExp}
+                      onChange={(e) => setInvLineExp(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Lokasi Rak / Kotak *
+                    </label>
+                    <input
+                      type="text"
+                      value={invLineLoc}
+                      onChange={(e) => setInvLineLoc(e.target.value)}
+                      placeholder="Contoh: Rak A-1"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 sm:flex">
+                    <div className="sm:w-20">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        Qty *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={invLineQty}
+                        onChange={(e) => {
+                          setInvOverLimitWarning('');
+                          setInvLineQty(e.target.value);
+                        }}
+                        placeholder="Qty"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
+                    <div className="min-w-0 sm:flex-1">
+                      <label className="mb-1 block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        Harga Beli
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={invLinePrice}
+                        onChange={(e) => setInvLinePrice(e.target.value)}
+                        placeholder="Harga"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </div>
                   </div>
                 </div>
                 {selectedSelesaiPo && invLineProdId && (() => {
@@ -2486,51 +2680,114 @@ export const PembelianPage: React.FC<{
               </div>
 
               {invCart.length > 0 && (
-                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
-                      <tr>
-                        <th className="px-3 py-2 font-semibold">Produk</th>
-                        <th className="px-3 py-2 font-semibold">Batch / Exp</th>
-                        <th className="px-3 py-2 font-semibold">Lokasi</th>
-                        <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                        <th className="px-3 py-2 text-right font-semibold">Harga Beli</th>
-                        <th className="px-3 py-2 text-right font-semibold">Subtotal</th>
-                        <th className="px-3 py-2 text-right font-semibold">Hapus</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {invCart.map((it, idx) => (
-                        <tr key={idx}>
-                          <td className="px-3 py-2 font-semibold">{it.NamaProduk}</td>
-                          <td className="px-3 py-2 font-mono">
-                            {it.NoBatch} · {formatDateID(it.Expired)}
-                          </td>
-                          <td className="px-3 py-2">{it.LokasiDetail}</td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums">{it.Qty}</td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums">
-                            {formatRupiah(it.HargaBeli)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono font-bold tabular-nums">
-                            {formatRupiah(it.Qty * it.HargaBeli)}
-                          </td>
-                          <td className="px-3 py-2 text-right">
+                <>
+                  <div className="space-y-2 md:hidden">
+                    {invCart.map((it, idx) => {
+                      const badge = getExpiryBadge(it.Expired);
+                      return (
+                        <div
+                          key={idx}
+                          className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/30"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                                {it.NamaProduk}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                                <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold dark:bg-slate-700">
+                                  Batch: {it.NoBatch}
+                                </span>
+                                <span>ED: {formatDateID(it.Expired)}</span>
+                                {badge && (
+                                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badge.className}`}>
+                                    {badge.label}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                             <button
                               type="button"
                               onClick={() => {
                                 setInvOverLimitWarning('');
                                 setInvCart((prev) => prev.filter((_, i) => i !== idx));
                               }}
-                              className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
+                              aria-label="Hapus item"
+                              className="shrink-0 rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                          </td>
+                          </div>
+                          <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                            <span>Rak: {it.LokasiDetail}</span>
+                            <span className="font-mono">
+                              {it.Qty} × {formatRupiah(it.HargaBeli)}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-cyan-700 dark:text-cyan-400">
+                              {formatRupiah(it.Qty * it.HargaBeli)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Produk</th>
+                          <th className="px-3 py-2 font-semibold">Batch / Exp</th>
+                          <th className="px-3 py-2 font-semibold">Lokasi</th>
+                          <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                          <th className="px-3 py-2 text-right font-semibold">Harga Beli</th>
+                          <th className="px-3 py-2 text-right font-semibold">Subtotal</th>
+                          <th className="px-3 py-2 text-right font-semibold">Hapus</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {invCart.map((it, idx) => {
+                          const badge = getExpiryBadge(it.Expired);
+                          return (
+                            <tr key={idx}>
+                              <td className="px-3 py-2 font-semibold">{it.NamaProduk}</td>
+                              <td className="px-3 py-2 font-mono">
+                                <span>
+                                  {it.NoBatch} · {formatDateID(it.Expired)}
+                                </span>
+                                {badge && (
+                                  <span className={`ml-1.5 inline-block rounded px-1.5 py-0.5 font-sans text-[10px] font-bold ${badge.className}`}>
+                                    {badge.label}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2">{it.LokasiDetail}</td>
+                              <td className="px-3 py-2 text-right font-mono tabular-nums">{it.Qty}</td>
+                              <td className="px-3 py-2 text-right font-mono tabular-nums">
+                                {formatRupiah(it.HargaBeli)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono font-bold tabular-nums">
+                                {formatRupiah(it.Qty * it.HargaBeli)}
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInvOverLimitWarning('');
+                                    setInvCart((prev) => prev.filter((_, i) => i !== idx));
+                                  }}
+                                  className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </form>
           </section>
@@ -2539,7 +2796,68 @@ export const PembelianPage: React.FC<{
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Riwayat Faktur Pembelian
             </h3>
-            <div className="mt-3 overflow-x-auto">
+
+            <div className="mt-3 space-y-2.5 md:hidden">
+              {loading ? (
+                <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                  Memuat riwayat faktur...
+                </div>
+              ) : groupedTxDocs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                  Belum ada faktur pembelian.
+                </div>
+              ) : (
+                groupedTxDocs.map((doc) => (
+                  <div
+                    key={doc.docNo}
+                    onClick={() => setDetailDoc(doc)}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/30"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-mono text-xs font-bold text-cyan-700 dark:text-cyan-400">
+                          {doc.docNo}
+                        </div>
+                        <div className="mt-0.5 truncate text-xs font-semibold text-slate-900 dark:text-white">
+                          {doc.supplier}
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white">
+                        {formatRupiah(doc.total)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                      <span className="font-mono">{formatDateID(doc.tanggal)}</span>
+                      <span className="font-mono">PO: {doc.refNo}</span>
+                      <span>{doc.items.length} batch/item</span>
+                    </div>
+                    <div
+                      className="mt-2.5 flex items-center gap-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-700/70"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setDetailDoc(doc)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        <Eye className="h-3 w-3" />
+                        <span>Detail & Batch</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openPurchaseReturnFromInvoice(doc.docNo)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Retur</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="mt-3 hidden overflow-x-auto md:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
                   <tr>

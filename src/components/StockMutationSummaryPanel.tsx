@@ -7,8 +7,10 @@ import {
   FileDown,
   RefreshCw,
   Search,
+  X,
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
+import {AnimatedDataSheet} from './AnimatedSheet';
 import {apotekApi} from '../services/apotekApi';
 import {
   exportRowsToCsv,
@@ -278,6 +280,8 @@ export const StockMutationSummaryPanel: React.FC<{
   const [summary, setSummary] = useState<StockMutationSummaryResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState('');
+  const [detailProduct, setDetailProduct] = useState<StockMutationProductBucket | null>(null);
+  const [detailEntry, setDetailEntry] = useState<Record<string, unknown> | null>(null);
   const [viewSection, setViewSection] = useState<'products' | 'daily' | 'feed'>('products');
   const inFlightRef = useRef(false);
 
@@ -647,44 +651,79 @@ export const StockMutationSummaryPanel: React.FC<{
 
       {/* Breakdown per Jenis Transaksi */}
       {summary && summary.byType.length > 0 && (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              <tr>
-                <th className="px-3 py-2 font-semibold">Jenis Transaksi</th>
-                <th className="px-3 py-2 text-right font-semibold">Baris Mutasi</th>
-                <th className="px-3 py-2 text-right font-semibold">Masuk (+)</th>
-                <th className="px-3 py-2 text-right font-semibold">Keluar (-)</th>
-                <th className="px-3 py-2 text-right font-semibold">Netto</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {summary.byType.map((t) => (
-                <tr key={t.jenis} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">
+        <>
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 md:hidden">
+            {summary.byType.map((t) => (
+              <div
+                key={t.jenis}
+                className="rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-800/30"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
                     {t.label}
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                    {formatNumberID(t.txCount)}
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-emerald-600">
+                  </span>
+                  <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                    {formatNumberID(t.txCount)} baris
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums">
+                  <span className="font-semibold text-emerald-600">
                     {t.qtyMasuk > 0 ? `+${formatNumberID(t.qtyMasuk)}` : '0'}
-                  </td>
-                  <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-rose-600">
+                  </span>
+                  <span className="font-semibold text-rose-600">
                     {t.qtyKeluar > 0 ? `-${formatNumberID(t.qtyKeluar)}` : '0'}
-                  </td>
-                  <td
-                    className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
+                  </span>
+                  <span
+                    className={`font-bold ${
                       t.netQty > 0 ? 'text-emerald-600' : t.netQty < 0 ? 'text-rose-600' : 'text-slate-600'
                     }`}
                   >
-                    {t.netQty > 0 ? `+${formatNumberID(t.netQty)}` : formatNumberID(t.netQty)}
-                  </td>
+                    Netto {t.netQty > 0 ? `+${formatNumberID(t.netQty)}` : formatNumberID(t.netQty)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Jenis Transaksi</th>
+                  <th className="px-3 py-2 text-right font-semibold">Baris Mutasi</th>
+                  <th className="px-3 py-2 text-right font-semibold">Masuk (+)</th>
+                  <th className="px-3 py-2 text-right font-semibold">Keluar (-)</th>
+                  <th className="px-3 py-2 text-right font-semibold">Netto</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {summary.byType.map((t) => (
+                  <tr key={t.jenis} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="px-3 py-2 font-semibold text-slate-900 dark:text-slate-100">
+                      {t.label}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                      {formatNumberID(t.txCount)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-emerald-600">
+                      {t.qtyMasuk > 0 ? `+${formatNumberID(t.qtyMasuk)}` : '0'}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-rose-600">
+                      {t.qtyKeluar > 0 ? `-${formatNumberID(t.qtyKeluar)}` : '0'}
+                    </td>
+                    <td
+                      className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
+                        t.netQty > 0 ? 'text-emerald-600' : t.netQty < 0 ? 'text-rose-600' : 'text-slate-600'
+                      }`}
+                    >
+                      {t.netQty > 0 ? `+${formatNumberID(t.netQty)}` : formatNumberID(t.netQty)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       {/* Detail View Switcher */}
@@ -737,7 +776,54 @@ export const StockMutationSummaryPanel: React.FC<{
           Menyusun ringkasan mutasi stok...
         </div>
       ) : viewSection === 'products' ? (
-        <div className="mt-3 max-h-[26rem] overflow-auto rounded-xl border border-slate-200 dark:border-slate-800">
+        <>
+          <div className="mt-3 space-y-2 md:hidden">
+            {filteredProducts.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                Belum ada mutasi stok tercatat pada periode ini.
+              </div>
+            ) : (
+              filteredProducts.map((p) => (
+                <div
+                  key={p.ProdukID}
+                  onClick={() => setDetailProduct(p)}
+                  className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/30"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                        {p.NamaProduk}
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                        {p.KodeProduk || '-'}
+                        {p.LokasiRak ? ` · Rak ${p.LokasiRak}` : ''}
+                        {p.Satuan ? ` · ${p.Satuan}` : ''}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-lg bg-slate-200/70 px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-slate-900 dark:bg-slate-700 dark:text-white">
+                      Saldo {formatNumberID(p.saldoAkhir)}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between border-t border-slate-200/80 pt-2 text-[11px] font-mono tabular-nums dark:border-slate-700/70">
+                    <span className="font-semibold text-emerald-600">
+                      +{formatNumberID(p.qtyMasuk)}
+                    </span>
+                    <span className="font-semibold text-rose-600">
+                      -{formatNumberID(p.qtyKeluar)}
+                    </span>
+                    <span
+                      className={`font-bold ${
+                        p.netQty > 0 ? 'text-emerald-600' : p.netQty < 0 ? 'text-rose-600' : 'text-slate-600'
+                      }`}
+                    >
+                      Netto {p.netQty > 0 ? `+${formatNumberID(p.netQty)}` : formatNumberID(p.netQty)}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="mt-3 hidden max-h-[26rem] overflow-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               <tr>
@@ -813,8 +899,69 @@ export const StockMutationSummaryPanel: React.FC<{
             </tbody>
           </table>
         </div>
+        </>
       ) : viewSection === 'daily' ? (
-        <div className="mt-3 max-h-[26rem] overflow-auto rounded-xl border border-slate-200 dark:border-slate-800">
+        <>
+          <div className="mt-3 space-y-2 md:hidden">
+            {!summary || summary.dailySeries.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                Belum ada mutasi harian pada rentang waktu ini.
+              </div>
+            ) : (
+              [...summary.dailySeries].reverse().map((d) => {
+                const inPct = Math.round((d.qtyMasuk / maxDayVolume) * 100);
+                const outPct = Math.round((d.qtyKeluar / maxDayVolume) * 100);
+                const isCurrentDay = periodMode === 'daily' && d.date === dayDate;
+                return (
+                  <div
+                    key={d.date}
+                    onClick={() => {
+                      setDayDate(d.date);
+                      setPeriodMode('daily');
+                    }}
+                    className={`cursor-pointer rounded-xl border p-3 active:scale-[0.99] ${
+                      isCurrentDay
+                        ? 'border-cyan-400 bg-cyan-50/70 dark:border-cyan-700 dark:bg-cyan-950/30'
+                        : 'border-slate-200 bg-slate-50/40 dark:border-slate-800 dark:bg-slate-800/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        {formatDateID(d.date)}
+                      </span>
+                      <span className="text-[11px] text-slate-500 tabular-nums">
+                        {formatNumberID(d.txCount)} transaksi
+                      </span>
+                    </div>
+                    <div className="mt-2 space-y-1">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-slate-700">
+                        <div className="h-full bg-emerald-500" style={{width: `${Math.min(100, inPct)}%`}} />
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-slate-700">
+                        <div className="h-full bg-rose-500" style={{width: `${Math.min(100, outPct)}%`}} />
+                      </div>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-[11px] font-mono tabular-nums">
+                      <span className="font-semibold text-emerald-600">
+                        +{formatNumberID(d.qtyMasuk)}
+                      </span>
+                      <span className="font-semibold text-rose-600">
+                        -{formatNumberID(d.qtyKeluar)}
+                      </span>
+                      <span
+                        className={`font-bold ${
+                          d.netQty > 0 ? 'text-emerald-600' : d.netQty < 0 ? 'text-rose-600' : 'text-slate-600'
+                        }`}
+                      >
+                        Netto {d.netQty > 0 ? `+${formatNumberID(d.netQty)}` : formatNumberID(d.netQty)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div className="mt-3 hidden max-h-[26rem] overflow-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               <tr>
@@ -892,8 +1039,60 @@ export const StockMutationSummaryPanel: React.FC<{
             </tbody>
           </table>
         </div>
+        </>
       ) : (
-        <div className="mt-3 max-h-[26rem] overflow-auto rounded-xl border border-slate-200 dark:border-slate-800">
+        <>
+          <div className="mt-3 space-y-2 md:hidden">
+            {!summary || summary.recentEntries.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                Belum ada aktivitas mutasi pada periode ini.
+              </div>
+            ) : (
+              summary.recentEntries.map((row, idx) => {
+                const masuk = Number(row.QtyMasuk || 0);
+                const keluar = Number(row.QtyKeluar || 0);
+                return (
+                  <div
+                    key={String(row.ID || idx)}
+                    onClick={() => setDetailEntry(row)}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/30"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                          {String(row.NamaProduk || '-')}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
+                          <span className="font-mono">
+                            {formatDateID(row.Tanggal)}
+                            {row.Waktu ? ` · ${String(row.Waktu).slice(0, 5)}` : ''}
+                          </span>
+                          <span>·</span>
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">
+                            {String(row.Jenis || '-')}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-lg bg-slate-200/70 px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-900 dark:bg-slate-700 dark:text-white">
+                        Saldo {Number(row.Saldo || 0)}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between border-t border-slate-200/80 pt-2 text-[11px] font-mono tabular-nums dark:border-slate-700/70">
+                      <span className="truncate text-slate-500">
+                        Batch: {String(row.NoBatch || '-')}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-2 font-bold">
+                        {masuk > 0 && <span className="text-emerald-600">+{masuk}</span>}
+                        {keluar > 0 && <span className="text-rose-600">-{keluar}</span>}
+                        {masuk === 0 && keluar === 0 && <span className="text-slate-400">0</span>}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div className="mt-3 hidden max-h-[26rem] overflow-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               <tr>
@@ -947,7 +1146,238 @@ export const StockMutationSummaryPanel: React.FC<{
             </tbody>
           </table>
         </div>
+        </>
       )}
+
+      <AnimatedDataSheet data={detailProduct}>
+        {(prod, anim) => (
+          <div
+            onClick={() => setDetailProduct(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="flex justify-center pt-2 sm:hidden">
+                <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+              </div>
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+                <div className="min-w-0 pr-2">
+                  <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                    {prod.NamaProduk}
+                  </h3>
+                  <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                    {prod.KodeProduk || '-'}
+                    {prod.LokasiRak ? ` · Rak ${prod.LokasiRak}` : ''}
+                    {prod.Satuan ? ` · ${prod.Satuan}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailProduct(null)}
+                  aria-label="Tutup detail mutasi produk"
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="sheet-scroll-body space-y-3 overflow-y-auto p-5 text-xs">
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 dark:border-emerald-900 dark:bg-emerald-950/30">
+                    <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      Masuk
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
+                      +{formatNumberID(prod.qtyMasuk)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-2.5 dark:border-rose-900 dark:bg-rose-950/30">
+                    <div className="text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                      Keluar
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-extrabold text-rose-700 tabular-nums dark:text-rose-300">
+                      -{formatNumberID(prod.qtyKeluar)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-800/60">
+                    <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                      Saldo Akhir
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-extrabold text-slate-900 tabular-nums dark:text-white">
+                      {formatNumberID(prod.saldoAkhir)}
+                    </div>
+                  </div>
+                </div>
+                <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                  <div className="flex justify-between gap-3 px-3 py-2.5">
+                    <dt className="text-slate-500">Pembelian</dt>
+                    <dd className="font-mono font-semibold text-emerald-600 tabular-nums">
+                      {prod.pembelianQty > 0 ? `+${formatNumberID(prod.pembelianQty)}` : '0'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3 px-3 py-2.5">
+                    <dt className="text-slate-500">Penjualan</dt>
+                    <dd className="font-mono font-semibold text-rose-600 tabular-nums">
+                      {prod.penjualanQty > 0 ? `-${formatNumberID(prod.penjualanQty)}` : '0'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3 px-3 py-2.5">
+                    <dt className="text-slate-500">Selisih Opname</dt>
+                    <dd className="font-mono font-semibold text-slate-900 tabular-nums dark:text-white">
+                      {prod.opnameNetQty > 0
+                        ? `+${formatNumberID(prod.opnameNetQty)}`
+                        : formatNumberID(prod.opnameNetQty)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3 px-3 py-2.5">
+                    <dt className="text-slate-500">Perubahan Netto</dt>
+                    <dd
+                      className={`font-mono font-bold tabular-nums ${
+                        prod.netQty > 0
+                          ? 'text-emerald-600'
+                          : prod.netQty < 0
+                            ? 'text-rose-600'
+                            : 'text-slate-600'
+                      }`}
+                    >
+                      {prod.netQty > 0 ? `+${formatNumberID(prod.netQty)}` : formatNumberID(prod.netQty)}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+              <div className="flex gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setDetailProduct(null)}
+                  className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Tutup
+                </button>
+                {onSelectProductForCard && summary && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pid = prod.ProdukID;
+                      const from = summary.periodFrom;
+                      const to = summary.periodTo;
+                      setDetailProduct(null);
+                      onSelectProductForCard(pid, from, to);
+                    }}
+                    className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Lihat Kartu Stok
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </AnimatedDataSheet>
+
+      <AnimatedDataSheet data={detailEntry}>
+        {(row, anim) => {
+          const masuk = Number(row.QtyMasuk || 0);
+          const keluar = Number(row.QtyKeluar || 0);
+          return (
+            <div
+              onClick={() => setDetailEntry(null)}
+              className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`${anim.panelClass} flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}
+              >
+                <div className="flex justify-center pt-2 sm:hidden">
+                  <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+                </div>
+                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+                  <div className="min-w-0 pr-2">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Detail Aktivitas Mutasi
+                    </h3>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                      {formatDateID(row.Tanggal)}
+                      {row.Waktu ? ` · ${String(row.Waktu).slice(0, 5)}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailEntry(null)}
+                    aria-label="Tutup detail aktivitas"
+                    className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="sheet-scroll-body space-y-3 overflow-y-auto p-5 text-xs">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                    <div className="text-[11px] text-slate-500">Obat</div>
+                    <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
+                      {String(row.NamaProduk || '-')}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 dark:border-emerald-900 dark:bg-emerald-950/30">
+                      <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        Masuk
+                      </div>
+                      <div className="mt-0.5 font-mono text-sm font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
+                        +{masuk}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-2.5 dark:border-rose-900 dark:bg-rose-950/30">
+                      <div className="text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                        Keluar
+                      </div>
+                      <div className="mt-0.5 font-mono text-sm font-extrabold text-rose-700 tabular-nums dark:text-rose-300">
+                        -{keluar}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-800/60">
+                      <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                        Saldo
+                      </div>
+                      <div className="mt-0.5 font-mono text-sm font-extrabold text-slate-900 tabular-nums dark:text-white">
+                        {Number(row.Saldo || 0)}
+                      </div>
+                    </div>
+                  </div>
+                  <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                    <div className="flex justify-between gap-3 px-3 py-2.5">
+                      <dt className="text-slate-500">Jenis</dt>
+                      <dd className="font-semibold text-slate-900 dark:text-white">
+                        {String(row.Jenis || '-')}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3 px-3 py-2.5">
+                      <dt className="text-slate-500">No. Batch</dt>
+                      <dd className="font-mono font-semibold text-slate-900 dark:text-white">
+                        {String(row.NoBatch || '-')}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3 px-3 py-2.5">
+                      <dt className="text-slate-500">Referensi</dt>
+                      <dd className="font-mono text-slate-900 dark:text-white">
+                        {String(row.Ref || '-')}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+                <div className="border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setDetailEntry(null)}
+                    className="min-h-[42px] w-full rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }}
+      </AnimatedDataSheet>
     </section>
   );
 };

@@ -127,6 +127,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   const [locSaving, setLocSaving] = useState(false);
   const [selectedBatches, setSelectedBatches] = useState<Record<string, StockBatch>>({});
   const [labelModalSeeds, setLabelModalSeeds] = useState<LabelPrintSeed[] | null>(null);
+  const [detailBatch, setDetailBatch] = useState<StockBatch | null>(null);
 
   // Quick Opname from Stock modal
   const [quickOpModal, setQuickOpModal] = useState<{
@@ -154,7 +155,31 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   const [ksServerTotalPages, setKsServerTotalPages] = useState(1);
   const [ksPagedMode, setKsPagedMode] = useState(false);
   const [ksExporting, setKsExporting] = useState(false);
+  const [detailMutation, setDetailMutation] = useState<Record<string, unknown> | null>(null);
   const ksPageSize = 50;
+
+  const getExpiryBadge = (raw: unknown): {label: string; className: string} | null => {
+    const clean = String(raw || '').trim();
+    if (!clean) return null;
+    const d = new Date(clean.includes('T') ? clean : `${clean.slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return null;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diffDays = Math.ceil((d.getTime() - today.getTime()) / 86400000);
+    if (diffDays < 0) {
+      return {
+        label: 'ED Lewat',
+        className: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+      };
+    }
+    if (diffDays <= 90) {
+      return {
+        label: `${diffDays} hr`,
+        className: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300',
+      };
+    }
+    return null;
+  };
 
   useEffect(() => {
     if (stokTab === 'control' && !canControlTab) {
@@ -640,7 +665,64 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-4 space-y-2.5 md:hidden">
+          {ksLoading ? (
+            <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+              Memuat mutasi stok...
+            </div>
+          ) : ksSlice.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+              Tidak ada riwayat mutasi untuk filter ini.
+            </div>
+          ) : (
+            ksSlice.map((row, idx) => {
+              const masuk = Number(row.QtyMasuk ?? row.Masuk ?? 0);
+              const keluar = Number(row.QtyKeluar ?? row.Keluar ?? 0);
+              const saldo = Number(row.Saldo || 0);
+              return (
+                <div
+                  key={idx}
+                  onClick={() => setDetailMutation(row)}
+                  className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/30"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                        {String(row.NamaProduk || '-')}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono">{formatDateID(row.Tanggal)}</span>
+                        <span>·</span>
+                        <span className="truncate font-semibold text-slate-700 dark:text-slate-200">
+                          {String(row.Jenis || row.Keterangan || '-')}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-lg bg-slate-200/70 px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-slate-900 dark:bg-slate-700 dark:text-white">
+                      Saldo {saldo}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between border-t border-slate-200/80 pt-2 text-[11px] tabular-nums dark:border-slate-700/70">
+                    <span className="truncate font-mono text-slate-500 dark:text-slate-400">
+                      Batch: {String(row.NoBatch || '-')}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-2 font-mono font-bold">
+                      {masuk > 0 && (
+                        <span className="text-emerald-600 dark:text-emerald-400">+{masuk}</span>
+                      )}
+                      {keluar > 0 && (
+                        <span className="text-rose-600 dark:text-rose-400">-{keluar}</span>
+                      )}
+                      {masuk === 0 && keluar === 0 && <span className="text-slate-400">0</span>}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="mt-4 hidden overflow-x-auto md:block">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
               <tr>
@@ -729,6 +811,118 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         </div>
       </section>
         )}
+
+        <AnimatedDataSheet data={detailMutation}>
+          {(mut, anim) => {
+            const masuk = Number(mut.QtyMasuk ?? mut.Masuk ?? 0);
+            const keluar = Number(mut.QtyKeluar ?? mut.Keluar ?? 0);
+            const saldo = Number(mut.Saldo || 0);
+            return (
+              <div
+                onClick={() => setDetailMutation(null)}
+                className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className={`${anim.panelClass} flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}
+                >
+                  <div className="flex justify-center pt-2 sm:hidden">
+                    <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+                  </div>
+                  <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+                    <div className="min-w-0 pr-2">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Detail Mutasi Kartu Stok
+                      </h3>
+                      <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                        {formatDateID(mut.Tanggal)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailMutation(null)}
+                      aria-label="Tutup detail mutasi"
+                      className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="sheet-scroll-body space-y-3 overflow-y-auto p-5 text-xs">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                      <div className="text-[11px] text-slate-500">Produk Obat</div>
+                      <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
+                        {String(mut.NamaProduk || '-')}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 dark:border-emerald-900 dark:bg-emerald-950/30">
+                        <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          Masuk
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
+                          +{masuk}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-2.5 dark:border-rose-900 dark:bg-rose-950/30">
+                        <div className="text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                          Keluar
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-extrabold text-rose-700 tabular-nums dark:text-rose-300">
+                          -{keluar}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-800/60">
+                        <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                          Saldo Akhir
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-extrabold text-slate-900 tabular-nums dark:text-white">
+                          {saldo}
+                        </div>
+                      </div>
+                    </div>
+                    <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                      <div className="flex justify-between gap-3 px-3 py-2.5">
+                        <dt className="text-slate-500">Jenis Mutasi</dt>
+                        <dd className="text-right font-semibold text-slate-900 dark:text-white">
+                          {String(mut.Jenis || mut.Keterangan || '-')}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-3 px-3 py-2.5">
+                        <dt className="text-slate-500">No. Batch</dt>
+                        <dd className="font-mono font-semibold text-slate-900 dark:text-white">
+                          {String(mut.NoBatch || '-')}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-3 px-3 py-2.5">
+                        <dt className="text-slate-500">Referensi</dt>
+                        <dd className="font-mono text-slate-900 dark:text-white">
+                          {String(mut.Ref || '-')}
+                        </dd>
+                      </div>
+                      {mut.Keterangan && mut.Jenis && String(mut.Keterangan) !== String(mut.Jenis) ? (
+                        <div className="px-3 py-2.5">
+                          <dt className="text-slate-500">Keterangan</dt>
+                          <dd className="mt-0.5 text-slate-800 dark:text-slate-200">
+                            {String(mut.Keterangan)}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                  </div>
+                  <div className="border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setDetailMutation(null)}
+                      className="min-h-[42px] w-full rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          }}
+        </AnimatedDataSheet>
       </div>
     );
   }
@@ -1002,7 +1196,104 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </button>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-4 space-y-2.5 md:hidden">
+          {loading ? (
+            <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+              Memuat data batch persediaan...
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+              Tidak ada batch persediaan yang cocok.
+            </div>
+          ) : (
+            rows.map((row, idx) => {
+              const rowSelectKey = String(row.ID || `${row.ProdukID}|${row.NoBatch || idx}`);
+              const isRowSelected = Boolean(selectedBatches[rowSelectKey]);
+              const expBadge = getExpiryBadge(row.Expired);
+              return (
+                <div
+                  key={rowSelectKey}
+                  onClick={() => setDetailBatch(row)}
+                  className={`cursor-pointer rounded-xl border p-3 transition-colors active:scale-[0.99] ${
+                    isRowSelected
+                      ? 'border-cyan-400 bg-cyan-50/50 dark:border-cyan-700 dark:bg-cyan-950/30'
+                      : 'border-slate-200 bg-slate-50/40 dark:border-slate-800 dark:bg-slate-800/30'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      aria-label={`Pilih batch ${row.NamaProduk} ${row.NoBatch || ''}`}
+                      checked={isRowSelected}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setSelectedBatches((prev) => {
+                          const next = {...prev};
+                          if (checked) next[rowSelectKey] = row;
+                          else delete next[rowSelectKey];
+                          return next;
+                        });
+                      }}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                            {row.NamaProduk}
+                          </div>
+                          <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                            {row.KodeProduk} · {row.Kategori || '-'}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            row.StatusStok === 'NEGATIF'
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              : row.StatusStok === 'KOSONG'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          }`}
+                        >
+                          {row.StatusStok}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                        <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                          Batch: {row.NoBatch || '-'}
+                        </span>
+                        <span className="text-slate-600 dark:text-slate-300">
+                          ED: {formatDateID(row.Expired)}
+                        </span>
+                        {expBadge && (
+                          <span className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-bold ${expBadge.className}`}>
+                            {expBadge.label}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-2 flex items-center justify-between border-t border-slate-200/80 pt-2 text-[11px] tabular-nums dark:border-slate-700/70">
+                        <span className="truncate text-slate-500 dark:text-slate-400">
+                          {[row.LokasiRak, row.LokasiDetail].filter(Boolean).join(', ') || 'Rak -'}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-2 font-mono">
+                          <span className="font-bold text-slate-900 dark:text-white">
+                            {row.Qty} {row.Satuan || ''}
+                          </span>
+                          <span className="text-cyan-700 dark:text-cyan-400">
+                            {formatRupiah(Number(row.Qty || 0) * Number(row.HargaBeli || 0))}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="mt-4 hidden overflow-x-auto md:block">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
               <tr>
@@ -1405,6 +1696,190 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </form>
         </div>
         )}
+      </AnimatedDataSheet>
+
+      <AnimatedDataSheet data={detailBatch}>
+        {(batch, anim) => {
+          const expBadge = getExpiryBadge(batch.Expired);
+          const batchValue = Number(batch.Qty || 0) * Number(batch.HargaBeli || 0);
+          return (
+            <div
+              onClick={() => setDetailBatch(null)}
+              className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`${anim.panelClass} flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900`}
+              >
+                <div className="flex justify-center pt-2 sm:hidden">
+                  <div className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+                </div>
+                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+                  <div className="min-w-0 pr-2">
+                    <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                      {batch.NamaProduk}
+                    </h3>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
+                      {batch.KodeProduk} · {batch.Kategori || '-'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailBatch(null)}
+                    aria-label="Tutup detail batch"
+                    className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="sheet-scroll-body space-y-3 overflow-y-auto p-5 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                      <div className="text-[10px] font-semibold text-slate-500">Sisa Stok Batch</div>
+                      <div className="mt-0.5 font-mono text-base font-extrabold text-slate-900 tabular-nums dark:text-white">
+                        {batch.Qty} {batch.Satuan || ''}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                      <div className="text-[10px] font-semibold text-slate-500">Nilai Batch</div>
+                      <div className="mt-0.5 font-mono text-base font-extrabold text-cyan-700 tabular-nums dark:text-cyan-400">
+                        {formatRupiah(batchValue)}
+                      </div>
+                    </div>
+                  </div>
+                  <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <dt className="text-slate-500">No. Batch</dt>
+                      <dd className="font-mono font-bold text-slate-900 dark:text-white">
+                        {batch.NoBatch || '-'}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <dt className="text-slate-500">Kedaluwarsa</dt>
+                      <dd className="flex items-center gap-1.5 font-mono font-semibold text-slate-900 dark:text-white">
+                        <span>{formatDateID(batch.Expired)}</span>
+                        {expBadge && (
+                          <span className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-bold ${expBadge.className}`}>
+                            {expBadge.label}
+                          </span>
+                        )}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <dt className="text-slate-500">Status Stok</dt>
+                      <dd className="font-bold">{batch.StatusStok}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <dt className="text-slate-500">Lokasi Rak</dt>
+                      <dd className="text-right text-slate-800 dark:text-slate-200">
+                        {[batch.LokasiRak, batch.LokasiDetail].filter(Boolean).join(', ') || '-'}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <dt className="text-slate-500">Harga Beli</dt>
+                      <dd className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                        {formatRupiah(Number(batch.HargaBeli || 0))}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const master = opProductsById.get(String(batch.ProdukID));
+                        const batchNo = String(batch.NoBatch || 'DEFAULT').trim();
+                        setDetailBatch(null);
+                        setLabelModalSeeds([
+                          {
+                            key: `${String(batch.ProdukID)}|${batchNo.toUpperCase()}_${String(batch.ID || 0)}`,
+                            ProdukID: String(batch.ProdukID),
+                            KodeProduk: batch.KodeProduk || master?.KodeProduk || '',
+                            Barcode: master?.Barcode || '',
+                            NamaProduk: batch.NamaProduk || master?.NamaProduk || '',
+                            Satuan: batch.Satuan || master?.Satuan || '',
+                            NoBatch: batchNo,
+                            Expired: batch.Expired ? String(batch.Expired).slice(0, 10) : '',
+                            QtyStok: Number(batch.Qty ?? 0),
+                            HargaJual: Number(master?.HargaJual || 0),
+                            LokasiRak: batch.LokasiRak || master?.RakNama || '',
+                            LokasiDetail: batch.LokasiDetail || '',
+                            copies: 1,
+                            source: 'batch',
+                          },
+                        ]);
+                      }}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-cyan-600/40 bg-cyan-50/70 px-3 py-2 text-xs font-bold text-cyan-800 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Cetak Label</span>
+                    </button>
+                    {canBatchActions && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailBatch(null);
+                            setLocModal({
+                              batchId: String(batch.ID),
+                              detail: batch.LokasiDetail || '',
+                            });
+                          }}
+                          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                        >
+                          <MapPin className="h-3.5 w-3.5" />
+                          <span>Atur Lokasi</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailBatch(null);
+                            setQuickOpModal({
+                              ProdukID: String(batch.ProdukID),
+                              NamaProduk: batch.NamaProduk,
+                              NoBatch: batch.NoBatch || 'DEFAULT',
+                              QtySistem: Number(batch.Qty ?? 0),
+                              QtyFisik: String(batch.Qty ?? 0),
+                              Expired: batch.Expired ? String(batch.Expired).slice(0, 10) : '',
+                              Catatan: '',
+                            });
+                          }}
+                          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3 py-2 text-xs font-bold text-white"
+                        >
+                          <ClipboardList className="h-3.5 w-3.5" />
+                          <span>Opname Cepat</span>
+                        </button>
+                        {hasFeature('rencana') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailBatch(null);
+                              setActivePage('rencana');
+                            }}
+                            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50/70 px-3 py-2 text-xs font-bold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300"
+                          >
+                            <ShoppingBag className="h-3.5 w-3.5" />
+                            <span>Buat Rencana</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailBatch(null);
+                            void handleDeactivateProduct(batch);
+                          }}
+                          className="col-span-2 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 dark:border-rose-900 dark:text-rose-400"
+                        >
+                          <PowerOff className="h-3.5 w-3.5" />
+                          <span>Nonaktifkan Produk</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        }}
       </AnimatedDataSheet>
 
       <BatchLabelPrintModal

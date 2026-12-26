@@ -1,6 +1,7 @@
 import React from 'react';
-import {AlertTriangle, X} from 'lucide-react';
+import {AlertTriangle, Calendar, Package, X} from 'lucide-react';
 import {formatDateID, formatRupiah} from '../../services/security';
+import {AnimatedDataSheet} from '../AnimatedSheet';
 
 export interface PoOptionRow {
   ID: string | number;
@@ -76,6 +77,29 @@ interface PurchaseModalsProps {
   setDetailDoc: React.Dispatch<React.SetStateAction<GroupedDoc | null>>;
 }
 
+function getExpiryTone(rawDate: unknown): {label: string; className: string} | null {
+  const s = String(rawDate || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  const target = new Date(`${s}T00:00:00`);
+  if (Number.isNaN(target.getTime())) return null;
+  const diffDays = Math.ceil((target.getTime() - now.getTime()) / 86400000);
+  if (diffDays < 0) {
+    return {
+      label: 'ED Lewat',
+      className: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+    };
+  }
+  if (diffDays <= 90) {
+    return {
+      label: `${diffDays} hr lagi`,
+      className: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+    };
+  }
+  return null;
+}
+
 export const PurchaseModals: React.FC<PurchaseModalsProps> = ({
   mode,
   editPlanModal,
@@ -94,117 +118,120 @@ export const PurchaseModals: React.FC<PurchaseModalsProps> = ({
 }) => {
   return (
     <>
-      {editPlanModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <form
-            onSubmit={onSaveEditedPlanQty}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+      <AnimatedDataSheet data={editPlanModal}>
+        {(planItem, anim) => (
+          <div
+            onClick={() => setEditPlanModal(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold">Ubah Qty Rencana</h3>
-              <button
-                type="button"
-                onClick={() => setEditPlanModal(null)}
-                className="text-slate-400"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2 text-xs text-slate-500">{editPlanModal.nama}</p>
-            <input
-              type="number"
-              min={1}
-              required
-              value={editPlanModal.qty}
-              onChange={(e) => setEditPlanModal({...editPlanModal, qty: e.target.value})}
-              className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-800"
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditPlanModal(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
-              >
-                Simpan Qty
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            <form
+              onSubmit={onSaveEditedPlanQty}
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Ubah Qty Rencana</h3>
+                <button
+                  type="button"
+                  onClick={() => setEditPlanModal(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{planItem.nama}</p>
+              <input
+                type="number"
+                min={1}
+                required
+                value={planItem.qty}
+                onChange={(e) => setEditPlanModal({...planItem, qty: e.target.value})}
+                className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono text-sm sm:py-2 dark:border-slate-700 dark:bg-slate-800"
+              />
+              <div className="mt-4 flex gap-2 sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setEditPlanModal(null)}
+                  className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold sm:min-h-0 sm:flex-none dark:border-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 sm:min-h-0 sm:flex-none"
+                >
+                  Simpan Qty
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </AnimatedDataSheet>
 
-      {editReturnModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <form
-            onSubmit={onSaveEditedPurchaseReturnQty}
-            className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+      <AnimatedDataSheet data={editReturnModal}>
+        {(retState, anim) => (
+          <div
+            onClick={() => {
+              if (!editReturnBusy) setEditReturnModal(null);
+            }}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
           >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Edit Qty Retur Pembelian · {editReturnModal.docNo}
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Supplier: <strong>{editReturnModal.supplier}</strong> · Faktur:{' '}
-                  <strong className="font-mono">{editReturnModal.refNo}</strong> · Tanggal:{' '}
-                  <strong>{formatDateID(editReturnModal.tanggal)}</strong>
-                </p>
+            <form
+              onSubmit={onSaveEditedPurchaseReturnQty}
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Edit Qty Retur · {retState.docNo}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {retState.supplier} · Faktur <span className="font-mono">{retState.refNo}</span> ·{' '}
+                    {formatDateID(retState.tanggal)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditReturnModal(null)}
+                  aria-label="Tutup modal edit retur"
+                  className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setEditReturnModal(null)}
-                aria-label="Tutup modal edit retur"
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            {editReturnError && (
-              <div
-                role="alert"
-                className="mt-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
-              >
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
-                <div className="flex-1 leading-relaxed">{editReturnError}</div>
-              </div>
-            )}
+              <div className="sheet-scroll-body flex-1 overflow-y-auto px-4 py-3 sm:px-5">
+                {editReturnError && (
+                  <div
+                    role="alert"
+                    className="mb-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                    <div className="flex-1 leading-relaxed">{editReturnError}</div>
+                  </div>
+                )}
 
-            <div className="mt-3 max-h-72 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  <tr>
-                    <th className="py-2 pr-2 font-semibold">Produk / Batch</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty Awal</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty Baru</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
-                    <th className="py-2 text-right font-semibold">Subtotal Baru</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {editReturnModal.items.map((item, idx) => {
+                {/* Mobile Cards */}
+                <div className="space-y-2.5 md:hidden">
+                  {retState.items.map((item, idx) => {
                     const qtyVal = Number(item.qty || 0);
                     const sub = (Number.isFinite(qtyVal) ? qtyVal : 0) * item.hargaBeli;
                     return (
-                      <tr key={`${item.id || item.produkId}_${item.noBatch}_${idx}`}>
-                        <td className="py-2.5 pr-2">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {item.namaProduk}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                            Batch: {item.noBatch}
-                            {item.maxQty !== null ? ` · Maks: ${item.maxQty}` : ''}
-                          </div>
-                        </td>
-                        <td className="py-2.5 pr-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                          {item.oldQty}
-                        </td>
-                        <td className="py-2.5 pr-2 text-right">
+                      <div
+                        key={`m_${item.id || item.produkId}_${item.noBatch}_${idx}`}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                      >
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {item.namaProduk}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          Batch: {item.noBatch} · Awal: {item.oldQty}
+                          {item.maxQty !== null ? ` · Maks: ${item.maxQty}` : ''}
+                        </div>
+                        <div className="mt-2.5 flex items-center justify-between gap-2">
                           <input
                             type="number"
                             min={1}
@@ -227,150 +254,373 @@ export const PurchaseModals: React.FC<PurchaseModalsProps> = ({
                               );
                             }}
                             aria-label={`Qty baru ${item.namaProduk} batch ${item.noBatch}`}
-                            className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                            className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-right font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
                           />
-                        </td>
-                        <td className="py-2.5 pr-2 text-right font-mono tabular-nums">
-                          {formatRupiah(item.hargaBeli)}
-                        </td>
-                        <td className="py-2.5 text-right font-mono font-bold tabular-nums">
-                          {formatRupiah(sub)}
-                        </td>
-                      </tr>
+                          <div className="text-right">
+                            <div className="text-[10px] text-slate-500">{formatRupiah(item.hargaBeli)}</div>
+                            <div className="font-mono font-bold text-slate-900 tabular-nums dark:text-white">
+                              {formatRupiah(sub)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
-              <div className="text-xs text-slate-600 tabular-nums dark:text-slate-300">
-                Total Retur Baru:{' '}
-                <strong className="font-mono text-cyan-700 dark:text-cyan-400">
-                  {formatRupiah(
-                    editReturnModal.items.reduce(
-                      (sum, item) => sum + Number(item.qty || 0) * item.hargaBeli,
-                      0,
-                    ),
-                  )}
-                </strong>
+                {/* Desktop Table */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <tr>
+                        <th className="py-2 pr-2 font-semibold">Produk / Batch</th>
+                        <th className="py-2 pr-2 text-right font-semibold">Qty Awal</th>
+                        <th className="py-2 pr-2 text-right font-semibold">Qty Baru</th>
+                        <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
+                        <th className="py-2 text-right font-semibold">Subtotal Baru</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {retState.items.map((item, idx) => {
+                        const qtyVal = Number(item.qty || 0);
+                        const sub = (Number.isFinite(qtyVal) ? qtyVal : 0) * item.hargaBeli;
+                        return (
+                          <tr key={`${item.id || item.produkId}_${item.noBatch}_${idx}`}>
+                            <td className="py-2.5 pr-2">
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {item.namaProduk}
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                Batch: {item.noBatch}
+                                {item.maxQty !== null ? ` · Maks: ${item.maxQty}` : ''}
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-2 text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                              {item.oldQty}
+                            </td>
+                            <td className="py-2.5 pr-2 text-right">
+                              <input
+                                type="number"
+                                min={1}
+                                max={item.maxQty ?? undefined}
+                                step={1}
+                                required
+                                value={item.qty}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setEditReturnError('');
+                                  setEditReturnModal((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          items: prev.items.map((row, i) =>
+                                            i === idx ? {...row, qty: val} : row,
+                                          ),
+                                        }
+                                      : null,
+                                  );
+                                }}
+                                aria-label={`Qty baru ${item.namaProduk} batch ${item.noBatch}`}
+                                className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-right font-mono text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </td>
+                            <td className="py-2.5 pr-2 text-right font-mono tabular-nums">
+                              {formatRupiah(item.hargaBeli)}
+                            </td>
+                            <td className="py-2.5 text-right font-mono font-bold tabular-nums">
+                              {formatRupiah(sub)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800">
+                <div className="text-xs text-slate-600 tabular-nums dark:text-slate-300">
+                  Total Baru:{' '}
+                  <strong className="font-mono text-cyan-700 dark:text-cyan-400">
+                    {formatRupiah(
+                      retState.items.reduce(
+                        (sum, item) => sum + Number(item.qty || 0) * item.hargaBeli,
+                        0,
+                      ),
+                    )}
+                  </strong>
+                </div>
+                <div className="flex w-full items-center gap-2 sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setEditReturnModal(null)}
+                    disabled={editReturnBusy}
+                    className="min-h-[42px] flex-1 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={editReturnBusy}
+                    className="min-h-[42px] flex-1 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-0 sm:flex-none"
+                  >
+                    {editReturnBusy ? 'Menyimpan...' : 'Simpan Qty'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        )}
+      </AnimatedDataSheet>
+
+      <AnimatedDataSheet data={detailPo}>
+        {(po, anim) => (
+          <div
+            onClick={() => setDetailPo(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Detail Surat Pesanan ${po.NoPesanan}`}
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[85vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                    Surat Pesanan · {po.Status}
+                  </div>
+                  <h3 className="mt-0.5 font-mono text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+                    {po.NoPesanan}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {po.SupplierNama} · {formatDateID(po.Tanggal)}
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setEditReturnModal(null)}
-                  disabled={editReturnBusy}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  onClick={() => setDetailPo(null)}
+                  className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
-                  Batal
+                  <X className="h-4 w-4" />
                 </button>
+              </div>
+
+              <div className="sheet-scroll-body flex-1 overflow-y-auto px-4 py-3 sm:px-5">
+                {/* Mobile Cards */}
+                <div className="space-y-2 md:hidden">
+                  {po.items.map((it, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                    >
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        {it.NamaProduk}
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono tabular-nums">
+                          {it.Qty} × {formatRupiah(it.HargaBeli)}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-slate-900 tabular-nums dark:text-white">
+                          {formatRupiah(Number(it.Qty) * Number(it.HargaBeli))}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Table */}
+                <table className="hidden w-full text-left text-xs md:table">
+                  <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-2 font-semibold">Produk</th>
+                      <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                      <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
+                      <th className="py-2 text-right font-semibold">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {po.items.map((it, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 pr-2 font-semibold">{it.NamaProduk}</td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums">{it.Qty}</td>
+                        <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                          {formatRupiah(it.HargaBeli)}
+                        </td>
+                        <td className="py-2 text-right font-mono font-bold tabular-nums">
+                          {formatRupiah(Number(it.Qty) * Number(it.HargaBeli))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {po.items.length} item · Estimasi{' '}
+                  <strong className="font-mono text-slate-900 dark:text-white">
+                    {formatRupiah(po.Total)}
+                  </strong>
+                </span>
                 <button
-                  type="submit"
-                  disabled={editReturnBusy}
-                  className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                  type="button"
+                  onClick={() => setDetailPo(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
                 >
-                  {editReturnBusy ? 'Menyimpan...' : 'Simpan Perubahan Qty'}
+                  Tutup
                 </button>
               </div>
             </div>
-          </form>
-        </div>
-      )}
+          </div>
+        )}
+      </AnimatedDataSheet>
 
-      {detailPo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <h3 className="text-sm font-bold">Detail Surat Pesanan · {detailPo.NoPesanan}</h3>
-              <button type="button" onClick={() => setDetailPo(null)} className="text-slate-400">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3 text-xs text-slate-500">
-              Supplier: <strong>{detailPo.SupplierNama}</strong> · Tanggal:{' '}
-              <strong>{formatDateID(detailPo.Tanggal)}</strong> · Status:{' '}
-              <strong>{detailPo.Status}</strong>
-            </div>
-            <div className="mt-3 max-h-64 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-2 font-semibold">Produk</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
-                    <th className="py-2 text-right font-semibold">Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {detailPo.items.map((it, idx) => (
-                    <tr key={idx}>
-                      <td className="py-2 pr-2 font-semibold">{it.NamaProduk}</td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">{it.Qty}</td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                        {formatRupiah(it.HargaBeli)}
-                      </td>
-                      <td className="py-2 text-right font-mono font-bold tabular-nums">
-                        {formatRupiah(Number(it.Qty) * Number(it.HargaBeli))}
-                      </td>
+      <AnimatedDataSheet data={detailDoc}>
+        {(doc, anim) => (
+          <div
+            onClick={() => setDetailDoc(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Detail ${mode === 'pembelian' ? 'Faktur Pembelian' : 'Retur Pembelian'} ${doc.docNo}`}
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[86vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 pt-3 pb-3 sm:px-5 sm:pt-4 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-wide text-cyan-700 dark:text-cyan-400">
+                    {mode === 'pembelian' ? 'Faktur Pembelian' : 'Retur Pembelian'}
+                  </div>
+                  <h3 className="mt-0.5 font-mono text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+                    {doc.docNo}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {doc.supplier} · {formatDateID(doc.tanggal)} · Ref{' '}
+                    <span className="font-mono">{doc.refNo}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailDoc(null)}
+                  className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="sheet-scroll-body flex-1 overflow-y-auto px-4 py-3 sm:px-5">
+                {/* Mobile Cards with Batch & Expired */}
+                <div className="space-y-2 md:hidden">
+                  {doc.items.map((it, idx) => {
+                    const edTone = getExpiryTone(it.Expired);
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                      >
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {String(it.NamaProduk || '-')}
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                          <span className="inline-flex items-center gap-1">
+                            <Package className="h-3 w-3 text-slate-400" />
+                            {String(it.NoBatch || '-')}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="h-3 w-3 text-slate-400" />
+                            ED: {it.Expired ? formatDateID(it.Expired) : '-'}
+                          </span>
+                          {edTone && (
+                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${edTone.className}`}>
+                              {edTone.label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            {Number(it.Qty || 0)} × {formatRupiah(it.HargaBeli || 0)}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-slate-900 tabular-nums dark:text-white">
+                            {formatRupiah(it.Total ?? Number(it.Qty || 0) * Number(it.HargaBeli || 0))}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table with Batch & Expired */}
+                <table className="hidden w-full text-left text-xs md:table">
+                  <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-2 font-semibold">Produk</th>
+                      <th className="py-2 pr-2 font-semibold">Batch</th>
+                      <th className="py-2 pr-2 font-semibold">Tgl. Expired</th>
+                      <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                      <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
+                      <th className="py-2 text-right font-semibold">Total</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {doc.items.map((it, idx) => {
+                      const edTone = getExpiryTone(it.Expired);
+                      return (
+                        <tr key={idx}>
+                          <td className="py-2 pr-2 font-semibold">{String(it.NamaProduk || '-')}</td>
+                          <td className="py-2 pr-2 font-mono">{String(it.NoBatch || '-')}</td>
+                          <td className="py-2 pr-2 font-mono">
+                            <span>{it.Expired ? formatDateID(it.Expired) : '-'}</span>
+                            {edTone && (
+                              <span
+                                className={`ml-1.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold ${edTone.className}`}
+                              >
+                                {edTone.label}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                            {Number(it.Qty || 0)}
+                          </td>
+                          <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                            {formatRupiah(it.HargaBeli || 0)}
+                          </td>
+                          <td className="py-2 text-right font-mono font-bold tabular-nums">
+                            {formatRupiah(
+                              it.Total ?? Number(it.Qty || 0) * Number(it.HargaBeli || 0),
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 dark:border-slate-800">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {doc.items.length} item batch · Total{' '}
+                  <strong className="font-mono text-slate-900 dark:text-white">
+                    {formatRupiah(doc.total)}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDetailDoc(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Tutup
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {detailDoc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <h3 className="text-sm font-bold">
-                Detail {mode === 'pembelian' ? 'Faktur Pembelian' : 'Retur Pembelian'} ·{' '}
-                {detailDoc.docNo}
-              </h3>
-              <button type="button" onClick={() => setDetailDoc(null)} className="text-slate-400">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3 text-xs text-slate-500">
-              Supplier: <strong>{detailDoc.supplier}</strong> · Tanggal:{' '}
-              <strong>{formatDateID(detailDoc.tanggal)}</strong> · Ref:{' '}
-              <strong className="font-mono">{detailDoc.refNo}</strong>
-            </div>
-            <div className="mt-3 max-h-64 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-2 font-semibold">Produk</th>
-                    <th className="py-2 pr-2 font-semibold">Batch</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Harga Beli</th>
-                    <th className="py-2 text-right font-semibold">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {detailDoc.items.map((it, idx) => (
-                    <tr key={idx}>
-                      <td className="py-2 pr-2 font-semibold">{String(it.NamaProduk)}</td>
-                      <td className="py-2 pr-2 font-mono">{String(it.NoBatch || '-')}</td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                        {Number(it.Qty || 0)}
-                      </td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                        {formatRupiah(it.HargaBeli || 0)}
-                      </td>
-                      <td className="py-2 text-right font-mono font-bold tabular-nums">
-                        {formatRupiah(it.Total ?? Number(it.Qty || 0) * Number(it.HargaBeli || 0))}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+        )}
+      </AnimatedDataSheet>
     </>
   );
 };
