@@ -18,6 +18,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {AnimatedDataSheet} from '../components/AnimatedSheet';
 
 const InventoryControlPanel = lazy(() =>
   import('../components/InventoryControlPanel').then((m) => ({
@@ -437,6 +438,7 @@ export const PembelianPage: React.FC<{
   const [retPrice, setRetPrice] = useState('0');
   const [retAlasan, setRetAlasan] = useState('');
   const [retCart, setRetCart] = useState<PurchaseReturnCartRow[]>([]);
+  const [retCartActionIdx, setRetCartActionIdx] = useState<number | null>(null);
   const [retBusy, setRetBusy] = useState(false);
   const [editReturnModal, setEditReturnModal] = useState<EditReturnModalState | null>(null);
   const [editReturnBusy, setEditReturnBusy] = useState(false);
@@ -3263,44 +3265,85 @@ export const PembelianPage: React.FC<{
               </div>
 
               {retCart.length > 0 && (
-                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
-                      <tr>
-                        <th className="px-3 py-2 font-semibold">Produk</th>
-                        <th className="px-3 py-2 font-semibold">Batch</th>
-                        <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                        <th className="px-3 py-2 text-right font-semibold">Harga</th>
-                        <th className="px-3 py-2 font-semibold">Alasan</th>
-                        <th className="px-3 py-2 text-right font-semibold">Hapus</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {retCart.map((it, idx) => (
-                        <tr key={idx}>
-                          <td className="px-3 py-2 font-semibold">{it.NamaProduk}</td>
-                          <td className="px-3 py-2 font-mono">{it.NoBatch}</td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums">
-                            {it.Qty} / {it.SisaBatch}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums">
-                            {formatRupiah(it.HargaBeli)}
-                          </td>
-                          <td className="px-3 py-2 text-slate-500">{it.Alasan}</td>
-                          <td className="px-3 py-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))}
-                              className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
+                <>
+                  {/* Mobile cards */}
+                  <div className="space-y-2 md:hidden">
+                    {retCart.map((it, idx) => (
+                      <div
+                        key={`m-rc-${idx}`}
+                        onClick={() => setRetCartActionIdx(idx)}
+                        className="flex cursor-pointer items-start justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-bold text-slate-900 dark:text-white">
+                            {it.NamaProduk}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                            <span>Batch {it.NoBatch}</span>
+                            <span>· Qty {it.Qty}/{it.SisaBatch}</span>
+                            <span>· {formatRupiah(it.HargaBeli)}</span>
+                          </div>
+                          {it.Alasan && (
+                            <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              Alasan: {it.Alasan}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Aksi untuk ${it.NamaProduk}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRetCartActionIdx(idx);
+                          }}
+                          className="inline-flex h-8 shrink-0 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        >
+                          Aksi
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop table */}
+                  <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-500 dark:bg-slate-800">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Produk</th>
+                          <th className="px-3 py-2 font-semibold">Batch</th>
+                          <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                          <th className="px-3 py-2 text-right font-semibold">Harga</th>
+                          <th className="px-3 py-2 font-semibold">Alasan</th>
+                          <th className="px-3 py-2 text-right font-semibold">Hapus</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {retCart.map((it, idx) => (
+                          <tr key={idx}>
+                            <td className="px-3 py-2 font-semibold">{it.NamaProduk}</td>
+                            <td className="px-3 py-2 font-mono">{it.NoBatch}</td>
+                            <td className="px-3 py-2 text-right font-mono tabular-nums">
+                              {it.Qty} / {it.SisaBatch}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono tabular-nums">
+                              {formatRupiah(it.HargaBeli)}
+                            </td>
+                            <td className="px-3 py-2 text-slate-500">{it.Alasan}</td>
+                            <td className="px-3 py-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setRetCart((prev) => prev.filter((_, i) => i !== idx))}
+                                className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </form>
           </section>
@@ -3504,6 +3547,58 @@ export const PembelianPage: React.FC<{
         onEditReturn={openEditReturnModal}
         onPrintReturn={(docNo) => void handlePrintPurchaseReturn(docNo)}
       />
+
+      <AnimatedDataSheet
+        data={
+          retCartActionIdx !== null && retCart[retCartActionIdx]
+            ? {idx: retCartActionIdx, item: retCart[retCartActionIdx]}
+            : null
+        }
+      >
+        {({idx, item}, anim) => (
+          <div
+            onClick={() => setRetCartActionIdx(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+                <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                  {item.NamaProduk}
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                  Batch {item.NoBatch} · Qty {item.Qty}/{item.SisaBatch} · {formatRupiah(item.HargaBeli)}
+                </div>
+              </div>
+              <div className="space-y-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRetCart((prev) => prev.filter((_, i) => i !== idx));
+                    setRetCartActionIdx(null);
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  <span>Hapus dari Daftar Retur</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRetCartActionIdx(null)}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-300 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </AnimatedDataSheet>
 
       {Boolean(poPrintData || retPrintData) && (
         <Suspense fallback={null}>

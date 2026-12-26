@@ -1,6 +1,7 @@
 import React from 'react';
 import {ChevronDown, ChevronUp, Eye, Printer, RefreshCw, Tag, X} from 'lucide-react';
 import {formatDateID, formatRupiah} from '../../services/security';
+import {AnimatedDataSheet} from '../AnimatedSheet';
 import type {SaleReceipt} from '../../types/apotek';
 
 export interface RecentSaleGroup {
@@ -220,92 +221,131 @@ export const KasirRecentSalesSection: React.FC<{
         )}
       </section>
 
-      {detailGroup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Detail Transaksi Kasir · {detailGroup.NoStruk}
-              </h3>
-              <button
-                type="button"
-                onClick={() => onSelectDetail(null)}
-                className="rounded-lg p-1 text-slate-400"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-3 text-xs text-slate-500">
-              Tanggal: <strong>{formatDateID(detailGroup.Tanggal)}</strong> · Pelanggan:{' '}
-              <strong>{detailGroup.Customer}</strong> · Pembayaran:{' '}
-              <strong>{detailGroup.MetodePembayaran}</strong>
-            </div>
-            <div className="mt-3 max-h-72 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2 pr-2 font-semibold">Produk</th>
-                    <th className="py-2 pr-2 text-right font-semibold">Qty</th>
-                    <th className="py-2 pr-2 font-semibold">No. Batch</th>
-                    <th className="py-2 pr-2 font-semibold">Kadaluarsa</th>
-                    <th className="py-2 pr-2 font-semibold">Lokasi</th>
-                    <th className="py-2 text-right font-semibold">Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {detailGroup.items.map((x, idx) => (
-                    <tr key={idx}>
-                      <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
-                      <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                        {Number(x.Qty || 0)}
-                      </td>
-                      <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
-                      <td className="py-2 pr-2 font-mono">{formatDateID(x.Expired)}</td>
-                      <td className="py-2 pr-2">{String(x.LokasiDetail || '-')}</td>
-                      <td className="py-2 text-right font-mono font-bold tabular-nums">
-                        {formatRupiah(x.Subtotal || 0)}
-                      </td>
-                    </tr>
+      <AnimatedDataSheet data={detailGroup}>
+        {(group, anim) => (
+          <div
+            onClick={() => onSelectDetail(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-slate-800">
+                <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                  Detail Transaksi Kasir · {group.NoStruk}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onSelectDetail(null)}
+                  aria-label="Tutup detail"
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="sheet-scroll-body flex-1 overflow-y-auto px-4 py-3 sm:px-5 sm:py-4">
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Tanggal: <strong className="text-slate-800 dark:text-slate-200">{formatDateID(group.Tanggal)}</strong> · Pelanggan:{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">{group.Customer}</strong> · Pembayaran:{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">{group.MetodePembayaran}</strong>
+                </div>
+
+                {/* Mobile item cards */}
+                <div className="mt-3 space-y-2 md:hidden">
+                  {group.items.map((x, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/30"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {String(x.NamaProduk)}
+                        </span>
+                        <span className="shrink-0 font-mono font-bold text-slate-900 tabular-nums dark:text-white">
+                          {formatRupiah(x.Subtotal || 0)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                        <span>Qty: {Number(x.Qty || 0)}</span>
+                        <span>· Batch: {String(x.NoBatch || '-')}</span>
+                        <span>· Exp: {formatDateID(x.Expired)}</span>
+                        <span>· {String(x.LokasiDetail || '-')}</span>
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => onSelectDetail(null)}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
-              >
-                Tutup
-              </button>
-              {canEtiket && (
+                </div>
+
+                {/* Desktop table */}
+                <div className="mt-3 hidden max-h-72 overflow-y-auto md:block">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                      <tr>
+                        <th className="py-2 pr-2 font-semibold">Produk</th>
+                        <th className="py-2 pr-2 text-right font-semibold">Qty</th>
+                        <th className="py-2 pr-2 font-semibold">No. Batch</th>
+                        <th className="py-2 pr-2 font-semibold">Kadaluarsa</th>
+                        <th className="py-2 pr-2 font-semibold">Lokasi</th>
+                        <th className="py-2 text-right font-semibold">Subtotal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {group.items.map((x, idx) => (
+                        <tr key={idx}>
+                          <td className="py-2 pr-2 font-medium">{String(x.NamaProduk)}</td>
+                          <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                            {Number(x.Qty || 0)}
+                          </td>
+                          <td className="py-2 pr-2 font-mono">{String(x.NoBatch || '-')}</td>
+                          <td className="py-2 pr-2 font-mono">{formatDateID(x.Expired)}</td>
+                          <td className="py-2 pr-2">{String(x.LokasiDetail || '-')}</td>
+                          <td className="py-2 text-right font-mono font-bold tabular-nums">
+                            {formatRupiah(x.Subtotal || 0)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:flex-wrap sm:justify-end sm:px-5 dark:border-slate-800 dark:bg-slate-800/40">
+                <button
+                  type="button"
+                  onClick={() => onSelectDetail(null)}
+                  className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 sm:min-h-0 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  Tutup
+                </button>
+                {canEtiket && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rec = buildRecentSaleReceipt(group);
+                      onSelectDetail(null);
+                      onPrintEtiket(rec);
+                    }}
+                    className="min-h-[42px] rounded-xl border border-cyan-600/40 bg-cyan-50 px-4 py-2 text-xs font-bold text-cyan-800 sm:min-h-0 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+                  >
+                    Cetak Etiket Obat
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
-                    const rec = buildRecentSaleReceipt(detailGroup);
+                    const rec = buildRecentSaleReceipt(group);
                     onSelectDetail(null);
-                    onPrintEtiket(rec);
+                    onPrintReceipt(rec);
                   }}
-                  className="rounded-xl border border-cyan-600/40 bg-cyan-50 px-4 py-2 text-xs font-bold text-cyan-800 dark:border-cyan-700 dark:bg-cyan-950/40 dark:text-cyan-200"
+                  className="min-h-[42px] rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white sm:min-h-0"
                 >
-                  Cetak Etiket Obat
+                  Cetak Ulang Struk
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  const rec = buildRecentSaleReceipt(detailGroup);
-                  onSelectDetail(null);
-                  onPrintReceipt(rec);
-                }}
-                className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white"
-              >
-                Cetak Ulang Struk
-              </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatedDataSheet>
     </>
   );
 };

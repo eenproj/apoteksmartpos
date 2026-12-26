@@ -3,6 +3,7 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   Calculator,
+  ChevronRight,
   Clock,
   FileCheck2,
   History,
@@ -16,6 +17,7 @@ import {apotekApi} from '../../services/apotekApi';
 import {formatDateID, formatRupiah} from '../../services/security';
 import {resolveReceiptAddress} from '../../services/thermalPrinter';
 import type {ApotekProfile, CashierShiftMovement, CashierShiftRecord} from '../../types/apotek';
+import {AnimatedDataSheet} from '../AnimatedSheet';
 import {PrintPortal} from '../PrintPortal';
 
 const DENOMINATIONS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500];
@@ -233,6 +235,7 @@ export const KasirShiftModal: React.FC<{
 
   // History & Handover print state
   const [history, setHistory] = useState<CashierShiftRecord[]>([]);
+  const [actionShift, setActionShift] = useState<CashierShiftRecord | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [handoverShift, setHandoverShift] = useState<CashierShiftRecord | null>(null);
 
@@ -951,7 +954,90 @@ export const KasirShiftModal: React.FC<{
                   </button>
                 </div>
 
-                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                {/* Mobile cards */}
+                <div className="space-y-2 md:hidden">
+                  {historyLoading && history.length === 0 ? (
+                    <div className="rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
+                      Memuat riwayat shift...
+                    </div>
+                  ) : history.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+                      Belum ada riwayat shift kasir tercatat.
+                    </div>
+                  ) : (
+                    history.map((s) => (
+                      <div
+                        key={`m-sh-${s.id}`}
+                        onClick={() => setActionShift(s)}
+                        className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 text-xs active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                              {s.noShift}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                              {s.kasirNama || s.username}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Aksi shift ${s.noShift}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActionShift(s);
+                            }}
+                            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            <span>Aksi</span>
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="mt-1.5 font-mono text-[10px] text-slate-500">
+                          Buka: {s.waktuBuka} · Tutup: {s.waktuTutup || 'Masih Aktif'}
+                        </div>
+                        <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-200/80 pt-2 tabular-nums dark:border-slate-700/70">
+                          <div>
+                            <div className="text-[10px] text-slate-500">Omzet</div>
+                            <div className="font-mono font-semibold text-slate-900 dark:text-white">
+                              {formatRupiah(s.totalPenjualan)}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[10px] text-slate-500">Kas Fisik</div>
+                            <div className="font-mono text-slate-800 dark:text-slate-200">
+                              {s.kasFisik !== null ? formatRupiah(s.kasFisik) : '-'}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[10px] text-slate-500">Selisih</div>
+                            <div className="font-mono font-bold">
+                              {s.selisihKas === null ? (
+                                '-'
+                              ) : (
+                                <span
+                                  className={
+                                    s.selisihKas === 0
+                                      ? 'text-emerald-600'
+                                      : s.selisihKas > 0
+                                        ? 'text-amber-600'
+                                        : 'text-rose-600'
+                                  }
+                                >
+                                  {s.selisihKas > 0 ? '+' : ''}
+                                  {formatRupiah(s.selisihKas)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Desktop table */}
+                <div className="hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
                   <table className="w-full text-left text-xs tabular-nums">
                     <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
                       <tr>
@@ -1058,6 +1144,89 @@ export const KasirShiftModal: React.FC<{
           </div>
         </div>
       </div>
+
+      <AnimatedDataSheet data={actionShift}>
+        {(s, anim) => (
+          <div
+            onClick={() => setActionShift(null)}
+            className={`${anim.backdropClass} fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`${anim.panelClass} w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
+            >
+              <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+              <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+                <div className="min-w-0">
+                  <div className="truncate font-mono text-sm font-bold text-cyan-700 dark:text-cyan-400">
+                    {s.noShift}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-slate-600 dark:text-slate-300">
+                    {s.kasirNama || s.username}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActionShift(null)}
+                  aria-label="Tutup aksi"
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                <div className="mb-3 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] tabular-nums dark:border-slate-800 dark:bg-slate-800/40">
+                  <div>
+                    <div className="text-[10px] text-slate-500">Omzet</div>
+                    <div className="font-mono font-bold text-slate-900 dark:text-white">
+                      {formatRupiah(s.totalPenjualan)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-slate-500">Kas Fisik</div>
+                    <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      {s.kasFisik !== null ? formatRupiah(s.kasFisik) : '-'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500">Buka</div>
+                    <div className="font-mono text-slate-700 dark:text-slate-300">{s.waktuBuka}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-slate-500">Tutup</div>
+                    <div className="font-mono text-slate-700 dark:text-slate-300">
+                      {s.waktuTutup || 'Masih Aktif'}
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionShift(null);
+                      setHandoverShift(s);
+                      setTab('handover');
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 text-xs font-bold text-white hover:bg-cyan-800"
+                  >
+                    <Printer className="h-4 w-4" />
+                    <span>Lihat &amp; Cetak Berita Acara</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActionShift(null)}
+                    className="min-h-[42px] w-full rounded-xl border border-slate-300 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </AnimatedDataSheet>
 
       {!suppressPrintPortal && tab === 'handover' && handoverShift && (
         <PrintPortal pageCss="@page { size: A4 portrait; margin: 12mm; }">

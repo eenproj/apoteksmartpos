@@ -4,6 +4,7 @@ import {
   ArrowUpDown,
   Calculator,
   CheckCircle2,
+  ChevronRight,
   FileDown,
   RefreshCw,
   Search,
@@ -146,6 +147,7 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
 
   const [policyModal, setPolicyModal] = useState<ProductPolicyEdit | null>(null);
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [actionItem, setActionItem] = useState<InventoryControlItem | null>(null);
 
   const loadAnalysis = useCallback(
     async (opts?: {forceRefresh?: boolean; configOverride?: InventoryControlConfig}) => {
@@ -1095,7 +1097,148 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
             </button>
           </div>
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <>
+          {/* Mobile cards + bottom sheet action drawer */}
+          <div className="mt-3 space-y-2.5 md:hidden">
+            {loading ? (
+              Array.from({length: 4}).map((_, idx) => (
+                <div
+                  key={`m-skel-${idx}`}
+                  className="h-24 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800"
+                />
+              ))
+            ) : pagedItems.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                <p>Tidak ada produk yang sesuai dengan filter saat ini.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                    setAbcFilter('ALL');
+                  }}
+                  className="mt-2 font-semibold text-cyan-700 underline underline-offset-2 dark:text-cyan-400"
+                >
+                  Reset Semua Filter
+                </button>
+              </div>
+            ) : (
+              pagedItems.map((item) => {
+                const abcTone =
+                  item.kelasABC === 'A'
+                    ? 'text-cyan-700 dark:text-cyan-400'
+                    : item.kelasABC === 'B'
+                      ? 'text-slate-700 dark:text-slate-300'
+                      : 'text-slate-500 dark:text-slate-400';
+                const statusTone =
+                  item.stockStatus === 'KRITIS'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : item.stockStatus === 'PERLU_ORDER'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : item.stockStatus === 'OVERSTOCK'
+                        ? 'text-indigo-600 dark:text-indigo-400'
+                        : 'text-emerald-600 dark:text-emerald-400';
+                const statusLabel =
+                  item.stockStatus === 'KRITIS'
+                    ? 'Kritis'
+                    : item.stockStatus === 'PERLU_ORDER'
+                      ? 'Perlu Order'
+                      : item.stockStatus === 'OVERSTOCK'
+                        ? 'Overstock'
+                        : 'Aman';
+                return (
+                  <div
+                    key={`m-inv-${item.ProdukID}`}
+                    onClick={() => setActionItem(item)}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/40 p-3 active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30 dark:active:bg-slate-800/60"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`Pilih ${item.NamaProduk}`}
+                        checked={Boolean(selectedIds[item.ProdukID])}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          setSelectedIds((prev) => ({
+                            ...prev,
+                            [item.ProdukID]: e.target.checked,
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                              {item.NamaProduk}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              <span className="font-mono">{item.KodeProduk}</span>
+                              <span>·</span>
+                              <span className={`font-bold ${abcTone}`}>ABC {item.kelasABC}</span>
+                              <span>·</span>
+                              <span className={`font-bold ${statusTone}`}>{statusLabel}</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Aksi untuk ${item.NamaProduk}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActionItem(item);
+                            }}
+                            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            <span>Aksi</span>
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-slate-200/80 pt-2 text-[11px] tabular-nums dark:border-slate-700/70">
+                          <div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Stok Efektif
+                            </div>
+                            <div className="font-mono font-bold text-slate-900 dark:text-white">
+                              {formatNumberID(item.effectiveStock)} {item.Satuan || ''}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Saran Order
+                            </div>
+                            <div className="font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                              {item.suggestedOrderQty > 0
+                                ? `+${formatNumberID(item.suggestedOrderQty)} ${item.Satuan || ''}`
+                                : '—'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              ROP · Safety · Max
+                            </div>
+                            <div className="font-mono text-slate-700 dark:text-slate-300">
+                              {formatNumberID(item.effectiveROP)} · {formatNumberID(item.effectiveSafetyStock)} · {formatNumberID(item.effectiveMaxStock)}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Cover / Pakai
+                            </div>
+                            <div className="font-mono text-slate-700 dark:text-slate-300">
+                              {item.daysOfCover !== null ? `±${item.daysOfCover} hr` : '-'} · {item.avgDailyUsage.toFixed(1)}/hr
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="mt-3 hidden overflow-x-auto md:block">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 <tr>
@@ -1355,6 +1498,7 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {/* Pagination */}
@@ -1724,6 +1868,153 @@ export const InventoryControlPanel: React.FC<InventoryControlPanelProps> = ({
           </form>
         </div>
         )}
+      </AnimatedDataSheet>
+
+      {/* Bottom sheet action drawer for inventory control rows on mobile */}
+      <AnimatedDataSheet data={actionItem}>
+        {(item, anim) => {
+          const statusLabel =
+            item.stockStatus === 'KRITIS'
+              ? 'Kritis'
+              : item.stockStatus === 'PERLU_ORDER'
+                ? 'Perlu Order'
+                : item.stockStatus === 'OVERSTOCK'
+                  ? 'Overstock'
+                  : 'Aman';
+          return (
+            <div
+              onClick={() => setActionItem(null)}
+              className={`${anim.backdropClass} fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4`}
+              role="dialog"
+              aria-modal="true"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`${anim.panelClass} w-full max-w-sm rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
+              >
+                <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+                <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                      {item.NamaProduk}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {item.KodeProduk} · Kelas {item.kelasABC} · {statusLabel}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActionItem(null)}
+                    aria-label="Tutup aksi"
+                    className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                  <div className="mb-3 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] tabular-nums dark:border-slate-800 dark:bg-slate-800/40">
+                    <div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Stok Efektif
+                      </div>
+                      <div className="font-mono font-bold text-slate-900 dark:text-white">
+                        {formatNumberID(item.effectiveStock)} {item.Satuan || ''}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Saran Order
+                      </div>
+                      <div className="font-mono font-bold text-cyan-700 dark:text-cyan-400">
+                        {item.suggestedOrderQty > 0
+                          ? `+${formatNumberID(item.suggestedOrderQty)} ${item.Satuan || ''}`
+                          : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        FEFO Terdekat
+                      </div>
+                      <div className="font-mono text-slate-800 dark:text-slate-200">
+                        {item.nearestExpiry ? formatDateID(item.nearestExpiry) : '-'}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Safety · ROP · Max
+                      </div>
+                      <div className="font-mono text-slate-800 dark:text-slate-200">
+                        {formatNumberID(item.effectiveSafetyStock)} ·{' '}
+                        {formatNumberID(item.effectiveROP)} ·{' '}
+                        {formatNumberID(item.effectiveMaxStock)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {canCreatePlan && item.suggestedOrderQty > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionItem(null);
+                          openPlanDraftForItems([item]);
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 text-xs font-bold text-white hover:bg-cyan-800"
+                      >
+                        <ShoppingBag className="h-4 w-4" />
+                        <span>Order (+{formatNumberID(item.suggestedOrderQty)} {item.Satuan || ''})</span>
+                      </button>
+                    )}
+                    {canApplyMaster && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionItem(null);
+                          setPolicyModal({
+                            ProdukID: item.ProdukID,
+                            NamaProduk: item.NamaProduk,
+                            KodeProduk: item.KodeProduk,
+                            ModeInventory: item.ModeInventory,
+                            LeadTimeHari: item.LeadTimeHari,
+                            StokMinimal: item.effectiveROP,
+                            SafetyStock: item.effectiveSafetyStock,
+                            StokMaksimal: item.effectiveMaxStock,
+                            KelasABC: item.kelasABC,
+                            recommendedROP: item.recommendedROP,
+                            recommendedSafetyStock: item.recommendedSafetyStock,
+                            recommendedMaxStock: item.recommendedMaxStock,
+                          });
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      >
+                        <SlidersHorizontal className="h-4 w-4" />
+                        <span>Atur Kebijakan Stok</span>
+                      </button>
+                    )}
+                    {onJumpToBatches && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActionItem(null);
+                          onJumpToBatches(item.KodeProduk || item.NamaProduk);
+                        }}
+                        className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        <span>Lihat Batch FEFO</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActionItem(null)}
+                      className="min-h-[42px] w-full rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        }}
       </AnimatedDataSheet>
     </div>
   );
