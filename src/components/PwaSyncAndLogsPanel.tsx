@@ -20,11 +20,22 @@ import {
 import {useApotek} from '../context/ApotekContext';
 import {AnimatedDataSheet} from './AnimatedSheet';
 import {
+  AuditDateRangeBar,
+  AuditDeviceBadge,
+  AuditExportButtons,
+  exportAuditRowsCsv,
+  exportAuditRowsExcel,
+} from './AuditLogControls';
+import {
   apotekApi,
   type ApiDiagnosticLogEntry,
   type CacheTelemetryStats,
 } from '../services/apotekApi';
-import {extractDeviceFromAuditRow} from '../services/deviceInfo';
+import {
+  collectUniqueAuditDevices,
+  extractDeviceFromAuditRow,
+  filterAuditRows,
+} from '../services/deviceInfo';
 
 interface PwaSyncAndLogsPanelProps {
   mode: 'pwaOfflineSync' | 'realtimeLogs';
@@ -318,6 +329,9 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
   const [auditLastUpdatedAt, setAuditLastUpdatedAt] = useState<number>(0);
   const [auditPollSec, setAuditPollSec] = useState<0 | 5 | 10 | 30>(10);
   const [auditQuery, setAuditQuery] = useState('');
+  const [auditDeviceFilter, setAuditDeviceFilter] = useState('');
+  const [auditDateFrom, setAuditDateFrom] = useState('');
+  const [auditDateTo, setAuditDateTo] = useState('');
 
   useEffect(() => {
     if (!liveStreamActive) return undefined;
@@ -374,13 +388,18 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
     });
   }, [streamLogs, levelFilter, logQuery]);
 
-  const filteredAuditRows = useMemo(() => {
-    const q = auditQuery.trim().toLowerCase();
-    if (!q) return auditRows;
-    return auditRows.filter((row) =>
-      JSON.stringify(row).toLowerCase().includes(q),
-    );
-  }, [auditRows, auditQuery]);
+  const uniqueAuditDevices = useMemo(() => collectUniqueAuditDevices(auditRows), [auditRows]);
+
+  const filteredAuditRows = useMemo(
+    () =>
+      filterAuditRows(auditRows, {
+        search: auditQuery,
+        device: auditDeviceFilter,
+        dateFrom: auditDateFrom,
+        dateTo: auditDateTo,
+      }),
+    [auditRows, auditQuery, auditDeviceFilter, auditDateFrom, auditDateTo],
+  );
 
   const streamStats = useMemo(() => {
     const errors = streamLogs.filter((x) => x.level === 'ERROR').length;
@@ -1190,16 +1209,60 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   type="search"
                   value={auditQuery}
                   onChange={(e) => setAuditQuery(e.target.value)}
-                  placeholder="Cari aksi, pengguna, modul..."
+                  placeholder="Cari aksi, pengguna, perangkat..."
                   className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 sm:w-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
+              <AuditExportButtons
+                disabled={filteredAuditRows.length === 0}
+                onExportCsv={() => {
+                  if (!filteredAuditRows.length) return;
+                  exportAuditRowsCsv(filteredAuditRows, 'audit_log_server');
+                  showToast(`${filteredAuditRows.length} baris audit log diekspor ke CSV.`);
+                }}
+                onExportExcel={() => {
+                  if (!filteredAuditRows.length) return;
+                  void exportAuditRowsExcel(filteredAuditRows, 'audit_log_server')
+                    .then(() =>
+                      showToast(`${filteredAuditRows.length} baris audit log diekspor ke Excel.`),
+                    )
+                    .catch((err) =>
+                      showToast(
+                        err instanceof Error ? err.message : 'Gagal mengekspor Excel.',
+                        'error',
+                      ),
+                    );
+                }}
+              />
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 Terakhir disegarkan: <span className="font-mono tabular-nums">{formatTimestampMs(auditLastUpdatedAt)}</span>
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={auditDeviceFilter}
+                onChange={(e) => setAuditDeviceFilter(e.target.value)}
+                aria-label="Filter perangkat audit log server"
+                className="max-w-[200px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <option value="">Semua Perangkat</option>
+                <optgroup label="Tipe Perangkat">
+                  <option value="TYPE:Desktop">Desktop</option>
+                  <option value="TYPE:Mobile">Mobile</option>
+                  <option value="TYPE:Tablet">Tablet</option>
+                  <option value="NONE">Tanpa Info Perangkat</option>
+                </optgroup>
+                {uniqueAuditDevices.length > 0 && (
+                  <optgroup label="Nama Perangkat / Terminal">
+                    {uniqueAuditDevices.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
               <select
                 value={auditPollSec}
                 onChange={(e) => setAuditPollSec(Number(e.target.value) as 0 | 5 | 10 | 30)}
@@ -1223,6 +1286,26 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
           </div>
 
+          <AuditDateRangeBar
+            dateFrom={auditDateFrom}
+            dateTo={auditDateTo}
+            onChangeFrom={setAuditDateFrom}
+            onChangeTo={setAuditDateTo}
+            onReset={() => {
+              setAuditDateFrom('');
+              setAuditDateTo('');
+            }}
+            hasActiveFilters={Boolean(
+              auditQuery.trim() || auditDeviceFilter || auditDateFrom || auditDateTo,
+            )}
+            onResetAll={() => {
+              setAuditQuery('');
+              setAuditDeviceFilter('');
+              setAuditDateFrom('');
+              setAuditDateTo('');
+            }}
+          />
+
           {auditError && (
             <div className="mt-4 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300">
               <ShieldAlert className="h-4 w-4 shrink-0" />
@@ -1243,9 +1326,6 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             ) : (
               filteredAuditRows.slice(0, 100).map((row, idx) => {
                 const device = extractDeviceFromAuditRow(row);
-                const showTerminal = Boolean(
-                  device?.terminalId && !device.label.includes(device.terminalId),
-                );
                 return (
                   <button
                     key={`m-aud-${String(row.ID || idx)}`}
@@ -1269,14 +1349,8 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                       {String(row.Detail || '—')}
                     </p>
                     {device && (
-                      <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
-                        <MonitorSmartphone className="h-3 w-3 shrink-0 text-cyan-700 dark:text-cyan-400" />
-                        <span className="truncate">{device.label}</span>
-                        {showTerminal && (
-                          <span className="shrink-0 font-mono font-semibold text-cyan-700 dark:text-cyan-300">
-                            {device.terminalId}
-                          </span>
-                        )}
+                      <div className="mt-2">
+                        <AuditDeviceBadge device={device} compact />
                       </div>
                     )}
                   </button>
@@ -1315,9 +1389,6 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 ) : (
                   filteredAuditRows.slice(0, 100).map((row, idx) => {
                     const device = extractDeviceFromAuditRow(row);
-                    const showTerminal = Boolean(
-                      device?.terminalId && !device.label.includes(device.terminalId),
-                    );
                     return (
                       <tr key={String(row.ID || idx)} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="px-3 py-2 font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -1334,16 +1405,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                         </td>
                         <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
                           {device ? (
-                            <div className="max-w-[210px]">
-                              <div className="truncate font-medium" title={device.label}>
-                                {device.label}
-                              </div>
-                              {showTerminal && (
-                                <div className="font-mono text-[10px] text-cyan-700 dark:text-cyan-400">
-                                  {device.terminalId}
-                                </div>
-                              )}
-                            </div>
+                            <AuditDeviceBadge device={device} />
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}

@@ -17,6 +17,7 @@ export interface ParsedAuditDevice {
   label: string;
   terminalId: string;
   displayMode?: string;
+  deviceType?: DeviceCategory;
 }
 
 function generateRandomHex(length: number): string {
@@ -239,6 +240,19 @@ export function getCurrentDeviceInfo(): DeviceInfoPayload {
   });
 }
 
+function inferDeviceCategory(text: string): DeviceCategory | undefined {
+  const s = String(text || '');
+  if (!s) return undefined;
+  if (/\bTablet\b|\biPadOS\b|\biPad\b/i.test(s)) return 'Tablet';
+  if (/\bMobile\b|\biPhone\b|\biOS\b|\bAndroid\b/i.test(s) && !/\bDesktop\b/i.test(s)) {
+    return 'Mobile';
+  }
+  if (/\bDesktop\b|\bWindows\b|\bmacOS\b|\bMac OS\b|\bLinux\b|\bChromeOS\b|\bCrOS\b/i.test(s)) {
+    return 'Desktop';
+  }
+  return undefined;
+}
+
 export function extractDeviceFromAuditRow(row: Record<string, unknown>): ParsedAuditDevice | null {
   const directTerminal = String(row.TerminalID || row.TerminalId || row.terminalId || '').trim();
   const directLabel = String(
@@ -270,11 +284,17 @@ export function extractDeviceFromAuditRow(row: Record<string, unknown>): ParsedA
       parts.join(' · ') ||
       directLabel;
     const displayMode = String(infoObj.displayMode || '').trim() || undefined;
+    const rawType = String(infoObj.deviceType || '').trim();
+    const deviceType =
+      rawType === 'Desktop' || rawType === 'Mobile' || rawType === 'Tablet'
+        ? rawType
+        : inferDeviceCategory(label);
     if (label || tid) {
       return {
         label: label || tid,
         terminalId: tid,
         displayMode,
+        deviceType,
       };
     }
   }
@@ -284,14 +304,17 @@ export function extractDeviceFromAuditRow(row: Record<string, unknown>): ParsedA
     return {
       label: directLabel || directTerminal,
       terminalId: directTerminal || (tidMatch ? tidMatch[1] : ''),
+      deviceType: inferDeviceCategory(directLabel),
     };
   }
 
   if (typeof rawInfo === 'string' && rawInfo.trim()) {
-    const tidMatch = rawInfo.match(/\b(TRM-[A-Z0-9]{6,16})\b/);
+    const trimmed = rawInfo.trim();
+    const tidMatch = trimmed.match(/\b(TRM-[A-Z0-9]{6,16})\b/);
     return {
-      label: rawInfo.trim(),
+      label: trimmed,
       terminalId: tidMatch ? tidMatch[1] : '',
+      deviceType: inferDeviceCategory(trimmed),
     };
   }
 
@@ -306,6 +329,7 @@ export function extractDeviceFromAuditRow(row: Record<string, unknown>): ParsedA
     return {
       label: inside,
       terminalId: tidMatch ? tidMatch[1] : '',
+      deviceType: inferDeviceCategory(inside),
     };
   }
 
@@ -314,8 +338,111 @@ export function extractDeviceFromAuditRow(row: Record<string, unknown>): ParsedA
     return {
       label: inlineTid[1],
       terminalId: inlineTid[1],
+      deviceType: inferDeviceCategory(detailText),
     };
   }
 
   return null;
+}
+
+export function extractAuditRowDateKey(row: Record<string, unknown>): string {
+  const raw = row.Timestamp ?? row.Waktu ?? row.Tanggal ?? row.CreatedAt ?? '';
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    const y = raw.getFullYear();
+    const m = String(raw.getMonth() + 1).padStart(2, '0');
+    const d = String(raw.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+
+  const isoMatch = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+  }
+
+  const dmyMatch = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (dmyMatch) {
+    const p1 = Number(dmyMatch[1]);
+    const p2 = Number(dmyMatch[2]);
+    // Assume Indonesian DD/MM/YYYY unless second segment > 12
+    const day = p2 > 12 && p1 <= 12 ? p2 : p1;
+    const month = p2 > 12 && p1 <= 12 ? p1 : p2;
+    return `${dmyMatch[3]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  const parsed = new Date(text);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  return '';
+}
+
+export function collectUniqueAuditDevices(rows: Array<Record<string, unknown>>): string[] {
+  const set = new Set<string>();
+  for (const row of rows) {
+    const device = extractDeviceFromAuditRow(row);
+    if (device?.label) set.add(device.label);
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+}
+
+export function matchesAuditDeviceFilter(
+  row: Record<string, unknown>,
+  deviceFilter: string,
+): boolean {
+  if (!deviceFilter) return true;
+  const device = extractDeviceFromAuditRow(row);
+  if (deviceFilter === 'NONE') return !device;
+  if (deviceFilter.startsWith('TYPE:')) {
+    const targetType = deviceFilter.slice(5);
+    return device?.deviceType === targetType;
+  }
+  if (!device) return false;
+  return device.label === deviceFilter || device.terminalId === deviceFilter;
+}
+
+export function filterAuditRows(
+  rows: Array<Record<string, unknown>>,
+  filters: {
+    search?: string;
+    user?: string;
+    action?: string;
+    device?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  },
+): Array<Record<string, unknown>> {
+  const q = String(filters.search || '').trim().toLowerCase();
+  const userFilter = String(filters.user || '');
+  const actionFilter = String(filters.action || '');
+  const deviceFilter = String(filters.device || '');
+  const dateFrom = String(filters.dateFrom || '').trim();
+  const dateTo = String(filters.dateTo || '').trim();
+
+  return rows.filter((row) => {
+    if (userFilter) {
+      const u = String(row.Username || row.User || row.Email || '');
+      if (u !== userFilter) return false;
+    }
+    if (actionFilter) {
+      const a = String(row.Aksi || row.Action || '');
+      if (a !== actionFilter) return false;
+    }
+    if (deviceFilter && !matchesAuditDeviceFilter(row, deviceFilter)) {
+      return false;
+    }
+    if (dateFrom || dateTo) {
+      const dateKey = extractAuditRowDateKey(row);
+      if (!dateKey) return false;
+      if (dateFrom && dateKey < dateFrom) return false;
+      if (dateTo && dateKey > dateTo) return false;
+    }
+    if (!q) return true;
+    return JSON.stringify(row).toLowerCase().includes(q);
+  });
 }

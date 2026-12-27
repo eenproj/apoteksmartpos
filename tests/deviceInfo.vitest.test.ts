@@ -124,6 +124,7 @@ describe('deviceInfo', () => {
       label: 'Desktop · Windows 10/11 · Chrome 126 · Browser · TRM-1111AAAA',
       terminalId: 'TRM-1111AAAA',
       displayMode: 'Browser',
+      deviceType: 'Desktop',
     });
 
     expect(
@@ -140,6 +141,7 @@ describe('deviceInfo', () => {
       label: 'Mobile · Android 14 · Chrome 126',
       terminalId: 'TRM-2222BBBB',
       displayMode: 'PWA',
+      deviceType: 'Mobile',
     });
 
     expect(
@@ -150,6 +152,7 @@ describe('deviceInfo', () => {
     ).toEqual({
       label: 'Tablet · iPadOS · Safari 17',
       terminalId: 'TRM-3333CCCC',
+      deviceType: 'Tablet',
     });
 
     expect(
@@ -159,6 +162,7 @@ describe('deviceInfo', () => {
     ).toEqual({
       label: 'Mobile · iOS 17.5 · Safari 17 · TRM-4444DDDD',
       terminalId: 'TRM-4444DDDD',
+      deviceType: 'Mobile',
     });
 
     expect(
@@ -168,8 +172,55 @@ describe('deviceInfo', () => {
     ).toEqual({
       label: 'TRM-5555EEEE',
       terminalId: 'TRM-5555EEEE',
+      deviceType: undefined,
     });
 
     expect(extractDeviceFromAuditRow({Detail: 'Ubah harga obat'})).toBeNull();
+  });
+
+  it('extracts date keys and filters audit rows by device type, name, and date range', async () => {
+    const mod = await import('../src/services/deviceInfo');
+    expect(mod.extractAuditRowDateKey({Waktu: '2026-12-27 09:15:00'})).toBe('2026-12-27');
+    expect(mod.extractAuditRowDateKey({Timestamp: '2026-12-20T14:30:00Z'})).toBe('2026-12-20');
+    expect(mod.extractAuditRowDateKey({Waktu: '25/12/2026 08:00'})).toBe('2026-12-25');
+    expect(mod.extractAuditRowDateKey({Tanggal: '05-11-2026'})).toBe('2026-11-05');
+    expect(mod.extractAuditRowDateKey({Waktu: new Date(2026, 11, 24, 10, 0)})).toBe('2026-12-24');
+    expect(mod.extractAuditRowDateKey({Waktu: ''})).toBe('');
+
+    const rows = [
+      {
+        Waktu: '2026-12-27 08:00:00',
+        Username: 'kasir1',
+        Aksi: 'LOGIN',
+        Perangkat: 'Mobile · Android 14 · Chrome 126 · PWA · TRM-1111AAAA',
+        TerminalID: 'TRM-1111AAAA',
+      },
+      {
+        Waktu: '2026-12-25 10:00:00',
+        Username: 'admin',
+        Aksi: 'LOGIN',
+        Perangkat: 'Desktop · Windows 10/11 · Edge 126 · Browser · TRM-2222BBBB',
+        TerminalID: 'TRM-2222BBBB',
+      },
+      {
+        Waktu: '2026-12-20 12:00:00',
+        Username: 'owner',
+        Aksi: 'UPDATE',
+        Detail: 'Ubah pengaturan toko',
+      },
+    ];
+
+    expect(mod.collectUniqueAuditDevices(rows)).toEqual([
+      'Desktop · Windows 10/11 · Edge 126 · Browser · TRM-2222BBBB',
+      'Mobile · Android 14 · Chrome 126 · PWA · TRM-1111AAAA',
+    ]);
+    expect(mod.filterAuditRows(rows, {device: 'TYPE:Mobile'})).toHaveLength(1);
+    expect(mod.filterAuditRows(rows, {device: 'TYPE:Desktop'})).toHaveLength(1);
+    expect(mod.filterAuditRows(rows, {device: 'NONE'})).toHaveLength(1);
+    expect(mod.filterAuditRows(rows, {device: 'TRM-2222BBBB'})).toHaveLength(1);
+    expect(mod.filterAuditRows(rows, {dateFrom: '2026-12-24', dateTo: '2026-12-27'})).toHaveLength(2);
+    expect(
+      mod.filterAuditRows(rows, {dateFrom: '2026-12-24', dateTo: '2026-12-27', device: 'TYPE:Mobile'}),
+    ).toHaveLength(1);
   });
 });
