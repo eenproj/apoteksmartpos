@@ -2108,13 +2108,13 @@ export const LaporanConfigPage: React.FC<{
 
         {auditTab === 'logs' || !canAuditRetention ? (
           <>
-            <div className="mt-3 flex flex-col gap-2 sm:mt-4 sm:flex-row sm:items-center">
+            <div className="mt-3 flex flex-nowrap items-center gap-2 sm:mt-4">
               <input
                 type="search"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
-                placeholder="Cari pengguna, aksi, perangkat, terminal ID..."
-                className="min-h-[38px] min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:min-h-0 dark:border-slate-700 dark:bg-slate-800"
+                placeholder="Cari pengguna, aksi, perangkat..."
+                className="min-h-[38px] min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:min-h-[34px] sm:py-1.5 dark:border-slate-700 dark:bg-slate-800"
               />
               <AuditExportButtons
                 disabled={filteredAudit.length === 0}

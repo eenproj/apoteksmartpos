@@ -231,21 +231,23 @@ export const AuditExportButtons: React.FC<{
       type="button"
       disabled={disabled}
       onClick={onExportCsv}
-      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 whitespace-nowrap transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+      aria-label="Ekspor CSV"
+      className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white text-[11px] font-semibold text-slate-700 whitespace-nowrap transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-auto sm:min-h-[34px] sm:w-auto sm:px-2.5 sm:py-1.5 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
       title="Unduh data audit log yang sedang difilter sebagai CSV"
     >
-      <FileDown className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-400" />
-      <span>CSV</span>
+      <FileDown className="h-4 w-4 shrink-0 text-cyan-700 sm:h-3.5 sm:w-3.5 dark:text-cyan-400" />
+      <span className="hidden sm:inline">CSV</span>
     </button>
     <button
       type="button"
       disabled={disabled}
       onClick={onExportExcel}
-      className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 whitespace-nowrap transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80"
+      aria-label="Ekspor Excel"
+      className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-[11px] font-semibold text-emerald-800 whitespace-nowrap transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50 sm:h-auto sm:min-h-[34px] sm:w-auto sm:px-2.5 sm:py-1.5 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80"
       title="Unduh data audit log yang sedang difilter sebagai Excel (.xlsx)"
     >
-      <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
-      <span>Excel</span>
+      <FileSpreadsheet className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
+      <span className="hidden sm:inline">Excel</span>
     </button>
   </div>
 );

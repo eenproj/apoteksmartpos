@@ -1203,37 +1203,39 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
-              <div className="relative w-full sm:w-auto">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="search"
-                  value={auditQuery}
-                  onChange={(e) => setAuditQuery(e.target.value)}
-                  placeholder="Cari aksi, pengguna, perangkat..."
-                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 sm:w-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 sm:w-auto">
+                <div className="relative min-w-0 flex-1 sm:w-60 sm:flex-initial">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={auditQuery}
+                    onChange={(e) => setAuditQuery(e.target.value)}
+                    placeholder="Cari aksi, pengguna, perangkat..."
+                    className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 sm:min-h-[34px] sm:rounded-lg dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                </div>
+                <AuditExportButtons
+                  disabled={filteredAuditRows.length === 0}
+                  onExportCsv={() => {
+                    if (!filteredAuditRows.length) return;
+                    exportAuditRowsCsv(filteredAuditRows, 'audit_log_server');
+                    showToast(`${filteredAuditRows.length} baris audit log diekspor ke CSV.`);
+                  }}
+                  onExportExcel={() => {
+                    if (!filteredAuditRows.length) return;
+                    void exportAuditRowsExcel(filteredAuditRows, 'audit_log_server')
+                      .then(() =>
+                        showToast(`${filteredAuditRows.length} baris audit log diekspor ke Excel.`),
+                      )
+                      .catch((err) =>
+                        showToast(
+                          err instanceof Error ? err.message : 'Gagal mengekspor Excel.',
+                          'error',
+                        ),
+                      );
+                  }}
                 />
               </div>
-              <AuditExportButtons
-                disabled={filteredAuditRows.length === 0}
-                onExportCsv={() => {
-                  if (!filteredAuditRows.length) return;
-                  exportAuditRowsCsv(filteredAuditRows, 'audit_log_server');
-                  showToast(`${filteredAuditRows.length} baris audit log diekspor ke CSV.`);
-                }}
-                onExportExcel={() => {
-                  if (!filteredAuditRows.length) return;
-                  void exportAuditRowsExcel(filteredAuditRows, 'audit_log_server')
-                    .then(() =>
-                      showToast(`${filteredAuditRows.length} baris audit log diekspor ke Excel.`),
-                    )
-                    .catch((err) =>
-                      showToast(
-                        err instanceof Error ? err.message : 'Gagal mengekspor Excel.',
-                        'error',
-                      ),
-                    );
-                }}
-              />
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 Terakhir disegarkan: <span className="font-mono tabular-nums">{formatTimestampMs(auditLastUpdatedAt)}</span>
               </span>
