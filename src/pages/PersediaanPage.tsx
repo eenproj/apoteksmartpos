@@ -387,23 +387,69 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     return map;
   }, [data?.master?.produk]);
 
-  const quickCategories = useMemo(() => {
-    const map = new Map<string, string>();
+  const quickCategoryStats = useMemo(() => {
+    const categoryNames = new Map<string, string>();
+    const categoryNameById = new Map<string, string>();
     (data?.master?.kategori || []).forEach((item) => {
-      if (String(item.Status || 'AKTIF').toUpperCase() === 'NONAKTIF') return;
       const name = String(item.Nama || '').trim();
+      if (name) categoryNameById.set(String(item.ID), name);
+      if (String(item.Status || 'AKTIF').toUpperCase() === 'NONAKTIF') return;
       if (!name) return;
       const key = name.toLowerCase();
-      if (!map.has(key)) map.set(key, name);
+      if (!categoryNames.has(key)) categoryNames.set(key, name);
     });
+
+    const productsByCat = new Map<string, Set<string>>();
+    const allProductIds = new Set<string>();
+    const register = (produkId: string, catNameRaw: string) => {
+      const pid = produkId.trim();
+      if (pid) allProductIds.add(pid);
+      const catName = catNameRaw.trim();
+      if (!catName) return;
+      const key = catName.toLowerCase();
+      if (!categoryNames.has(key)) categoryNames.set(key, catName);
+      if (!pid) return;
+      let bucket = productsByCat.get(key);
+      if (!bucket) {
+        bucket = new Set<string>();
+        productsByCat.set(key, bucket);
+      }
+      bucket.add(pid);
+    };
+
+    (data?.master?.produk || []).forEach((p) => {
+      if (String(p.Status || 'AKTIF').toUpperCase() === 'NONAKTIF') return;
+      const catName =
+        String(p.KategoriNama || '').trim() ||
+        categoryNameById.get(String(p.KategoriID ?? '')) ||
+        '';
+      register(String(p.ID ?? ''), catName);
+    });
+
     rows.forEach((r) => {
-      const name = String(r.Kategori || '').trim();
-      if (!name) return;
-      const key = name.toLowerCase();
-      if (!map.has(key)) map.set(key, name);
+      const catName = String(r.Kategori || '').trim();
+      if (!catName) return;
+      const pid = String(r.ProdukID ?? '').trim();
+      if (pid && !allProductIds.has(pid)) {
+        register(pid, catName);
+      } else {
+        const key = catName.toLowerCase();
+        if (!categoryNames.has(key)) categoryNames.set(key, catName);
+      }
     });
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'id'));
-  }, [data?.master?.kategori, rows]);
+
+    const items = Array.from(categoryNames.entries())
+      .map(([key, name]) => ({
+        name,
+        count: productsByCat.get(key)?.size || 0,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+
+    return {
+      totalCount: allProductIds.size,
+      items,
+    };
+  }, [data?.master?.kategori, data?.master?.produk, rows]);
 
   const displayedRows = useMemo(() => {
     if (categoryFilter === 'all') return rows;
@@ -1254,7 +1300,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </button>
         </div>
 
-        {quickCategories.length > 0 && (
+        {quickCategoryStats.items.length > 0 && (
           <div
             role="group"
             aria-label="Filter kategori cepat"
@@ -1267,15 +1313,24 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
               type="button"
               onClick={() => setCategoryFilter('all')}
               aria-pressed={categoryFilter === 'all'}
-              className={`min-h-[30px] shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+              className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                 categoryFilter === 'all'
                   ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
               }`}
             >
-              Semua
+              <span>Semua</span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                  categoryFilter === 'all'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                }`}
+              >
+                {quickCategoryStats.totalCount}
+              </span>
             </button>
-            {quickCategories.map((cat) => {
+            {quickCategoryStats.items.map(({name: cat, count}) => {
               const active = categoryFilter.toLowerCase() === cat.toLowerCase();
               return (
                 <button
@@ -1283,13 +1338,22 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                   type="button"
                   onClick={() => setCategoryFilter(active ? 'all' : cat)}
                   aria-pressed={active}
-                  className={`min-h-[30px] shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                  className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
                     active
                       ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
                       : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
                   }`}
                 >
-                  {cat}
+                  <span>{cat}</span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                    }`}
+                  >
+                    {count}
+                  </span>
                 </button>
               );
             })}
