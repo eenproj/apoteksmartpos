@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Barcode as BarcodeIcon,
   Calendar,
+  Eye,
   Layers,
   Minus,
   Package,
@@ -13,8 +14,11 @@ import {
   QrCode,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
@@ -241,6 +245,8 @@ export const BatchLabelPrintModal: React.FC<{
   const [addSearch, setAddSearch] = useState('');
   const [fetchingBatchesId, setFetchingBatchesId] = useState<string | null>(null);
   const [fetchingAllBatches, setFetchingAllBatches] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'config' | 'preview'>('config');
+  const [previewLarge, setPreviewLarge] = useState(false);
 
   // Cache of generated QR and Barcode data URLs keyed by encoded value
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
@@ -248,6 +254,7 @@ export const BatchLabelPrintModal: React.FC<{
 
   useEffect(() => {
     if (!open) return;
+    setMobileTab('config');
     setQueue(
       initialItems.map((item) => ({
         ...item,
@@ -595,6 +602,9 @@ export const BatchLabelPrintModal: React.FC<{
     const compact = preset === 'thermal_40x30' || preset === 'a4_32';
     const wide = preset === 'thermal_60x40' || preset === 'a4_21';
 
+    const isPreviewEnlarged = !forPrint && previewLarge;
+    const previewScale = isPreviewEnlarged ? 5.8 : 4.8;
+
     const cardStyle: React.CSSProperties = forPrint
       ? activeSpec.isThermal
         ? {
@@ -609,21 +619,31 @@ export const BatchLabelPrintModal: React.FC<{
             breakInside: 'avoid',
           }
       : {
-          width: activeSpec.isThermal ? `${Math.round(activeSpec.widthMm * 4.4)}px` : '100%',
-          minHeight: activeSpec.isThermal ? `${Math.round(activeSpec.heightMm * 4.4)}px` : '136px',
+          width: activeSpec.isThermal
+            ? `min(100%, ${Math.round(activeSpec.widthMm * previewScale)}px)`
+            : '100%',
+          minHeight: activeSpec.isThermal
+            ? `${Math.round(activeSpec.heightMm * previewScale)}px`
+            : isPreviewEnlarged
+              ? '168px'
+              : '140px',
         };
 
-    const qrSizeClass = compact
+    const qrSizeClass = isPreviewEnlarged
       ? codeMode === 'qr'
-        ? 'h-12 w-12'
-        : 'h-10 w-10'
-      : wide
+        ? 'h-20 w-20'
+        : 'h-16 w-16'
+      : compact
         ? codeMode === 'qr'
-          ? 'h-16 w-16'
-          : 'h-12 w-12'
-        : codeMode === 'qr'
-          ? 'h-14 w-14'
-          : 'h-11 w-11';
+          ? 'h-12 w-12'
+          : 'h-10 w-10'
+        : wide
+          ? codeMode === 'qr'
+            ? 'h-16 w-16'
+            : 'h-12 w-12'
+          : codeMode === 'qr'
+            ? 'h-14 w-14'
+            : 'h-11 w-11';
 
     return (
       <div
@@ -633,13 +653,19 @@ export const BatchLabelPrintModal: React.FC<{
             ? activeSpec.isThermal
               ? 'p-0.5'
               : 'rounded border border-dashed border-slate-400 p-1.5'
-            : 'rounded-lg border border-slate-300 p-2 shadow-xs'
+            : isPreviewEnlarged
+              ? 'rounded-xl border border-slate-300 p-3 shadow-sm'
+              : 'rounded-lg border border-slate-300 p-2 shadow-xs'
         }`}
       >
         {/* Top line: Apotek & FEFO / Price */}
         <div>
           {(showApotekName || (showFefoRank && item.NoBatch)) && (
-            <div className="flex items-center justify-between gap-1 border-b border-slate-300 pb-0.5 text-[8px] leading-tight">
+            <div
+              className={`flex items-center justify-between gap-1 border-b border-slate-300 pb-0.5 leading-tight ${
+                isPreviewEnlarged ? 'text-[10px]' : 'text-[8px]'
+              }`}
+            >
               <span className="truncate font-bold tracking-wide text-slate-700 uppercase">
                 {showApotekName ? apotekName : ''}
               </span>
@@ -653,7 +679,13 @@ export const BatchLabelPrintModal: React.FC<{
 
           <div
             className={`mt-0.5 line-clamp-2 leading-tight font-extrabold text-slate-950 ${
-              compact ? 'text-[9.5px]' : wide ? 'text-[11px]' : 'text-[10px]'
+              isPreviewEnlarged
+                ? 'text-[13px]'
+                : compact
+                  ? 'text-[9.5px]'
+                  : wide
+                    ? 'text-[11px]'
+                    : 'text-[10px]'
             }`}
           >
             {item.NamaProduk}
@@ -661,15 +693,15 @@ export const BatchLabelPrintModal: React.FC<{
         </div>
 
         {/* Middle section: QR + Metadata */}
-        <div className="my-0.5 flex items-center gap-1.5">
+        <div className={`my-0.5 flex items-center ${isPreviewEnlarged ? 'my-1.5 gap-2.5' : 'gap-1.5'}`}>
           {(codeMode === 'both' || codeMode === 'qr') && (
             <div className={`shrink-0 bg-white ${qrSizeClass}`}>
               {qrUrl ? (
                 <img
                   src={qrUrl}
                   alt={`QR ${item.KodeProduk}`}
-                  width={64}
-                  height={64}
+                  width={isPreviewEnlarged ? 80 : 64}
+                  height={isPreviewEnlarged ? 80 : 64}
                   className="aspect-square h-full w-full object-contain"
                   style={{imageRendering: 'pixelated'}}
                 />
@@ -681,24 +713,44 @@ export const BatchLabelPrintModal: React.FC<{
             </div>
           )}
 
-          <div className="min-w-0 flex-1 space-y-0.5 leading-tight">
-            <div className="truncate font-mono text-[8.5px] font-bold text-slate-800">
+          <div className={`min-w-0 flex-1 leading-tight ${isPreviewEnlarged ? 'space-y-1' : 'space-y-0.5'}`}>
+            <div
+              className={`truncate font-mono font-bold text-slate-800 ${
+                isPreviewEnlarged ? 'text-[11px]' : 'text-[8.5px]'
+              }`}
+            >
               {item.KodeProduk}
               {item.Satuan ? ` · ${item.Satuan}` : ''}
             </div>
-            <div className="truncate font-mono text-[8.5px] font-bold text-slate-950">
+            <div
+              className={`truncate font-mono font-bold text-slate-950 ${
+                isPreviewEnlarged ? 'text-[11px]' : 'text-[8.5px]'
+              }`}
+            >
               B: {item.NoBatch || '—'}
             </div>
-            <div className="truncate font-mono text-[8.5px] font-extrabold text-slate-950">
+            <div
+              className={`truncate font-mono font-extrabold text-slate-950 ${
+                isPreviewEnlarged ? 'text-[11px]' : 'text-[8.5px]'
+              }`}
+            >
               ED: {expIso ? formatDateID(expIso) : '—'}
             </div>
             {showRack && rackText ? (
-              <div className="truncate text-[7.5px] font-semibold text-slate-700">
+              <div
+                className={`truncate font-semibold text-slate-700 ${
+                  isPreviewEnlarged ? 'text-[10px]' : 'text-[7.5px]'
+                }`}
+              >
                 Rak: {rackText}
               </div>
             ) : null}
             {showPrice && Number(item.HargaJual || 0) > 0 ? (
-              <div className="truncate font-mono text-[9px] font-extrabold text-slate-950 tabular-nums">
+              <div
+                className={`truncate font-mono font-extrabold text-slate-950 tabular-nums ${
+                  isPreviewEnlarged ? 'text-[12px]' : 'text-[9px]'
+                }`}
+              >
                 {formatRupiah(Number(item.HargaJual || 0))}
               </div>
             ) : null}
@@ -707,19 +759,25 @@ export const BatchLabelPrintModal: React.FC<{
 
         {/* Bottom section: 1D Barcode */}
         {(codeMode === 'both' || codeMode === 'barcode') && (
-          <div className="pt-0.5">
+          <div className={isPreviewEnlarged ? 'pt-1' : 'pt-0.5'}>
             {barcodeUrl ? (
               <img
                 src={barcodeUrl}
                 alt={`Barcode ${barcodeVal}`}
-                width={160}
-                height={compact ? 16 : wide ? 24 : 20}
-                className={`w-full object-fill ${compact ? 'h-4' : wide ? 'h-6' : 'h-5'}`}
+                width={isPreviewEnlarged ? 220 : 160}
+                height={isPreviewEnlarged ? 36 : compact ? 16 : wide ? 24 : 20}
+                className={`w-full object-fill ${
+                  isPreviewEnlarged ? 'h-9' : compact ? 'h-4' : wide ? 'h-6' : 'h-5'
+                }`}
               />
             ) : (
               <div className="text-center font-mono text-[8px] text-slate-500">{barcodeVal}</div>
             )}
-            <div className="mt-0.5 truncate text-center font-mono text-[7.5px] leading-none font-semibold tracking-wider text-slate-800">
+            <div
+              className={`mt-0.5 truncate text-center font-mono leading-none font-semibold tracking-wider text-slate-800 ${
+                isPreviewEnlarged ? 'text-[10px]' : 'text-[7.5px]'
+              }`}
+            >
               {barcodeVal}
             </div>
           </div>
@@ -759,11 +817,51 @@ export const BatchLabelPrintModal: React.FC<{
             </button>
           </div>
 
+          {/* Mobile/tablet tab switcher so Pratinjau Label uses full modal height */}
+          <div
+            role="tablist"
+            aria-label="Tampilan cetak label"
+            className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-slate-200 bg-slate-50 px-3 py-2 lg:hidden dark:border-slate-800 dark:bg-slate-900/80"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'config'}
+              onClick={() => setMobileTab('config')}
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                mobileTab === 'config'
+                  ? 'bg-white text-cyan-800 shadow-xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-cyan-300 dark:ring-slate-700'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Atur ({orderedQueue.length})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'preview'}
+              onClick={() => setMobileTab('preview')}
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                mobileTab === 'preview'
+                  ? 'bg-cyan-700 text-white shadow-xs dark:bg-cyan-600'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Pratinjau ({expandedLabels.length})</span>
+            </button>
+          </div>
+
           {/* Body: Left Controls + Queue, Right Live Sheet Preview */}
-          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-12">
             {/* Left panel */}
-            <div className="flex flex-col border-b border-slate-200 lg:col-span-6 lg:min-h-0 lg:border-r lg:border-b-0 dark:border-slate-800">
-              <div className="space-y-4 p-4 sm:p-5 lg:overflow-y-auto">
+            <div
+              className={`${
+                mobileTab === 'config' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'
+              } lg:col-span-6 lg:flex lg:min-h-0 lg:flex-col lg:border-r lg:border-slate-200 dark:lg:border-slate-800`}
+            >
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
                 {/* Paper & Format settings */}
                 <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-800/40">
                   <div>
@@ -1109,40 +1207,74 @@ export const BatchLabelPrintModal: React.FC<{
             </div>
 
             {/* Right panel: Live Print Preview */}
-            <div className="flex min-h-0 flex-col bg-slate-100 lg:col-span-6 dark:bg-slate-950">
-              <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-                <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
-                  <BarcodeIcon className="h-3.5 w-3.5 text-cyan-700" />
-                  Pratinjau Label ({expandedLabels.length} stiker)
-                </span>
-                <span className="font-mono text-[11px] text-slate-500">{activeSpec.label}</span>
+            <div
+              className={`${
+                mobileTab === 'preview' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'
+              } bg-slate-100 lg:col-span-6 lg:flex lg:min-h-0 lg:flex-col dark:bg-slate-950`}
+            >
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:px-4 sm:py-2.5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                    <BarcodeIcon className="h-3.5 w-3.5 shrink-0 text-cyan-700" />
+                    <span className="truncate">Pratinjau Label ({expandedLabels.length} stiker)</span>
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-slate-500 sm:text-[11px]">
+                    {activeSpec.label}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewLarge((prev) => !prev)}
+                  aria-pressed={previewLarge}
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  {previewLarge ? (
+                    <>
+                      <ZoomOut className="h-3.5 w-3.5" />
+                      <span>Normal</span>
+                    </>
+                  ) : (
+                    <>
+                      <ZoomIn className="h-3.5 w-3.5" />
+                      <span>Perbesar</span>
+                    </>
+                  )}
+                </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+              <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-5">
                 {expandedLabels.length === 0 ? (
-                  <div className="flex h-full min-h-[200px] items-center justify-center text-xs text-slate-500">
+                  <div className="flex h-full min-h-[200px] items-center justify-center text-center text-xs text-slate-500">
                     Tambahkan minimal 1 item untuk melihat pratinjau label.
                   </div>
                 ) : activeSpec.isThermal ? (
-                  <div className="flex flex-col items-center gap-3">
+                  <div className="flex w-full flex-col items-center gap-3.5">
                     {expandedLabels.slice(0, 60).map(({item, uniqueKey}) => (
-                      <div key={uniqueKey}>{renderLabelCard(item, false)}</div>
+                      <div key={uniqueKey} className="flex w-full justify-center">
+                        {renderLabelCard(item, false)}
+                      </div>
                     ))}
                     {expandedLabels.length > 60 && (
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-center text-[11px] text-slate-500">
                         Menampilkan 60 pratinjau pertama dari {expandedLabels.length} stiker (semua tetap tercetak).
                       </p>
                     )}
                   </div>
                 ) : (
-                  <div className="mx-auto max-w-[680px] rounded-xl border border-slate-300 bg-white p-4 shadow-xs">
+                  <div className="mx-auto max-w-[680px] rounded-xl border border-slate-300 bg-white p-3 shadow-xs sm:p-4">
                     <div
-                      className={`grid gap-2 ${
-                        activeSpec.cols === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'
+                      className={`grid gap-2.5 sm:gap-2 ${
+                        previewLarge
+                          ? 'grid-cols-1 sm:grid-cols-2'
+                          : activeSpec.cols === 4
+                            ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-4'
+                            : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'
                       }`}
                     >
                       {expandedLabels.slice(0, 64).map(({item, uniqueKey}) => (
-                        <div key={uniqueKey}>{renderLabelCard(item, false)}</div>
+                        <div key={uniqueKey} className="min-w-0">
+                          {renderLabelCard(item, false)}
+                        </div>
                       ))}
                     </div>
                     {expandedLabels.length > 64 && (
