@@ -9,10 +9,12 @@ import {
   Moon,
   ShieldCheck,
   Sun,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
+import {isNetworkErrorCode} from '../services/gatewayDiagnostics';
 
 const UserGuidePage = lazy(() =>
   import('./UserGuidePage').then((m) => ({default: m.UserGuidePage})),
@@ -44,6 +46,7 @@ export const LoginView: React.FC = () => {
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const [heroError, setHeroError] = useState(false);
 
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -132,6 +135,7 @@ export const LoginView: React.FC = () => {
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setErrorCode('');
     setSubmitting(true);
     try {
       apotekApi.setTabSessionEnabled(keepTabSession);
@@ -147,6 +151,8 @@ export const LoginView: React.FC = () => {
       }
       await signIn(cleanEmail, password);
     } catch (err) {
+      const code = String((err as {code?: string} | null)?.code || '');
+      setErrorCode(code);
       setErrorMsg(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');
     } finally {
       setSubmitting(false);
@@ -452,16 +458,34 @@ export const LoginView: React.FC = () => {
                 </label>
               </div>
 
-              {errorMsg && (
-                <div
-                  role="alert"
-                  className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
-                >
-                  <p>{errorMsg}</p>
-                  {/(Forbidden|tanpa pesan gateway|Origin PWA tidak diizinkan|configurePwaGatewayOrigins|setupPwaGatewayOrigin)/i.test(
+              {errorMsg && (() => {
+                const isNetError =
+                  isNetworkErrorCode(errorCode) ||
+                  /(terlalu lemah|koneksi lambat|koneksi internet terputus|sedang offline|tidak memberikan respons tepat waktu)/i.test(
                     errorMsg,
-                  ) &&
-                    typeof window !== 'undefined' && (
+                  );
+                const showOriginHelp =
+                  !isNetError &&
+                  (errorCode === 'GATEWAY_NO_MESSAGE' ||
+                    /(Forbidden|Origin PWA tidak diizinkan|configurePwaGatewayOrigins|setupPwaGatewayOrigin)/i.test(
+                      errorMsg,
+                    ));
+                return (
+                  <div
+                    role="alert"
+                    className={`space-y-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                      isNetError
+                        ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200'
+                        : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      {isNetError && (
+                        <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+                      )}
+                      <p>{errorMsg}</p>
+                    </div>
+                    {showOriginHelp && typeof window !== 'undefined' && (
                       <div className="rounded-lg border border-rose-200/80 bg-white/80 p-2.5 text-[11px] text-slate-700 dark:border-rose-900/70 dark:bg-slate-900/70 dark:text-slate-300">
                         <p className="font-semibold">
                           Pastikan Google Apps Script sudah di-deploy ke versi terbaru (Deploy &rarr; Manage deployments &rarr; New version) dan origin hosting terdaftar via <code className="font-mono">setupPwaGatewayOrigin</code>:
@@ -485,8 +509,9 @@ export const LoginView: React.FC = () => {
                         </div>
                       </div>
                     )}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
 
               <button
                 type="submit"

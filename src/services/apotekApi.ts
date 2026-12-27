@@ -8,6 +8,12 @@ import type {
 } from '../types/apotek';
 import {getCurrentDeviceInfo, type DeviceInfoPayload} from './deviceInfo';
 import {
+  classifySilentIframeLoadError,
+  getPostLoadGraceMs,
+  isConstrainedNetwork,
+  shouldAutoRetryPostLoad,
+} from './gatewayDiagnostics';
+import {
   DEFAULT_GAS_ENDPOINT,
   isTrustedGoogleOrigin,
   isValidGasEndpoint,
@@ -1074,7 +1080,11 @@ class ApotekSecureClient {
       return Promise.reject(new Error('Endpoint Google Apps Script belum valid atau belum dikonfigurasi.'));
     }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      return Promise.reject(new Error('Perangkat sedang offline. API server tidak dapat diakses.'));
+      const err = new Error('Perangkat sedang offline. API server tidak dapat diakses.') as Error & {
+        code?: string;
+      };
+      err.code = 'NETWORK_OFFLINE';
+      return Promise.reject(err);
     }
 
     const requestId = requestIdOverride || this.makeRequestId();
@@ -1161,13 +1171,13 @@ class ApotekSecureClient {
           frame,
           cleanupTimer,
         });
-        reject(
-          new Error(
-            isLookup
-              ? 'Pencarian barcode melewati batas waktu 30 detik.'
-              : 'Gateway backend tidak memberikan respons tepat waktu. Periksa koneksi Anda.',
-          ),
-        );
+        const timeoutErr = new Error(
+          isLookup
+            ? 'Pencarian barcode melewati batas waktu 30 detik.'
+            : 'Gateway backend tidak memberikan respons tepat waktu. Periksa koneksi internet Anda lalu coba lagi.',
+        ) as Error & {code?: string};
+        timeoutErr.code = 'NETWORK_TIMEOUT';
+        reject(timeoutErr);
       }, timeoutMs);
 
       this.pending.set(requestId, {
@@ -1190,35 +1200,65 @@ class ApotekSecureClient {
             const frameHref = frame.contentWindow?.location?.href || '';
             if (!frameHref || frameHref === 'about:blank') return;
           } catch {
-            // Cross-origin frame indicates Apps Script response loaded.
+            // Cross-origin frame (may be Apps Script response OR browser network error page).
           }
           const entry = this.pending.get(requestId);
           if (!entry || entry.responseAccepted) return;
           if (entry.postLoadTimer) window.clearTimeout(entry.postLoadTimer);
+          const postLoadGraceMs = getPostLoadGraceMs(method);
           entry.postLoadTimer = window.setTimeout(() => {
-            const current = this.pending.get(requestId);
-            if (!current || current.responseAccepted) return;
-            window.clearTimeout(current.timer);
-            if (current.retryTimer) window.clearTimeout(current.retryTimer);
-            this.pending.delete(requestId);
-            const cleanupTimer = window.setTimeout(() => {
-              this.lateWatches.delete(requestId);
-              frame.remove();
-            }, 12000);
-            this.lateWatches.set(requestId, {
-              expiresAt: Date.now() + 12000,
-              frame,
-              cleanupTimer,
-            });
-            const isEmbedded = typeof window !== 'undefined' && window.top !== window.self;
-            reject(
-              new Error(
-                isEmbedded
-                  ? `Aplikasi sedang dibuka di dalam iframe/preview sehingga balasan gateway (window.top.postMessage ke "${window.location.origin}") terblokir. Buka langsung di tab browser utama.`
-                  : `Backend Apps Script merespons tanpa pesan gateway (kemungkinan origin "${window.location.origin}" belum didaftarkan / Forbidden atau Web App GAS belum di-deploy ke versi terbaru). Pastikan deployment GAS menggunakan versi kode terbaru dan configurePwaGatewayOrigins(['${window.location.origin}']) sudah dijalankan lalu coba lagi.`,
-              ),
-            );
-          }, 12000);
+            void (async () => {
+              const current = this.pending.get(requestId);
+              if (!current || current.responseAccepted) return;
+
+              const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+              if (
+                onlineNow &&
+                shouldAutoRetryPostLoad(method) &&
+                current.attempts < 2
+              ) {
+                this.emitDiagnosticLog({
+                  source: 'GATEWAY',
+                  level: 'WARN',
+                  method,
+                  requestId,
+                  attempts: current.attempts,
+                  message: `Belum ada balasan gateway pada ${method} — mencoba ulang otomatis (${current.attempts + 1}/2)...`,
+                });
+                current.submitAttempt?.(true);
+                return;
+              }
+
+              window.clearTimeout(current.timer);
+              if (current.retryTimer) window.clearTimeout(current.retryTimer);
+              this.pending.delete(requestId);
+              const cleanupTimer = window.setTimeout(() => {
+                this.lateWatches.delete(requestId);
+                frame.remove();
+              }, 20000);
+              this.lateWatches.set(requestId, {
+                expiresAt: Date.now() + 20000,
+                frame,
+                cleanupTimer,
+              });
+
+              const endpointReachable = onlineNow
+                ? await this.probeEndpointReachability(4500)
+                : false;
+              const isEmbedded = typeof window !== 'undefined' && window.top !== window.self;
+              const classified = classifySilentIframeLoadError({
+                origin: window.location.origin,
+                isEmbedded,
+                isOnline: typeof navigator === 'undefined' ? true : navigator.onLine,
+                endpointReachable,
+                isSlowConnection: isConstrainedNetwork(),
+                method,
+              });
+              const err = new Error(classified.message) as Error & {code?: string};
+              err.code = classified.code;
+              reject(err);
+            })();
+          }, postLoadGraceMs);
         });
       };
 
@@ -1226,6 +1266,31 @@ class ApotekSecureClient {
       attachResponseLoadListener();
       submitAttempt();
     });
+  }
+
+  private async probeEndpointReachability(timeoutMs = 4500): Promise<boolean> {
+    if (typeof fetch !== 'function' || !isValidGasEndpoint(this.endpoint)) return false;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+    try {
+      const separator = this.endpoint.includes('?') ? '&' : '?';
+      const url = `${this.endpoint}${separator}pwaWarmup=1&_t=${Date.now()}`;
+      await fetch(url, {
+        method: 'GET',
+        mode: 'no-cors',
+        cache: 'no-store',
+        credentials: 'omit',
+        signal: controller?.signal,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+    }
   }
 
   private rawPostTracked<T = unknown>(method: string, args: unknown[], requestIdOverride?: string): Promise<T> {

@@ -84,6 +84,14 @@ export function isSafeNetworkOfflineError(err: unknown): boolean {
   }
   const code = String((err as {code?: string} | null)?.code || '').toUpperCase();
   if (
+    code === 'NETWORK_OFFLINE' ||
+    code === 'NETWORK_UNREACHABLE' ||
+    code === 'NETWORK_SLOW_NO_RESPONSE' ||
+    code === 'NETWORK_TIMEOUT'
+  ) {
+    return true;
+  }
+  if (
     code === 'GATEWAY_REQUEST_IN_PROGRESS' ||
     code === 'GATEWAY_IDEMPOTENCY_CONFLICT' ||
     code === 'GATEWAY_RECOVERY_REQUIRED' ||
@@ -96,6 +104,8 @@ export function isSafeNetworkOfflineError(err: unknown): boolean {
   return (
     msg.includes('perangkat sedang offline') ||
     msg.includes('api server tidak dapat diakses') ||
+    msg.includes('koneksi internet terputus') ||
+    msg.includes('terlalu lemah') ||
     msg.includes('failed to fetch') ||
     msg.includes('networkerror') ||
     msg.includes('network request failed') ||
