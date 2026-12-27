@@ -57,7 +57,7 @@ const HEADERS = {
   PENJUALAN: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','HargaJual','Subtotal','HargaBeli','Laba','Customer','Status','DibuatOleh','Dibuat','Discount','Tax','GrandTotal','NoBatch','MetodePembayaran','JenisTransaksi','NoResep','LokasiDetail','Expired','RacikanNama','BiayaRacik','Signa','TipeEtiket'],
   RETUR_JUAL: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','Total','Customer','Alasan','Status','DibuatOleh','Dibuat','NoBatch'],
   OPNAME: ['ID','Tanggal','ProdukID','QtySistem','QtyFisik','Penyesuaian','HargaPenyesuaian','Expired','Catatan','DibuatOleh','Dibuat','NoBatch','NoOpname','AlasanSelisih','StatusSelisih','HargaBeli','NilaiSistem','NilaiFisik'],
-  LOG: ['ID','Waktu','Username','Nama','Aksi','Modul','Detail'],
+  LOG: ['ID','Waktu','Username','Nama','Aksi','Modul','Detail','Perangkat','TerminalID'],
   SETTINGS: ['Key','Value'],
   KARTU_STOK: ['ID','Tanggal','Waktu','ProdukID','NoBatch','Jenis','Ref','QtyMasuk','QtyKeluar','Saldo','Keterangan','User'],
   PRICE_HISTORY: ['ID','Tanggal','Waktu','ProdukID','JenisHarga','SupplierID','HargaLama','HargaBaru','Selisih','PersentasePerubahan','Sumber','Referensi','DicatatOleh','AlasanPerubahan','Dibuat'],
@@ -2095,7 +2095,7 @@ function getCodeCachedLoginMeta_(roleUpper,isLicenseOwner){
   return meta;
 }
 
-function login(emailInput, password) {
+function login(emailInput, password, loginOptions) {
   const loginStartedAt=Date.now();
   pwaGatewayTrace_('LOGIN_START','',loginStartedAt);
   const email=normalizeLicenseEmail_(emailInput);
@@ -2155,11 +2155,13 @@ function login(emailInput, password) {
   }
   pwaGatewayTrace_('LOGIN_SESSION_CREATE_START','',loginStartedAt);
   const token=Utilities.getUuid();
+  const deviceInfo = normalizeAuditDeviceInfo_(loginOptions && loginOptions.deviceInfo);
   const payload={id:u.ID,username:u.Username,nama:u.Nama,role:u.Role,email,isLicenseOwner,
     tenantId:tenant.tenantId,tenantCode:tenant.code,tenantName:tenant.name,loginAt:Date.now(),lastActivity:Date.now()};
+  if (deviceInfo) payload.deviceInfo = deviceInfo;
   CacheService.getScriptCache().put(APP.SESSION_PREFIX+token,JSON.stringify(payload),APP.SESSION_MINUTES*60);
   pwaGatewayTrace_('LOGIN_SESSION_CACHE_COMPLETE','',loginStartedAt);
-  log_({username:u.Username,nama:u.Nama},'LOGIN','AUTH','Login menggunakan email '+email);
+  log_({username:u.Username,nama:u.Nama,deviceInfo:deviceInfo},'LOGIN','AUTH','Login menggunakan email '+email,deviceInfo);
   pwaGatewayTrace_('LOGIN_AUDIT_COMPLETE','',loginStartedAt);
   const loginMeta=getCodeCachedLoginMeta_(payload.role,isLicenseOwner);
   const profileStatus=loginMeta.profileStatus;
@@ -3136,10 +3138,12 @@ function deleteLicenseRecord(token,licenseId){
         const stamp=now_();
         const logRows=physical.map(r=>[
           uid_(),stamp,s.username,s.nama,'HAPUS_LISENSI','LICENSES',
-          (r.email||'')+'; LicenseID '+r.id+'; '+(isChild?'hapus lisensi turunan saja':'hapus lisensi induk beserta turunannya')
+          (r.email||'')+'; LicenseID '+r.id+'; '+(isChild?'hapus lisensi turunan saja':'hapus lisensi induk beserta turunannya'),
+          '',''
         ]);
         const logStart=logSh.getLastRow()+1;
-        logSh.getRange(logStart,1,logRows.length,7).setValues(logRows);
+        const logCols=ensureAuditLogHeaders_(logSh)?9:7;
+        logSh.getRange(logStart,1,logRows.length,logCols).setValues(logCols===9?logRows:logRows.map(x=>x.slice(0,7)));
       }
     }catch(logError){
       // Sama seperti log_(), kegagalan audit tidak membatalkan perubahan utama.
@@ -7518,8 +7522,116 @@ function setSetting_(key,value){
   if(!_SETTINGS_LOOKUP)_SETTINGS_LOOKUP={};_SETTINGS_LOOKUP[key]=value;
   _SETTINGS_CACHE_BY_TENANT[activeTenantId_()]=_SETTINGS_LOOKUP;
 }
-function log_(s,aksi,modul,detail){
-  try{const sh=db_().getSheetByName(APP.SHEETS.LOG);sh.getRange(sh.getLastRow()+1,1,1,7).setValues([[uid_(),now_(),s.username,s.nama,aksi,modul,String(detail||'').slice(0,5000)]]);}catch(e){}
+function normalizeAuditDeviceInfo_(raw) {
+  if (!raw) return null;
+  var obj = raw;
+  if (typeof obj === 'string') {
+    var trimmed = obj.trim();
+    if (!trimmed) return null;
+    if (trimmed.charAt(0) === '{') {
+      try {
+        obj = JSON.parse(trimmed);
+      } catch (e) {
+        var tidJsonFallback = trimmed.match(/\b(TRM-[A-Z0-9]{6,16})\b/i);
+        return {
+          summary: trimmed.slice(0, 240),
+          terminalId: tidJsonFallback ? tidJsonFallback[1].toUpperCase() : '',
+          deviceType: '',
+          os: '',
+          browser: '',
+          displayMode: ''
+        };
+      }
+    } else {
+      var tidPlainMatch = trimmed.match(/\b(TRM-[A-Z0-9]{6,16})\b/i);
+      return {
+        summary: trimmed.slice(0, 240),
+        terminalId: tidPlainMatch ? tidPlainMatch[1].toUpperCase() : '',
+        deviceType: '',
+        os: '',
+        browser: '',
+        displayMode: ''
+      };
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  var clean = function(v, maxLen) {
+    return String(v === undefined || v === null ? '' : v)
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLen || 80);
+  };
+  var terminalRaw = clean(obj.terminalId || obj.TerminalID || obj.terminalID || '', 24).toUpperCase();
+  var terminalId = /^TRM-[A-Z0-9]{6,16}$/.test(terminalRaw) ? terminalRaw : '';
+  var deviceType = clean(obj.deviceType || obj.type || '', 32);
+  var os = clean(obj.os || '', 48);
+  var browser = clean(obj.browser || '', 48);
+  var displayMode = clean(obj.displayMode || '', 24);
+  var summary = clean(obj.summary || '', 240);
+  if (!summary) {
+    summary = [deviceType, os, browser, displayMode, terminalId].filter(Boolean).join(' · ').slice(0, 240);
+  }
+  if (!summary && !terminalId) return null;
+  return {
+    summary: summary || terminalId,
+    terminalId: terminalId,
+    deviceType: deviceType,
+    os: os,
+    browser: browser,
+    displayMode: displayMode
+  };
+}
+function ensureAuditLogHeaders_(sh) {
+  if (!sh) return false;
+  try {
+    if (typeof sh.getMaxColumns === 'function' && sh.getMaxColumns() < 9 && typeof sh.insertColumnsAfter === 'function') {
+      sh.insertColumnsAfter(sh.getMaxColumns(), 9 - sh.getMaxColumns());
+    }
+    var lastCol = typeof sh.getLastColumn === 'function' ? sh.getLastColumn() : 0;
+    if (lastCol < 9) {
+      sh.getRange(1, 8, 1, 2).setValues([['Perangkat', 'TerminalID']]);
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function writeAuditRow_(sh, session, aksi, modul, detail, deviceInfo) {
+  if (!sh) return;
+  var s = session || {};
+  var info = normalizeAuditDeviceInfo_(deviceInfo || s.deviceInfo);
+  var safeDetail = String(detail || '').slice(0, 5000);
+  var hasExtCols = ensureAuditLogHeaders_(sh);
+  if (hasExtCols) {
+    sh.getRange(sh.getLastRow() + 1, 1, 1, 9).setValues([[
+      uid_(),
+      now_(),
+      s.username || '',
+      s.nama || '',
+      aksi,
+      modul,
+      safeDetail,
+      info ? info.summary : '',
+      info ? info.terminalId : ''
+    ]]);
+  } else {
+    var fallbackDetail = info && info.summary && safeDetail.indexOf('[Perangkat:') < 0
+      ? (safeDetail ? safeDetail + ' ' : '') + '[Perangkat: ' + info.summary + ']'
+      : safeDetail;
+    sh.getRange(sh.getLastRow() + 1, 1, 1, 7).setValues([[
+      uid_(),
+      now_(),
+      s.username || '',
+      s.nama || '',
+      aksi,
+      modul,
+      fallbackDetail.slice(0, 5000)
+    ]]);
+  }
+}
+function log_(s,aksi,modul,detail,deviceInfo){
+  try{writeAuditRow_(db_().getSheetByName(APP.SHEETS.LOG),s,aksi,modul,detail,deviceInfo);}catch(e){}
 }
 
 /**
@@ -7535,7 +7647,8 @@ function getAuditLogs(token, limit) {
   if(last<2) return {rows:[],total:0,returned:0};
   const max=Math.max(1,Math.min(5000,Number(limit)||1000));
   const start=Math.max(2,last-max+1);
-  const values=sh.getRange(start,1,last-start+1,7).getDisplayValues();
+  const numCols=Math.min(9,Math.max(7,sh.getLastColumn()||7));
+  const values=sh.getRange(start,1,last-start+1,numCols).getDisplayValues();
 
   // Resolusi akun Pemilik Skrip dilakukan di server; aktivitas Master tidak
   // pernah dikirimkan kepada Admin non-Pemilik Skrip.
@@ -7551,6 +7664,7 @@ function getAuditLogs(token, limit) {
   const isMaster=isLicenseOwner_(s);
   const allRows=values.map(r=>({
     ID:r[0],Waktu:r[1],Username:r[2],Nama:r[3],Aksi:r[4],Modul:r[5],Detail:r[6],
+    Perangkat:r[7]||'',TerminalID:r[8]||'',
     IsMaster:ownerUsernames.has(String(r[2]||'').trim().toLowerCase())
   }));
   const visibleRows=isMaster?allRows:allRows.filter(r=>!r.IsMaster);
@@ -7578,14 +7692,15 @@ function auditLogRows_(){
   const sh=db_().getSheetByName(APP.SHEETS.LOG);
   if(!sh)throw new Error('Sheet LOG_AKTIVITAS tidak ditemukan.');
   if(sh.getLastRow()<2)return {sh:sh,rows:[]};
-  const values=sh.getRange(2,1,sh.getLastRow()-1,7).getValues();
-  return {sh:sh,rows:values.map(r=>({ID:String(r[0]||''),Waktu:r[1],Username:String(r[2]||''),Nama:String(r[3]||''),Aksi:String(r[4]||''),Modul:String(r[5]||''),Detail:String(r[6]||'')}))};
+  const numCols=Math.min(9,Math.max(7,sh.getLastColumn()||7));
+  const values=sh.getRange(2,1,sh.getLastRow()-1,numCols).getValues();
+  return {sh:sh,rows:values.map(r=>({ID:String(r[0]||''),Waktu:r[1],Username:String(r[2]||''),Nama:String(r[3]||''),Aksi:String(r[4]||''),Modul:String(r[5]||''),Detail:String(r[6]||''),Perangkat:String(r[7]||''),TerminalID:String(r[8]||'')}))};
 }
 function auditBackupName_(date){
   return 'audit_log_backup_'+Utilities.formatDate(date||new Date(),Session.getScriptTimeZone(),'yyyyMMdd_HHmmss')+'.json';
 }
 function auditBackupPayload_(rows,createdBy){
-  return {aplikasi:'Apotek Transaction System',format:'apotek-audit-log-backup',versiFormat:1,dibuatPada:now_(),dibuatOleh:String(createdBy||'ADMIN'),jumlahBaris:rows.length,rows:rows.map(r=>({ID:r.ID,Waktu:r.Waktu instanceof Date?r.Waktu.toISOString():String(r.Waktu||''),Username:r.Username,Nama:r.Nama,Aksi:r.Aksi,Modul:r.Modul,Detail:r.Detail}))};
+  return {aplikasi:'Apotek Transaction System',format:'apotek-audit-log-backup',versiFormat:1,dibuatPada:now_(),dibuatOleh:String(createdBy||'ADMIN'),jumlahBaris:rows.length,rows:rows.map(r=>({ID:r.ID,Waktu:r.Waktu instanceof Date?r.Waktu.toISOString():String(r.Waktu||''),Username:r.Username,Nama:r.Nama,Aksi:r.Aksi,Modul:r.Modul,Detail:r.Detail,Perangkat:r.Perangkat||'',TerminalID:r.TerminalID||''}))};
 }
 function auditBackupFolder_(){
   return getApotekStorageFolder_();
@@ -7721,10 +7836,11 @@ function processAuditLogRetention_(){
       if(verify.format!=='apotek-audit-log-backup'||!Array.isArray(verify.rows)||verify.rows.length!==expired.length)throw new Error('Verifikasi cadangan Audit Log gagal; data database tidak dihapus.');
       backupName=name;
       // Hapus hanya setelah file cadangan berhasil dibaca ulang dan diverifikasi.
-      const sh=data.sh,header=sh.getRange(1,1,1,7).getValues();
-      if(keep.length)sh.getRange(2,1,keep.length,7).setValues(keep.map(r=>[r.ID,r.Waktu,r.Username,r.Nama,r.Aksi,r.Modul,r.Detail]));
+      const sh=data.sh;
+      const numCols=ensureAuditLogHeaders_(sh)?9:Math.min(9,Math.max(7,sh.getLastColumn()||7));
+      if(keep.length)sh.getRange(2,1,keep.length,numCols).setValues(keep.map(r=>numCols===9?[r.ID,r.Waktu,r.Username,r.Nama,r.Aksi,r.Modul,r.Detail,r.Perangkat||'',r.TerminalID||'']:[r.ID,r.Waktu,r.Username,r.Nama,r.Aksi,r.Modul,r.Detail]));
       const clearFrom=2+keep.length,oldLast=sh.getLastRow();
-      if(oldLast>=clearFrom)sh.getRange(clearFrom,1,oldLast-clearFrom+1,7).clearContent();
+      if(oldLast>=clearFrom)sh.getRange(clearFrom,1,oldLast-clearFrom+1,numCols).clearContent();
       setSetting_('AUDIT_LOG_BACKUP_LAST',name);
     }
     setSetting_('AUDIT_LOG_RETENTION_LAST_RUN',now_());
@@ -7738,13 +7854,16 @@ function restoreAuditLogBackup(token,payload){
   if(payload.rows.length>100000)throw new Error('Jumlah baris cadangan melebihi batas 100.000 baris.');
   const valid=payload.rows.map((r,i)=>{
     if(!r||typeof r!=='object'||!String(r.ID||'').trim())throw new Error('Baris '+(i+1)+' tidak memiliki ID yang valid.');
-    return [String(r.ID),String(r.Waktu||''),String(r.Username||''),String(r.Nama||''),String(r.Aksi||''),String(r.Modul||''),String(r.Detail||'').slice(0,5000)];
+    return [String(r.ID),String(r.Waktu||''),String(r.Username||''),String(r.Nama||''),String(r.Aksi||''),String(r.Modul||''),String(r.Detail||'').slice(0,5000),String(r.Perangkat||'').slice(0,240),String(r.TerminalID||'').slice(0,24)];
   });
   const lock=LockService.getScriptLock();lock.waitLock(30000);
   try{
     const data=auditLogRows_(),existing=new Set(data.rows.map(r=>r.ID)),add=[],seen=new Set();let skipped=0;
     valid.forEach(r=>{if(existing.has(r[0])||seen.has(r[0]))skipped++;else{seen.add(r[0]);add.push(r);}});
-    if(add.length)data.sh.getRange(data.sh.getLastRow()+1,1,add.length,7).setValues(add);
+    if(add.length){
+      const numCols=ensureAuditLogHeaders_(data.sh)?9:7;
+      data.sh.getRange(data.sh.getLastRow()+1,1,add.length,numCols).setValues(numCols===9?add:add.map(x=>x.slice(0,7)));
+    }
     appendAuditFast_(session,'AUDIT_LOG_RESTORE','AUDIT_LOG',add.length+' baris dipulihkan; '+skipped+' duplikasi dilewati.');
     return {ok:true,restored:add.length,skipped:skipped};
   }finally{lock.releaseLock();}
@@ -10330,11 +10449,9 @@ function getBatchStockIntegrity(token){
  return {checked:keys.length,batchRows:batches.length,stockCardRows:cards.length,issues:issues.slice(0,1000),issueCount:issues.length,diagnosticOnly:true,note:'Perbandingan kumulatif kartu stok dengan saldo batch; perbedaan historis/migrasi perlu diverifikasi sebelum koreksi.'};
 }
 
-function appendAuditFast_(session, aksi, modul, detail) {
+function appendAuditFast_(session, aksi, modul, detail, deviceInfo) {
   try {
-    const sh = cachedSheet_(APP.SHEETS.LOG);
-    if (!sh) return;
-    sh.getRange(sh.getLastRow()+1,1,1,7).setValues([[uid_(), now_(), session.username, session.nama, aksi, modul, String(detail || '').slice(0, 5000)]]);
+    writeAuditRow_(cachedSheet_(APP.SHEETS.LOG), session, aksi, modul, detail, deviceInfo);
   } catch (e) {}
 }
 function readBatchRowsForProductsDirect_(batchSheet, batchHeaders, lastRow, lastCol, productIds, pidColIdx) {
@@ -14037,7 +14154,7 @@ var APOTEK_PWA_V12_REFRESH_SECONDS_=6*60*60;
 function pwaRandomTokenV12_(){return Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,'');}
 function pwaCacheV12_(){return CacheService.getScriptCache();}
 function pwaLoginV12_(email,password,loginOptions){
-  var r=login(email,password);
+  var r=login(email,password,loginOptions);
   if(!r||r.ok!==true)return r;
   var legacy=String(r.token||'');
   if(!legacy)throw new Error('Login berhasil tetapi sesi backend tidak terbentuk.');
