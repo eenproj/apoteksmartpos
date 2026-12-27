@@ -6,6 +6,7 @@ import type {
   ReceiptPrefs,
   UserSession,
 } from '../types/apotek';
+import {getCurrentDeviceInfo, type DeviceInfoPayload} from './deviceInfo';
 import {
   DEFAULT_GAS_ENDPOINT,
   isTrustedGoogleOrigin,
@@ -58,6 +59,7 @@ export interface TabSessionSnapshot {
 export interface LoginFastOptions {
   includeFastBundle?: boolean;
   knownDataRevision?: Record<string, string | number>;
+  deviceInfo?: DeviceInfoPayload;
 }
 
 export interface AuthLoginResponse {
@@ -1357,16 +1359,19 @@ class ApotekSecureClient {
     }
     this.clearAllReadCaches();
     this.clearTabSession();
-    const args: unknown[] = options
-      ? [cleanEmail, cleanPass, options]
-      : [cleanEmail, cleanPass];
+    const deviceInfo = options?.deviceInfo || getCurrentDeviceInfo();
+    const payloadOptions: LoginFastOptions = {
+      ...(options || {}),
+      deviceInfo,
+    };
+    const args: unknown[] = [cleanEmail, cleanPass, payloadOptions];
     const res = await this.rawPostTracked('pwaLoginV12', args);
     const applied = this.applyAuthResponse(res);
     this.emitDiagnosticLog({
       source: 'AUTH',
       level: 'SUCCESS',
       method: 'pwaLoginV12',
-      message: `Login berhasil sebagai ${applied.user?.email || cleanEmail}`,
+      message: `Login berhasil sebagai ${applied.user?.email || cleanEmail} · ${deviceInfo.summary}`,
     });
     return applied;
   }

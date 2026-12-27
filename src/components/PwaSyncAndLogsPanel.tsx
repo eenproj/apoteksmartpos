@@ -5,6 +5,7 @@ import {
   Database,
   Download,
   HardDrive,
+  MonitorSmartphone,
   Pause,
   Play,
   RefreshCw,
@@ -23,6 +24,7 @@ import {
   type ApiDiagnosticLogEntry,
   type CacheTelemetryStats,
 } from '../services/apotekApi';
+import {extractDeviceFromAuditRow} from '../services/deviceInfo';
 
 interface PwaSyncAndLogsPanelProps {
   mode: 'pwaOfflineSync' | 'realtimeLogs';
@@ -1239,41 +1241,59 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 Belum ada entri Audit Log server yang cocok.
               </div>
             ) : (
-              filteredAuditRows.slice(0, 100).map((row, idx) => (
-                <button
-                  key={`m-aud-${String(row.ID || idx)}`}
-                  type="button"
-                  onClick={() => setSelectedAuditRow(row)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-left text-xs active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/40"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-[11px] font-bold text-cyan-700 dark:text-cyan-400">
-                      {String(row.Aksi || '—')}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] text-slate-500">
-                      {formatDateTimeFull(String(row.Waktu || ''))}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-[11px] font-semibold text-slate-900 dark:text-white">
-                    {String(row.Nama || row.Username || '—')} ·{' '}
-                    <span className="font-mono font-normal text-slate-500">{String(row.Modul || '—')}</span>
-                  </div>
-                  <p className="mt-1 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-300">
-                    {String(row.Detail || '—')}
-                  </p>
-                </button>
-              ))
+              filteredAuditRows.slice(0, 100).map((row, idx) => {
+                const device = extractDeviceFromAuditRow(row);
+                const showTerminal = Boolean(
+                  device?.terminalId && !device.label.includes(device.terminalId),
+                );
+                return (
+                  <button
+                    key={`m-aud-${String(row.ID || idx)}`}
+                    type="button"
+                    onClick={() => setSelectedAuditRow(row)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-left text-xs active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/40"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[11px] font-bold text-cyan-700 dark:text-cyan-400">
+                        {String(row.Aksi || '—')}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                        {formatDateTimeFull(String(row.Waktu || ''))}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] font-semibold text-slate-900 dark:text-white">
+                      {String(row.Nama || row.Username || '—')} ·{' '}
+                      <span className="font-mono font-normal text-slate-500">{String(row.Modul || '—')}</span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      {String(row.Detail || '—')}
+                    </p>
+                    {device && (
+                      <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                        <MonitorSmartphone className="h-3 w-3 shrink-0 text-cyan-700 dark:text-cyan-400" />
+                        <span className="truncate">{device.label}</span>
+                        {showTerminal && (
+                          <span className="shrink-0 font-mono font-semibold text-cyan-700 dark:text-cyan-300">
+                            {device.terminalId}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })
             )}
           </div>
 
           <div className="mt-4 hidden overflow-x-auto rounded-lg border border-slate-200 md:block dark:border-slate-800">
-            <table className="w-full min-w-[700px] text-left text-xs">
+            <table className="w-full min-w-[760px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                 <tr>
                   <th className="px-3 py-2.5 font-semibold">Waktu</th>
                   <th className="px-3 py-2.5 font-semibold">Pengguna</th>
                   <th className="px-3 py-2.5 font-semibold">Aksi</th>
                   <th className="px-3 py-2.5 font-semibold">Modul</th>
+                  <th className="px-3 py-2.5 font-semibold">Perangkat</th>
                   <th className="px-3 py-2.5 font-semibold">Detail Aktivitas</th>
                 </tr>
               </thead>
@@ -1281,37 +1301,59 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 {auditLoading && auditRows.length === 0 ? (
                   Array.from({length: 5}).map((_, idx) => (
                     <tr key={idx}>
-                      <td colSpan={5} className="px-3 py-2.5">
+                      <td colSpan={6} className="px-3 py-2.5">
                         <div className="skeleton-shimmer h-5 rounded" />
                       </td>
                     </tr>
                   ))
                 ) : filteredAuditRows.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
                       Belum ada entri Audit Log server yang cocok.
                     </td>
                   </tr>
                 ) : (
-                  filteredAuditRows.slice(0, 100).map((row, idx) => (
-                    <tr key={String(row.ID || idx)} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="px-3 py-2 font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {formatDateTimeFull(String(row.Waktu || ''))}
-                      </td>
-                      <td className="px-3 py-2 font-semibold text-slate-900 dark:text-white">
-                        {String(row.Nama || row.Username || '—')}
-                      </td>
-                      <td className="px-3 py-2 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
-                        {String(row.Aksi || '—')}
-                      </td>
-                      <td className="px-3 py-2 font-mono text-slate-600 dark:text-slate-300">
-                        {String(row.Modul || '—')}
-                      </td>
-                      <td className="max-w-md truncate px-3 py-2 text-slate-700 dark:text-slate-200">
-                        {String(row.Detail || '—')}
-                      </td>
-                    </tr>
-                  ))
+                  filteredAuditRows.slice(0, 100).map((row, idx) => {
+                    const device = extractDeviceFromAuditRow(row);
+                    const showTerminal = Boolean(
+                      device?.terminalId && !device.label.includes(device.terminalId),
+                    );
+                    return (
+                      <tr key={String(row.ID || idx)} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="px-3 py-2 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {formatDateTimeFull(String(row.Waktu || ''))}
+                        </td>
+                        <td className="px-3 py-2 font-semibold text-slate-900 dark:text-white">
+                          {String(row.Nama || row.Username || '—')}
+                        </td>
+                        <td className="px-3 py-2 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
+                          {String(row.Aksi || '—')}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-slate-600 dark:text-slate-300">
+                          {String(row.Modul || '—')}
+                        </td>
+                        <td className="px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          {device ? (
+                            <div className="max-w-[210px]">
+                              <div className="truncate font-medium" title={device.label}>
+                                {device.label}
+                              </div>
+                              {showTerminal && (
+                                <div className="font-mono text-[10px] text-cyan-700 dark:text-cyan-400">
+                                  {device.terminalId}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="max-w-md truncate px-3 py-2 text-slate-700 dark:text-slate-200">
+                          {String(row.Detail || '—')}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1516,6 +1558,24 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     {formatDateTimeFull(String(row.Waktu || ''))}
                   </dd>
                 </div>
+                {(() => {
+                  const parsedDevice = extractDeviceFromAuditRow(row);
+                  if (!parsedDevice) return null;
+                  return (
+                    <div className="flex justify-between gap-2 border-t border-slate-200/70 pt-1.5 dark:border-slate-700/70">
+                      <dt className="shrink-0 text-slate-500">Perangkat / Terminal</dt>
+                      <dd className="min-w-0 text-right text-slate-900 dark:text-white">
+                        <div className="break-words font-medium">{parsedDevice.label}</div>
+                        {parsedDevice.terminalId &&
+                          !parsedDevice.label.includes(parsedDevice.terminalId) && (
+                            <div className="font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
+                              {parsedDevice.terminalId}
+                            </div>
+                          )}
+                      </dd>
+                    </div>
+                  );
+                })()}
               </dl>
               <div className="mt-3 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs break-words text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200">
                 {String(row.Detail || '—')}
