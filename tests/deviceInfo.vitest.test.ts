@@ -223,4 +223,28 @@ describe('deviceInfo', () => {
       mod.filterAuditRows(rows, {dateFrom: '2026-12-24', dateTo: '2026-12-27', device: 'TYPE:Mobile'}),
     ).toHaveLength(1);
   });
+
+  it('validates, normalizes, and extracts session IP addresses from audit rows', async () => {
+    const mod = await import('../src/services/deviceInfo');
+    expect(mod.isValidIpAddress('103.111.22.10')).toBe(true);
+    expect(mod.isValidIpAddress('2001:db8::1')).toBe(true);
+    expect(mod.isValidIpAddress('999.10.10.10')).toBe(false);
+    expect(mod.isValidIpAddress('not-an-ip')).toBe(false);
+    expect(mod.normalizeIpAddress('  203.0.113.5 \n')).toBe('203.0.113.5');
+    expect(mod.normalizeIpAddress('invalid')).toBe('');
+
+    expect(mod.extractIpFromAuditRow({AlamatIP: '103.111.22.10'})).toBe('103.111.22.10');
+    expect(mod.extractIpFromAuditRow({ipAddress: '2001:db8::1'})).toBe('2001:db8::1');
+    expect(
+      mod.extractIpFromAuditRow({
+        DeviceInfo: JSON.stringify({terminalId: 'TRM-1111AAAA', ipAddress: '198.51.100.8'}),
+      }),
+    ).toBe('198.51.100.8');
+    expect(
+      mod.extractIpFromAuditRow({
+        Detail: 'Login berhasil [IP: 192.0.2.55]',
+      }),
+    ).toBe('192.0.2.55');
+    expect(mod.extractIpFromAuditRow({AlamatIP: '999.999.999.999', Detail: 'No IP'})).toBe('');
+  });
 });

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Database,
   Download,
+  Globe,
   HardDrive,
   MonitorSmartphone,
   Pause,
@@ -34,6 +35,7 @@ import {
 import {
   collectUniqueAuditDevices,
   extractDeviceFromAuditRow,
+  extractIpFromAuditRow,
   filterAuditRows,
 } from '../services/deviceInfo';
 
@@ -1328,6 +1330,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             ) : (
               filteredAuditRows.slice(0, 100).map((row, idx) => {
                 const device = extractDeviceFromAuditRow(row);
+                const ip = extractIpFromAuditRow(row);
                 return (
                   <button
                     key={`m-aud-${String(row.ID || idx)}`}
@@ -1350,9 +1353,15 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     <p className="mt-1 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-300">
                       {String(row.Detail || '—')}
                     </p>
-                    {device && (
-                      <div className="mt-2">
-                        <AuditDeviceBadge device={device} compact />
+                    {(device || ip) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {device && <AuditDeviceBadge device={device} compact />}
+                        {ip && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:bg-slate-700/80 dark:text-slate-200">
+                            <Globe className="h-3 w-3 shrink-0 text-slate-500 dark:text-slate-300" />
+                            {ip}
+                          </span>
+                        )}
                       </div>
                     )}
                   </button>
@@ -1362,7 +1371,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
           </div>
 
           <div className="mt-4 hidden overflow-x-auto rounded-lg border border-slate-200 md:block dark:border-slate-800">
-            <table className="w-full min-w-[760px] text-left text-xs">
+            <table className="w-full min-w-[880px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                 <tr>
                   <th className="px-3 py-2.5 font-semibold">Waktu</th>
@@ -1370,6 +1379,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   <th className="px-3 py-2.5 font-semibold">Aksi</th>
                   <th className="px-3 py-2.5 font-semibold">Modul</th>
                   <th className="px-3 py-2.5 font-semibold">Perangkat</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Alamat IP</th>
                   <th className="px-3 py-2.5 font-semibold">Detail Aktivitas</th>
                 </tr>
               </thead>
@@ -1377,20 +1387,21 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 {auditLoading && auditRows.length === 0 ? (
                   Array.from({length: 5}).map((_, idx) => (
                     <tr key={idx}>
-                      <td colSpan={6} className="px-3 py-2.5">
+                      <td colSpan={7} className="px-3 py-2.5">
                         <div className="skeleton-shimmer h-5 rounded" />
                       </td>
                     </tr>
                   ))
                 ) : filteredAuditRows.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
                       Belum ada entri Audit Log server yang cocok.
                     </td>
                   </tr>
                 ) : (
                   filteredAuditRows.slice(0, 100).map((row, idx) => {
                     const device = extractDeviceFromAuditRow(row);
+                    const ip = extractIpFromAuditRow(row);
                     return (
                       <tr key={String(row.ID || idx)} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                         <td className="px-3 py-2 font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -1411,6 +1422,9 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-[11px] whitespace-nowrap text-slate-600 dark:text-slate-300">
+                          {ip || <span className="text-slate-400">—</span>}
                         </td>
                         <td className="max-w-md truncate px-3 py-2 text-slate-700 dark:text-slate-200">
                           {String(row.Detail || '—')}
@@ -1624,20 +1638,32 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 </div>
                 {(() => {
                   const parsedDevice = extractDeviceFromAuditRow(row);
-                  if (!parsedDevice) return null;
+                  const parsedIp = extractIpFromAuditRow(row);
                   return (
-                    <div className="flex justify-between gap-2 border-t border-slate-200/70 pt-1.5 dark:border-slate-700/70">
-                      <dt className="shrink-0 text-slate-500">Perangkat / Terminal</dt>
-                      <dd className="min-w-0 text-right text-slate-900 dark:text-white">
-                        <div className="break-words font-medium">{parsedDevice.label}</div>
-                        {parsedDevice.terminalId &&
-                          !parsedDevice.label.includes(parsedDevice.terminalId) && (
-                            <div className="font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
-                              {parsedDevice.terminalId}
-                            </div>
-                          )}
-                      </dd>
-                    </div>
+                    <>
+                      {parsedDevice && (
+                        <div className="flex justify-between gap-2 border-t border-slate-200/70 pt-1.5 dark:border-slate-700/70">
+                          <dt className="shrink-0 text-slate-500">Perangkat / Terminal</dt>
+                          <dd className="min-w-0 text-right text-slate-900 dark:text-white">
+                            <div className="break-words font-medium">{parsedDevice.label}</div>
+                            {parsedDevice.terminalId &&
+                              !parsedDevice.label.includes(parsedDevice.terminalId) && (
+                                <div className="font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
+                                  {parsedDevice.terminalId}
+                                </div>
+                              )}
+                          </dd>
+                        </div>
+                      )}
+                      {parsedIp && (
+                        <div className="flex justify-between gap-2 border-t border-slate-200/70 pt-1.5 dark:border-slate-700/70">
+                          <dt className="shrink-0 text-slate-500">Alamat IP</dt>
+                          <dd className="font-mono font-semibold text-slate-900 dark:text-white">
+                            {parsedIp}
+                          </dd>
+                        </div>
+                      )}
+                    </>
                   );
                 })()}
               </dl>

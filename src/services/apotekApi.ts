@@ -6,7 +6,12 @@ import type {
   ReceiptPrefs,
   UserSession,
 } from '../types/apotek';
-import {getCurrentDeviceInfo, type DeviceInfoPayload} from './deviceInfo';
+import {
+  fetchPublicIpAddress,
+  getCurrentDeviceInfo,
+  normalizeIpAddress,
+  type DeviceInfoPayload,
+} from './deviceInfo';
 import {
   classifySilentIframeLoadError,
   getPostLoadGraceMs,
@@ -1424,7 +1429,11 @@ class ApotekSecureClient {
     }
     this.clearAllReadCaches();
     this.clearTabSession();
-    const deviceInfo = options?.deviceInfo || getCurrentDeviceInfo();
+    const baseDeviceInfo = options?.deviceInfo || getCurrentDeviceInfo();
+    const detectedIp = normalizeIpAddress(baseDeviceInfo.ipAddress) || (await fetchPublicIpAddress(2500));
+    const deviceInfo: DeviceInfoPayload = detectedIp
+      ? {...baseDeviceInfo, ipAddress: detectedIp}
+      : baseDeviceInfo;
     const payloadOptions: LoginFastOptions = {
       ...(options || {}),
       deviceInfo,

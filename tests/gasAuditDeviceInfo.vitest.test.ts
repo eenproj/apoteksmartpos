@@ -277,7 +277,7 @@ function loadGasAuditContext(logSheet: ReturnType<typeof createMockSheet>) {
 }
 
 describe('GAS backend deviceInfo in AuditLog', () => {
-  it('parses cleanly and declares Perangkat and TerminalID headers on LOG schema', () => {
+  it('parses cleanly and declares Perangkat, TerminalID, and AlamatIP headers on LOG schema', () => {
     const sheet = createMockSheet([]);
     const ctx = loadGasAuditContext(sheet);
     expect(Array.from(ctx.getLogHeaders())).toEqual([
@@ -290,6 +290,7 @@ describe('GAS backend deviceInfo in AuditLog', () => {
       'Detail',
       'Perangkat',
       'TerminalID',
+      'AlamatIP',
     ]);
   });
 
@@ -303,6 +304,7 @@ describe('GAS backend deviceInfo in AuditLog', () => {
         browser: 'Chrome 126',
         displayMode: 'PWA',
         terminalId: 'trm-abcd1234',
+        ipAddress: '103.111.22.10',
         summary: 'Mobile · Android 14\n· Chrome 126 · PWA · TRM-ABCD1234',
       }),
     ).toEqual({
@@ -312,9 +314,10 @@ describe('GAS backend deviceInfo in AuditLog', () => {
       os: 'Android 14',
       browser: 'Chrome 126',
       displayMode: 'PWA',
+      ipAddress: '103.111.22.10',
     });
 
-    // Builds summary automatically when omitted and ignores invalid terminalId
+    // Builds summary automatically when omitted and ignores invalid terminalId / ipAddress
     expect(
       ctx.normalizeAuditDeviceInfo_({
         deviceType: 'Desktop',
@@ -322,6 +325,7 @@ describe('GAS backend deviceInfo in AuditLog', () => {
         browser: 'Edge 126',
         displayMode: 'Browser',
         terminalId: 'INVALID',
+        ipAddress: '999.999.1.1',
       }),
     ).toEqual({
       summary: 'Desktop · Windows 10/11 · Edge 126 · Browser',
@@ -330,6 +334,7 @@ describe('GAS backend deviceInfo in AuditLog', () => {
       os: 'Windows 10/11',
       browser: 'Edge 126',
       displayMode: 'Browser',
+      ipAddress: '',
     });
 
     // Supports JSON string and plain text with terminal ID
@@ -356,6 +361,7 @@ describe('GAS backend deviceInfo in AuditLog', () => {
       os: 'Android 14',
       browser: 'Chrome 126',
       displayMode: 'PWA',
+      ipAddress: '203.0.113.42',
       summary: 'Mobile · Android 14 · Chrome 126 · PWA · TRM-CAFE1234',
     };
 
@@ -363,14 +369,15 @@ describe('GAS backend deviceInfo in AuditLog', () => {
     expect(loginRes.ok).toBe(true);
     expect(loginRes.accessToken).toBeTruthy();
 
-    // Header migrated to 9 columns
-    expect(sheet.rows[0].slice(7, 9)).toEqual(['Perangkat', 'TerminalID']);
+    // Header migrated to 10 columns
+    expect(sheet.rows[0].slice(7, 10)).toEqual(['Perangkat', 'TerminalID', 'AlamatIP']);
 
-    // LOGIN row stored device summary and terminal ID in cols 8 & 9
+    // LOGIN row stored device summary, terminal ID, and IP address in cols 8, 9 & 10
     expect(sheet.rows[1][4]).toBe('LOGIN');
     expect(sheet.rows[1][6]).toBe('Login menggunakan email kasir1@apotek.id');
     expect(sheet.rows[1][7]).toBe(deviceInfo.summary);
     expect(sheet.rows[1][8]).toBe('TRM-CAFE1234');
+    expect(sheet.rows[1][9]).toBe('203.0.113.42');
 
     // LOGOUT reuses session deviceInfo automatically
     const logoutRes = ctx.pwaLogoutV12_(loginRes.accessToken, loginRes.refreshToken);
@@ -378,16 +385,29 @@ describe('GAS backend deviceInfo in AuditLog', () => {
     expect(sheet.rows[2][4]).toBe('LOGOUT');
     expect(sheet.rows[2][7]).toBe(deviceInfo.summary);
     expect(sheet.rows[2][8]).toBe('TRM-CAFE1234');
+    expect(sheet.rows[2][9]).toBe('203.0.113.42');
 
-    // getAuditLogs returns Perangkat and TerminalID (newest first)
+    // getAuditLogs returns Perangkat, TerminalID, and AlamatIP (newest first)
     const logs = ctx.getAuditLogs('TOKEN', 10);
     expect(logs.total).toBe(2);
     expect(logs.rows[0].Aksi).toBe('LOGOUT');
     expect(logs.rows[0].Perangkat).toBe(deviceInfo.summary);
     expect(logs.rows[0].TerminalID).toBe('TRM-CAFE1234');
+    expect(logs.rows[0].AlamatIP).toBe('203.0.113.42');
     expect(logs.rows[1].Aksi).toBe('LOGIN');
     expect(logs.rows[1].Perangkat).toBe(deviceInfo.summary);
     expect(logs.rows[1].TerminalID).toBe('TRM-CAFE1234');
+    expect(logs.rows[1].AlamatIP).toBe('203.0.113.42');
+  });
+
+  it('migrates 9-column LOG_AKTIVITAS sheet to 10 columns by adding AlamatIP header', () => {
+    const sheet = createMockSheet(
+      [['ID', 'Waktu', 'Username', 'Nama', 'Aksi', 'Modul', 'Detail', 'Perangkat', 'TerminalID']],
+      9,
+    );
+    const ctx = loadGasAuditContext(sheet);
+    expect(ctx.ensureAuditLogHeaders_(sheet)).toBe(true);
+    expect(sheet.rows[0].slice(7, 10)).toEqual(['Perangkat', 'TerminalID', 'AlamatIP']);
   });
 
   it('reads legacy 7-column AuditLog rows cleanly and preserves device fields in backup/restore', () => {
@@ -403,6 +423,7 @@ describe('GAS backend deviceInfo in AuditLog', () => {
     const oldLogs = ctx.getAuditLogs('TOKEN', 10);
     expect(oldLogs.rows[0].Perangkat).toBe('');
     expect(oldLogs.rows[0].TerminalID).toBe('');
+    expect(oldLogs.rows[0].AlamatIP).toBe('');
 
     const restored = ctx.restoreAuditLogBackup('TOKEN', {
       format: 'apotek-audit-log-backup',
@@ -417,6 +438,7 @@ describe('GAS backend deviceInfo in AuditLog', () => {
           Detail: 'Login baru',
           Perangkat: 'Desktop · Windows 10/11 · Chrome 126 · Browser · TRM-1234ABCD',
           TerminalID: 'TRM-1234ABCD',
+          AlamatIP: '2001:db8::1',
         },
         {
           ID: 'OLD-2',
@@ -436,11 +458,13 @@ describe('GAS backend deviceInfo in AuditLog', () => {
     const oldRow = backup.rows.find((r: Record<string, unknown>) => r.ID === 'OLD-2');
     expect(newRow.Perangkat).toBe('Desktop · Windows 10/11 · Chrome 126 · Browser · TRM-1234ABCD');
     expect(newRow.TerminalID).toBe('TRM-1234ABCD');
+    expect(newRow.AlamatIP).toBe('2001:db8::1');
     expect(oldRow.Perangkat).toBe('');
     expect(oldRow.TerminalID).toBe('');
+    expect(oldRow.AlamatIP).toBe('');
   });
 
-  it('falls back to embedding [Perangkat: ...] inside Detail when sheet cannot expand beyond 7 columns', () => {
+  it('falls back to embedding [Perangkat: ...] and [IP: ...] inside Detail when sheet cannot expand beyond 7 columns', () => {
     const lockedSheet = createMockSheet(
       [['ID', 'Waktu', 'Username', 'Nama', 'Aksi', 'Modul', 'Detail']],
       7,
@@ -456,11 +480,47 @@ describe('GAS backend deviceInfo in AuditLog', () => {
       'LOGIN',
       'AUTH',
       'Login fallback',
-      {summary: 'Mobile · iOS 17.5 · Safari 17 · PWA · TRM-SAFE0001', terminalId: 'TRM-SAFE0001'},
+      {
+        summary: 'Mobile · iOS 17.5 · Safari 17 · PWA · TRM-SAFE0001',
+        terminalId: 'TRM-SAFE0001',
+        ipAddress: '198.51.100.7',
+      },
     );
     expect(lockedSheet.rows[1].length).toBe(7);
     expect(lockedSheet.rows[1][6]).toBe(
-      'Login fallback [Perangkat: Mobile · iOS 17.5 · Safari 17 · PWA · TRM-SAFE0001]',
+      'Login fallback [Perangkat: Mobile · iOS 17.5 · Safari 17 · PWA · TRM-SAFE0001] [IP: 198.51.100.7]',
     );
+  });
+
+  it('filters inventory rows strictly by exact category in getInventoryPage', () => {
+    const ctx = loadGasAuditContext(createMockSheet([]));
+    Object.assign(ctx, {
+      productIndex_: () => ({
+        byId: {
+          P1: {ID: 'P1', NamaProduk: 'Paracetamol', KodeProduk: 'OBT-1', KategoriID: 'K1', StokMinimal: 5, SatuanID: 'S1', RakID: 'R1'},
+          P2: {ID: 'P2', NamaProduk: 'Amoxicillin', KodeProduk: 'OBT-2', KategoriID: 'K2', StokMinimal: 5, SatuanID: 'S1', RakID: 'R1'},
+        },
+      }),
+      rows_: () => [
+        {ID: 'B1', ProdukID: 'P1', NoBatch: 'A1', Qty: 10, HargaBeli: 1000, Expired: '2027-05-01'},
+        {ID: 'B2', ProdukID: 'P2', NoBatch: 'B1', Qty: 8, HargaBeli: 2000, Expired: '2027-06-01'},
+      ],
+      buildStockIndex_: () => ({byProduct: {P1: 10, P2: 8}}),
+      masterRows_: (name: string) => {
+        if (name === 'KATEGORI') return [{ID: 'K1', Nama: 'Obat Bebas'}, {ID: 'K2', Nama: 'Obat Bebas Terbatas'}];
+        if (name === 'SATUAN') return [{ID: 'S1', Nama: 'Strip'}];
+        if (name === 'RAK') return [{ID: 'R1', Nama: 'Rak A'}];
+        return [];
+      },
+      map_: (arr: Array<{ID: string; Nama: string}>) =>
+        Object.fromEntries(arr.map((x) => [x.ID, x.Nama])),
+      today_: () => '2026-12-27',
+      dateStr_: (v: string) => v,
+      num_: (v: unknown) => Number(v) || 0,
+    });
+    const res = ctx.getInventoryPage('TOKEN', 1, 25, {category: 'Obat Bebas'});
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].NamaProduk).toBe('Paracetamol');
+    expect(res.rows[0].Kategori).toBe('Obat Bebas');
   });
 });

@@ -9,6 +9,7 @@ import {
   FileDown,
   FileSpreadsheet,
   FileText,
+  Globe,
   ImagePlus,
   Info,
   MonitorSmartphone,
@@ -41,6 +42,7 @@ import {apotekApi} from '../services/apotekApi';
 import {
   collectUniqueAuditDevices,
   extractDeviceFromAuditRow,
+  extractIpFromAuditRow,
   filterAuditRows,
   getCurrentDeviceInfo,
 } from '../services/deviceInfo';
@@ -2216,6 +2218,7 @@ export const LaporanConfigPage: React.FC<{
               ) : (
                 filteredAudit.slice(0, 120).map((row, idx) => {
                   const device = extractDeviceFromAuditRow(row);
+                  const ip = extractIpFromAuditRow(row);
                   return (
                     <button
                       type="button"
@@ -2246,9 +2249,15 @@ export const LaporanConfigPage: React.FC<{
                       <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed break-words text-slate-600 dark:text-slate-300">
                         {String(row.Detail || row.Keterangan || '-')}
                       </p>
-                      {device && (
-                        <div className="mt-2">
-                          <AuditDeviceBadge device={device} compact />
+                      {(device || ip) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          {device && <AuditDeviceBadge device={device} compact />}
+                          {ip && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:bg-slate-700/80 dark:text-slate-200">
+                              <Globe className="h-3 w-3 shrink-0 text-slate-500 dark:text-slate-300" />
+                              {ip}
+                            </span>
+                          )}
                         </div>
                       )}
                     </button>
@@ -2265,25 +2274,27 @@ export const LaporanConfigPage: React.FC<{
                     <th className="py-2.5 pr-3 font-semibold">Aksi</th>
                     <th className="py-2.5 pr-3 font-semibold">Modul</th>
                     <th className="py-2.5 pr-3 font-semibold">Perangkat</th>
+                    <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">Alamat IP</th>
                     <th className="py-2.5 font-semibold">Detail</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {auditLoading ? (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                      <td colSpan={7} className="py-8 text-center text-slate-500">
                         Memuat audit log...
                       </td>
                     </tr>
                   ) : filteredAudit.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                      <td colSpan={7} className="py-8 text-center text-slate-500">
                         Tidak ada log aktivitas ditemukan.
                       </td>
                     </tr>
                   ) : (
                     filteredAudit.slice(0, 120).map((row, idx) => {
                       const device = extractDeviceFromAuditRow(row);
+                      const ip = extractIpFromAuditRow(row);
                       return (
                         <tr key={idx}>
                           <td className="py-2.5 pr-3 font-mono text-[11px]">
@@ -2304,6 +2315,9 @@ export const LaporanConfigPage: React.FC<{
                             ) : (
                               <span className="text-slate-400">—</span>
                             )}
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[11px] whitespace-nowrap text-slate-600 dark:text-slate-300">
+                            {ip || <span className="text-slate-400">—</span>}
                           </td>
                           <td className="py-2.5 text-slate-600 dark:text-slate-400">
                             {String(row.Detail || row.Keterangan || '-')}
@@ -2621,16 +2635,38 @@ export const LaporanConfigPage: React.FC<{
 
               {(() => {
                 const parsedDevice = extractDeviceFromAuditRow(detailAuditLog);
-                if (!parsedDevice) return null;
+                const parsedIp = extractIpFromAuditRow(detailAuditLog);
+                if (!parsedDevice && !parsedIp) return null;
                 return (
                   <div className="rounded-xl border border-cyan-200/80 bg-cyan-50/50 p-3 dark:border-cyan-900/60 dark:bg-cyan-950/30">
-                    <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-800 dark:text-cyan-300">
-                      <MonitorSmartphone className="h-3.5 w-3.5 shrink-0" />
-                      <span>Perangkat &amp; ID Terminal</span>
-                    </div>
-                    <div className="mt-1.5">
-                      <AuditDeviceBadge device={parsedDevice} />
-                    </div>
+                    {parsedDevice && (
+                      <>
+                        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-800 dark:text-cyan-300">
+                          <MonitorSmartphone className="h-3.5 w-3.5 shrink-0" />
+                          <span>Perangkat &amp; ID Terminal</span>
+                        </div>
+                        <div className="mt-1.5">
+                          <AuditDeviceBadge device={parsedDevice} />
+                        </div>
+                      </>
+                    )}
+                    {parsedIp && (
+                      <div
+                        className={`flex items-center justify-between gap-2 ${
+                          parsedDevice
+                            ? 'mt-2.5 border-t border-cyan-200/70 pt-2 dark:border-cyan-800/60'
+                            : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-800 dark:text-cyan-300">
+                          <Globe className="h-3.5 w-3.5 shrink-0" />
+                          <span>Alamat IP Sesi</span>
+                        </div>
+                        <span className="font-mono text-[11px] font-bold text-slate-900 dark:text-white">
+                          {parsedIp}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -2657,6 +2693,13 @@ export const LaporanConfigPage: React.FC<{
                   'TerminalID',
                   'TerminalId',
                   'terminalId',
+                  'AlamatIP',
+                  'alamatIp',
+                  'SessionIP',
+                  'IpAddress',
+                  'ipAddress',
+                  'IP',
+                  'ip',
                 ]);
                 const extras = Object.entries(detailAuditLog).filter(
                   ([k, v]) => !skip.has(k) && v !== '' && v != null,

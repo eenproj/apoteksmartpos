@@ -57,7 +57,7 @@ const HEADERS = {
   PENJUALAN: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','HargaJual','Subtotal','HargaBeli','Laba','Customer','Status','DibuatOleh','Dibuat','Discount','Tax','GrandTotal','NoBatch','MetodePembayaran','JenisTransaksi','NoResep','LokasiDetail','Expired','RacikanNama','BiayaRacik','Signa','TipeEtiket'],
   RETUR_JUAL: ['ID','Tanggal','NoStruk','ProdukID','Qty','SatuanID','Total','Customer','Alasan','Status','DibuatOleh','Dibuat','NoBatch'],
   OPNAME: ['ID','Tanggal','ProdukID','QtySistem','QtyFisik','Penyesuaian','HargaPenyesuaian','Expired','Catatan','DibuatOleh','Dibuat','NoBatch','NoOpname','AlasanSelisih','StatusSelisih','HargaBeli','NilaiSistem','NilaiFisik'],
-  LOG: ['ID','Waktu','Username','Nama','Aksi','Modul','Detail','Perangkat','TerminalID'],
+  LOG: ['ID','Waktu','Username','Nama','Aksi','Modul','Detail','Perangkat','TerminalID','AlamatIP'],
   SETTINGS: ['Key','Value'],
   KARTU_STOK: ['ID','Tanggal','Waktu','ProdukID','NoBatch','Jenis','Ref','QtyMasuk','QtyKeluar','Saldo','Keterangan','User'],
   PRICE_HISTORY: ['ID','Tanggal','Waktu','ProdukID','JenisHarga','SupplierID','HargaLama','HargaBaru','Selisih','PersentasePerubahan','Sumber','Referensi','DicatatOleh','AlasanPerubahan','Dibuat'],
@@ -3139,11 +3139,11 @@ function deleteLicenseRecord(token,licenseId){
         const logRows=physical.map(r=>[
           uid_(),stamp,s.username,s.nama,'HAPUS_LISENSI','LICENSES',
           (r.email||'')+'; LicenseID '+r.id+'; '+(isChild?'hapus lisensi turunan saja':'hapus lisensi induk beserta turunannya'),
-          '',''
+          '','',''
         ]);
         const logStart=logSh.getLastRow()+1;
-        const logCols=ensureAuditLogHeaders_(logSh)?9:7;
-        logSh.getRange(logStart,1,logRows.length,logCols).setValues(logCols===9?logRows:logRows.map(x=>x.slice(0,7)));
+        const logCols=ensureAuditLogHeaders_(logSh)?10:7;
+        logSh.getRange(logStart,1,logRows.length,logCols).setValues(logCols===10?logRows:logRows.map(x=>x.slice(0,7)));
       }
     }catch(logError){
       // Sama seperti log_(), kegagalan audit tidak membatalkan perubahan utama.
@@ -3274,9 +3274,10 @@ function getInventoryPage(token,page,pageSize,filters){
     all.push({ID:b.ID,ProdukID:p.ID,NamaProduk:p.NamaProduk,KodeProduk:p.KodeProduk,Barcode:p.Barcode||'',Kategori:cats[p.KategoriID]||'',NoBatch:b.NoBatch,Qty:qty,TotalQty:totalQty,StokMinimal:minimum,Satuan:units[p.SatuanID]||'',StatusStok:totalQty===0?'KOSONG':totalQty>minimum?'POSITIF':totalQty<minimum?'NEGATIF':'NORMAL',Expired:b.Expired?dateStr_(b.Expired):'',LokasiRak:racks[p.RakID]||'',LokasiDetail:b.LokasiDetail||'',HargaBeli:num_(b.HargaBeli),RakNama:racks[p.RakID]||''});
   }
   const summary={totalUniqueProducts:new Set(all.map(x=>String(x.ProdukID))).size,negativeProducts:new Set(all.filter(x=>x.StatusStok==='NEGATIF').map(x=>String(x.ProdukID))).size};
-  const f=filters||{},q=String(f.q||'').trim().toLowerCase(),expiry=String(f.expiry||'all'),status=String(f.status||'all'),low=!!f.lowStock;
+  const f=filters||{},q=String(f.q||'').trim().toLowerCase(),category=String(f.category||'').trim().toLowerCase(),expiry=String(f.expiry||'all'),status=String(f.status||'all'),low=!!f.lowStock;
   const filtered=all.filter(x=>{
     if(status!=='all'&&x.StatusStok!==status)return false;
+    if(category&&category!=='all'&&String(x.Kategori||'').trim().toLowerCase()!==category)return false;
     if(low&&Number(x.TotalQty)>Number(x.StokMinimal))return false;
     if(expiry!=='all'){
       if(!x.Expired)return false;
@@ -7522,6 +7523,16 @@ function setSetting_(key,value){
   if(!_SETTINGS_LOOKUP)_SETTINGS_LOOKUP={};_SETTINGS_LOOKUP[key]=value;
   _SETTINGS_CACHE_BY_TENANT[activeTenantId_()]=_SETTINGS_LOOKUP;
 }
+function normalizeAuditIp_(raw) {
+  var s = String(raw === undefined || raw === null ? '' : raw)
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 64);
+  if (!s) return '';
+  var ipv4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+  var ipv6 = /^(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}$|^::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}$|^(?:[0-9a-f]{1,4}:){1,7}:$|^(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}$|^(?:[0-9a-f]{1,4}:){1,5}(?::[0-9a-f]{1,4}){1,2}$|^(?:[0-9a-f]{1,4}:){1,4}(?::[0-9a-f]{1,4}){1,3}$|^(?:[0-9a-f]{1,4}:){1,3}(?::[0-9a-f]{1,4}){1,4}$|^(?:[0-9a-f]{1,4}:){1,2}(?::[0-9a-f]{1,4}){1,5}$|^[0-9a-f]{1,4}:(?::[0-9a-f]{1,4}){1,6}$/i;
+  return (ipv4.test(s) || ipv6.test(s)) ? s : '';
+}
 function normalizeAuditDeviceInfo_(raw) {
   if (!raw) return null;
   var obj = raw;
@@ -7539,7 +7550,8 @@ function normalizeAuditDeviceInfo_(raw) {
           deviceType: '',
           os: '',
           browser: '',
-          displayMode: ''
+          displayMode: '',
+          ipAddress: ''
         };
       }
     } else {
@@ -7550,7 +7562,8 @@ function normalizeAuditDeviceInfo_(raw) {
         deviceType: '',
         os: '',
         browser: '',
-        displayMode: ''
+        displayMode: '',
+        ipAddress: ''
       };
     }
   }
@@ -7568,29 +7581,33 @@ function normalizeAuditDeviceInfo_(raw) {
   var os = clean(obj.os || '', 48);
   var browser = clean(obj.browser || '', 48);
   var displayMode = clean(obj.displayMode || '', 24);
+  var ipAddress = normalizeAuditIp_(obj.ipAddress || obj.AlamatIP || obj.ip || obj.IP || '');
   var summary = clean(obj.summary || '', 240);
   if (!summary) {
     summary = [deviceType, os, browser, displayMode, terminalId].filter(Boolean).join(' · ').slice(0, 240);
   }
-  if (!summary && !terminalId) return null;
+  if (!summary && !terminalId && !ipAddress) return null;
   return {
     summary: summary || terminalId,
     terminalId: terminalId,
     deviceType: deviceType,
     os: os,
     browser: browser,
-    displayMode: displayMode
+    displayMode: displayMode,
+    ipAddress: ipAddress
   };
 }
 function ensureAuditLogHeaders_(sh) {
   if (!sh) return false;
   try {
-    if (typeof sh.getMaxColumns === 'function' && sh.getMaxColumns() < 9 && typeof sh.insertColumnsAfter === 'function') {
-      sh.insertColumnsAfter(sh.getMaxColumns(), 9 - sh.getMaxColumns());
+    if (typeof sh.getMaxColumns === 'function' && sh.getMaxColumns() < 10 && typeof sh.insertColumnsAfter === 'function') {
+      sh.insertColumnsAfter(sh.getMaxColumns(), 10 - sh.getMaxColumns());
     }
     var lastCol = typeof sh.getLastColumn === 'function' ? sh.getLastColumn() : 0;
     if (lastCol < 9) {
-      sh.getRange(1, 8, 1, 2).setValues([['Perangkat', 'TerminalID']]);
+      sh.getRange(1, 8, 1, 3).setValues([['Perangkat', 'TerminalID', 'AlamatIP']]);
+    } else if (lastCol < 10) {
+      sh.getRange(1, 10, 1, 1).setValues([['AlamatIP']]);
     }
     return true;
   } catch (e) {
@@ -7604,7 +7621,7 @@ function writeAuditRow_(sh, session, aksi, modul, detail, deviceInfo) {
   var safeDetail = String(detail || '').slice(0, 5000);
   var hasExtCols = ensureAuditLogHeaders_(sh);
   if (hasExtCols) {
-    sh.getRange(sh.getLastRow() + 1, 1, 1, 9).setValues([[
+    sh.getRange(sh.getLastRow() + 1, 1, 1, 10).setValues([[
       uid_(),
       now_(),
       s.username || '',
@@ -7613,12 +7630,17 @@ function writeAuditRow_(sh, session, aksi, modul, detail, deviceInfo) {
       modul,
       safeDetail,
       info ? info.summary : '',
-      info ? info.terminalId : ''
+      info ? info.terminalId : '',
+      info ? (info.ipAddress || '') : ''
     ]]);
   } else {
-    var fallbackDetail = info && info.summary && safeDetail.indexOf('[Perangkat:') < 0
-      ? (safeDetail ? safeDetail + ' ' : '') + '[Perangkat: ' + info.summary + ']'
-      : safeDetail;
+    var fallbackDetail = safeDetail;
+    if (info && info.summary && fallbackDetail.indexOf('[Perangkat:') < 0) {
+      fallbackDetail = (fallbackDetail ? fallbackDetail + ' ' : '') + '[Perangkat: ' + info.summary + ']';
+    }
+    if (info && info.ipAddress && fallbackDetail.indexOf('[IP:') < 0) {
+      fallbackDetail = (fallbackDetail ? fallbackDetail + ' ' : '') + '[IP: ' + info.ipAddress + ']';
+    }
     sh.getRange(sh.getLastRow() + 1, 1, 1, 7).setValues([[
       uid_(),
       now_(),
@@ -7647,7 +7669,7 @@ function getAuditLogs(token, limit) {
   if(last<2) return {rows:[],total:0,returned:0};
   const max=Math.max(1,Math.min(5000,Number(limit)||1000));
   const start=Math.max(2,last-max+1);
-  const numCols=Math.min(9,Math.max(7,sh.getLastColumn()||7));
+  const numCols=Math.min(10,Math.max(7,sh.getLastColumn()||7));
   const values=sh.getRange(start,1,last-start+1,numCols).getDisplayValues();
 
   // Resolusi akun Pemilik Skrip dilakukan di server; aktivitas Master tidak
@@ -7664,7 +7686,7 @@ function getAuditLogs(token, limit) {
   const isMaster=isLicenseOwner_(s);
   const allRows=values.map(r=>({
     ID:r[0],Waktu:r[1],Username:r[2],Nama:r[3],Aksi:r[4],Modul:r[5],Detail:r[6],
-    Perangkat:r[7]||'',TerminalID:r[8]||'',
+    Perangkat:r[7]||'',TerminalID:r[8]||'',AlamatIP:r[9]||'',
     IsMaster:ownerUsernames.has(String(r[2]||'').trim().toLowerCase())
   }));
   const visibleRows=isMaster?allRows:allRows.filter(r=>!r.IsMaster);
@@ -7692,15 +7714,15 @@ function auditLogRows_(){
   const sh=db_().getSheetByName(APP.SHEETS.LOG);
   if(!sh)throw new Error('Sheet LOG_AKTIVITAS tidak ditemukan.');
   if(sh.getLastRow()<2)return {sh:sh,rows:[]};
-  const numCols=Math.min(9,Math.max(7,sh.getLastColumn()||7));
+  const numCols=Math.min(10,Math.max(7,sh.getLastColumn()||7));
   const values=sh.getRange(2,1,sh.getLastRow()-1,numCols).getValues();
-  return {sh:sh,rows:values.map(r=>({ID:String(r[0]||''),Waktu:r[1],Username:String(r[2]||''),Nama:String(r[3]||''),Aksi:String(r[4]||''),Modul:String(r[5]||''),Detail:String(r[6]||''),Perangkat:String(r[7]||''),TerminalID:String(r[8]||'')}))};
+  return {sh:sh,rows:values.map(r=>({ID:String(r[0]||''),Waktu:r[1],Username:String(r[2]||''),Nama:String(r[3]||''),Aksi:String(r[4]||''),Modul:String(r[5]||''),Detail:String(r[6]||''),Perangkat:String(r[7]||''),TerminalID:String(r[8]||''),AlamatIP:String(r[9]||'')}) )};
 }
 function auditBackupName_(date){
   return 'audit_log_backup_'+Utilities.formatDate(date||new Date(),Session.getScriptTimeZone(),'yyyyMMdd_HHmmss')+'.json';
 }
 function auditBackupPayload_(rows,createdBy){
-  return {aplikasi:'Apotek Transaction System',format:'apotek-audit-log-backup',versiFormat:1,dibuatPada:now_(),dibuatOleh:String(createdBy||'ADMIN'),jumlahBaris:rows.length,rows:rows.map(r=>({ID:r.ID,Waktu:r.Waktu instanceof Date?r.Waktu.toISOString():String(r.Waktu||''),Username:r.Username,Nama:r.Nama,Aksi:r.Aksi,Modul:r.Modul,Detail:r.Detail,Perangkat:r.Perangkat||'',TerminalID:r.TerminalID||''}))};
+  return {aplikasi:'Apotek Transaction System',format:'apotek-audit-log-backup',versiFormat:1,dibuatPada:now_(),dibuatOleh:String(createdBy||'ADMIN'),jumlahBaris:rows.length,rows:rows.map(r=>({ID:r.ID,Waktu:r.Waktu instanceof Date?r.Waktu.toISOString():String(r.Waktu||''),Username:r.Username,Nama:r.Nama,Aksi:r.Aksi,Modul:r.Modul,Detail:r.Detail,Perangkat:r.Perangkat||'',TerminalID:r.TerminalID||'',AlamatIP:r.AlamatIP||''}))};
 }
 function auditBackupFolder_(){
   return getApotekStorageFolder_();
@@ -7837,8 +7859,8 @@ function processAuditLogRetention_(){
       backupName=name;
       // Hapus hanya setelah file cadangan berhasil dibaca ulang dan diverifikasi.
       const sh=data.sh;
-      const numCols=ensureAuditLogHeaders_(sh)?9:Math.min(9,Math.max(7,sh.getLastColumn()||7));
-      if(keep.length)sh.getRange(2,1,keep.length,numCols).setValues(keep.map(r=>numCols===9?[r.ID,r.Waktu,r.Username,r.Nama,r.Aksi,r.Modul,r.Detail,r.Perangkat||'',r.TerminalID||'']:[r.ID,r.Waktu,r.Username,r.Nama,r.Aksi,r.Modul,r.Detail]));
+      const numCols=ensureAuditLogHeaders_(sh)?10:Math.min(9,Math.max(7,sh.getLastColumn()||7));
+      if(keep.length)sh.getRange(2,1,keep.length,numCols).setValues(keep.map(r=>numCols===10?[r.ID,r.Waktu,r.Username,r.Nama,r.Aksi,r.Modul,r.Detail,r.Perangkat||'',r.TerminalID||'',r.AlamatIP||'']:numCols===9?[r.ID,r.Waktu,r.Username,r.Nama,r.Aksi,r.Modul,r.Detail,r.Perangkat||'',r.TerminalID||'']:[r.ID,r.Waktu,r.Username,r.Nama,r.Aksi,r.Modul,r.Detail]));
       const clearFrom=2+keep.length,oldLast=sh.getLastRow();
       if(oldLast>=clearFrom)sh.getRange(clearFrom,1,oldLast-clearFrom+1,numCols).clearContent();
       setSetting_('AUDIT_LOG_BACKUP_LAST',name);
@@ -7854,15 +7876,15 @@ function restoreAuditLogBackup(token,payload){
   if(payload.rows.length>100000)throw new Error('Jumlah baris cadangan melebihi batas 100.000 baris.');
   const valid=payload.rows.map((r,i)=>{
     if(!r||typeof r!=='object'||!String(r.ID||'').trim())throw new Error('Baris '+(i+1)+' tidak memiliki ID yang valid.');
-    return [String(r.ID),String(r.Waktu||''),String(r.Username||''),String(r.Nama||''),String(r.Aksi||''),String(r.Modul||''),String(r.Detail||'').slice(0,5000),String(r.Perangkat||'').slice(0,240),String(r.TerminalID||'').slice(0,24)];
+    return [String(r.ID),String(r.Waktu||''),String(r.Username||''),String(r.Nama||''),String(r.Aksi||''),String(r.Modul||''),String(r.Detail||'').slice(0,5000),String(r.Perangkat||'').slice(0,240),String(r.TerminalID||'').slice(0,24),normalizeAuditIp_(r.AlamatIP||r.ipAddress||r.IP||'')];
   });
   const lock=LockService.getScriptLock();lock.waitLock(30000);
   try{
     const data=auditLogRows_(),existing=new Set(data.rows.map(r=>r.ID)),add=[],seen=new Set();let skipped=0;
     valid.forEach(r=>{if(existing.has(r[0])||seen.has(r[0]))skipped++;else{seen.add(r[0]);add.push(r);}});
     if(add.length){
-      const numCols=ensureAuditLogHeaders_(data.sh)?9:7;
-      data.sh.getRange(data.sh.getLastRow()+1,1,add.length,numCols).setValues(numCols===9?add:add.map(x=>x.slice(0,7)));
+      const numCols=ensureAuditLogHeaders_(data.sh)?10:7;
+      data.sh.getRange(data.sh.getLastRow()+1,1,add.length,numCols).setValues(numCols===10?add:add.map(x=>x.slice(0,7)));
     }
     appendAuditFast_(session,'AUDIT_LOG_RESTORE','AUDIT_LOG',add.length+' baris dipulihkan; '+skipped+' duplikasi dilewati.');
     return {ok:true,restored:add.length,skipped:skipped};

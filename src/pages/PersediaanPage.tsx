@@ -139,6 +139,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   >('all');
   const [quickReorderBusy, setQuickReorderBusy] = useState(false);
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [expiryFilter, setExpiryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [lowStockOnly, setLowStockOnly] = useState(false);
@@ -386,6 +387,30 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     return map;
   }, [data?.master?.produk]);
 
+  const quickCategories = useMemo(() => {
+    const map = new Map<string, string>();
+    (data?.master?.kategori || []).forEach((item) => {
+      if (String(item.Status || 'AKTIF').toUpperCase() === 'NONAKTIF') return;
+      const name = String(item.Nama || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!map.has(key)) map.set(key, name);
+    });
+    rows.forEach((r) => {
+      const name = String(r.Kategori || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!map.has(key)) map.set(key, name);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [data?.master?.kategori, rows]);
+
+  const displayedRows = useMemo(() => {
+    if (categoryFilter === 'all') return rows;
+    const target = categoryFilter.trim().toLowerCase();
+    return rows.filter((r) => String(r.Kategori || '').trim().toLowerCase() === target);
+  }, [rows, categoryFilter]);
+
   const loadInventory = useCallback(
     async (targetPage = 1) => {
       if (mode !== 'stok') return;
@@ -396,7 +421,8 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           targetPage,
           25,
           {
-            q: search,
+            q: search || (categoryFilter !== 'all' ? categoryFilter : ''),
+            category: categoryFilter,
             expiry: expiryFilter,
             status: statusFilter,
             lowStock: lowStockOnly,
@@ -412,7 +438,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         setLoading(false);
       }
     },
-    [mode, search, expiryFilter, statusFilter, lowStockOnly, showToast],
+    [mode, search, categoryFilter, expiryFilter, statusFilter, lowStockOnly, showToast],
   );
 
   useEffect(() => {
@@ -1217,6 +1243,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             type="button"
             onClick={() => {
               setSearch('');
+              setCategoryFilter('all');
               setExpiryFilter('all');
               setStatusFilter('all');
               setLowStockOnly(false);
@@ -1227,17 +1254,59 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </button>
         </div>
 
+        {quickCategories.length > 0 && (
+          <div
+            role="group"
+            aria-label="Filter kategori cepat"
+            className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-1"
+          >
+            <span className="shrink-0 pr-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              Kategori:
+            </span>
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('all')}
+              aria-pressed={categoryFilter === 'all'}
+              className={`min-h-[30px] shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                categoryFilter === 'all'
+                  ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+              }`}
+            >
+              Semua
+            </button>
+            {quickCategories.map((cat) => {
+              const active = categoryFilter.toLowerCase() === cat.toLowerCase();
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(active ? 'all' : cat)}
+                  aria-pressed={active}
+                  className={`min-h-[30px] shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    active
+                      ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div className="mt-4 space-y-2.5 md:hidden">
           {loading ? (
             <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
               Memuat data batch persediaan...
             </div>
-          ) : rows.length === 0 ? (
+          ) : displayedRows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
               Tidak ada batch persediaan yang cocok.
             </div>
           ) : (
-            rows.map((row, idx) => {
+            displayedRows.map((row, idx) => {
               const rowSelectKey = String(row.ID || `${row.ProdukID}|${row.NoBatch || idx}`);
               const isRowSelected = Boolean(selectedBatches[rowSelectKey]);
               const expBadge = getExpiryBadge(row.Expired);
@@ -1333,8 +1402,8 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                     type="checkbox"
                     aria-label="Pilih semua batch di halaman ini"
                     checked={
-                      rows.length > 0 &&
-                      rows.every((r, idx) =>
+                      displayedRows.length > 0 &&
+                      displayedRows.every((r, idx) =>
                         Boolean(
                           selectedBatches[
                             String(r.ID || `${r.ProdukID}|${r.NoBatch || idx}`)
@@ -1346,7 +1415,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                       const checked = e.target.checked;
                       setSelectedBatches((prev) => {
                         const next = {...prev};
-                        rows.forEach((r, idx) => {
+                        displayedRows.forEach((r, idx) => {
                           const rowKey = String(r.ID || `${r.ProdukID}|${r.NoBatch || idx}`);
                           if (checked) next[rowKey] = r;
                           else delete next[rowKey];
@@ -1373,14 +1442,14 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                     Memuat data batch persediaan...
                   </td>
                 </tr>
-              ) : rows.length === 0 ? (
+              ) : displayedRows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-slate-500">
                     Tidak ada batch persediaan yang cocok.
                   </td>
                 </tr>
               ) : (
-                rows.map((row, idx) => {
+                displayedRows.map((row, idx) => {
                   const rowSelectKey = String(row.ID || `${row.ProdukID}|${row.NoBatch || idx}`);
                   const isRowSelected = Boolean(selectedBatches[rowSelectKey]);
                   return (

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   extractDeviceFromAuditRow,
+  extractIpFromAuditRow,
   type DeviceCategory,
   type ParsedAuditDevice,
 } from '../services/deviceInfo';
@@ -259,6 +260,7 @@ const AUDIT_EXPORT_HEADERS = [
   'Modul',
   'Tipe Perangkat',
   'Perangkat',
+  'Alamat IP',
   'ID Terminal',
   'Detail',
 ];
@@ -266,6 +268,7 @@ const AUDIT_EXPORT_HEADERS = [
 function buildAuditExportMatrix(rows: Array<Record<string, unknown>>): Array<Array<string>> {
   return rows.map((row) => {
     const device = extractDeviceFromAuditRow(row);
+    const ip = extractIpFromAuditRow(row);
     return [
       String(row.Timestamp || row.Waktu || ''),
       String(row.Username || row.Nama || row.User || row.Email || ''),
@@ -273,6 +276,7 @@ function buildAuditExportMatrix(rows: Array<Record<string, unknown>>): Array<Arr
       String(row.Modul || ''),
       device?.deviceType || '',
       device?.label || '',
+      ip,
       device?.terminalId || '',
       String(row.Detail || row.Keterangan || ''),
     ];

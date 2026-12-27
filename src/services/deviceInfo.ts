@@ -1,4 +1,10 @@
 export const TERMINAL_ID_STORAGE_KEY = 'apotek_terminal_id_v1';
+const SESSION_IP_CACHE_KEY = 'apotek_session_ip_cache_v1';
+const SESSION_IP_TTL_MS = 15 * 60 * 1000;
+const PUBLIC_IP_ENDPOINT = 'https://api.ipify.org?format=json';
+
+let memoryIpCache: {ip: string; expiresAt: number} | null = null;
+let inflightIpLookup: Promise<string> | null = null;
 
 export type DeviceCategory = 'Mobile' | 'Tablet' | 'Desktop';
 export type AppDisplayMode = 'PWA' | 'Browser';
@@ -11,6 +17,7 @@ export interface DeviceInfoPayload {
   displayMode: AppDisplayMode;
   summary: string;
   userAgent: string;
+  ipAddress?: string;
 }
 
 export interface ParsedAuditDevice {
@@ -47,6 +54,98 @@ function generateRandomHex(length: number): string {
 
 export function isValidTerminalId(value: unknown): value is string {
   return typeof value === 'string' && /^TRM-[A-Z0-9]{6,16}$/.test(value.trim());
+}
+
+const IPV4_PATTERN =
+  /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+const IPV6_PATTERN =
+  /^(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}$|^::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4}$|^(?:[0-9a-f]{1,4}:){1,7}:$|^(?:[0-9a-f]{1,4}:){1,6}:[0-9a-f]{1,4}$|^(?:[0-9a-f]{1,4}:){1,5}(?::[0-9a-f]{1,4}){1,2}$|^(?:[0-9a-f]{1,4}:){1,4}(?::[0-9a-f]{1,4}){1,3}$|^(?:[0-9a-f]{1,4}:){1,3}(?::[0-9a-f]{1,4}){1,4}$|^(?:[0-9a-f]{1,4}:){1,2}(?::[0-9a-f]{1,4}){1,5}$|^[0-9a-f]{1,4}:(?::[0-9a-f]{1,4}){1,6}$/i;
+
+export function isValidIpAddress(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const cleaned = value.trim();
+  if (!cleaned || cleaned.length > 64) return false;
+  return IPV4_PATTERN.test(cleaned) || IPV6_PATTERN.test(cleaned);
+}
+
+export function normalizeIpAddress(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const cleaned = value
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, 64);
+  return isValidIpAddress(cleaned) ? cleaned : '';
+}
+
+function readCachedIpAddress(): string {
+  const now = Date.now();
+  if (memoryIpCache && memoryIpCache.expiresAt > now) {
+    return memoryIpCache.ip;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(SESSION_IP_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {ip?: string; expiresAt?: number};
+        const ip = normalizeIpAddress(parsed?.ip);
+        if (ip && Number(parsed?.expiresAt) > now) {
+          memoryIpCache = {ip, expiresAt: Number(parsed.expiresAt)};
+          return ip;
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return '';
+}
+
+function writeCachedIpAddress(ip: string): void {
+  const clean = normalizeIpAddress(ip);
+  if (!clean) return;
+  const entry = {ip: clean, expiresAt: Date.now() + SESSION_IP_TTL_MS};
+  memoryIpCache = entry;
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(SESSION_IP_CACHE_KEY, JSON.stringify(entry));
+    } catch {
+      // Ignore storage quota/access errors
+    }
+  }
+}
+
+export async function fetchPublicIpAddress(timeoutMs = 2500): Promise<string> {
+  const cached = readCachedIpAddress();
+  if (cached) return cached;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return '';
+  if (typeof fetch !== 'function') return '';
+  if (inflightIpLookup) return inflightIpLookup;
+
+  const ms = Math.max(500, Math.min(5000, timeoutMs));
+  inflightIpLookup = (async () => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), ms) : null;
+    try {
+      const res = await fetch(PUBLIC_IP_ENDPOINT, {
+        method: 'GET',
+        credentials: 'omit',
+        cache: 'no-store',
+        signal: controller?.signal,
+      });
+      if (!res.ok) return '';
+      const payload = (await res.json()) as {ip?: unknown};
+      const ip = normalizeIpAddress(payload?.ip);
+      if (ip) writeCachedIpAddress(ip);
+      return ip;
+    } catch {
+      return '';
+    } finally {
+      if (timer) clearTimeout(timer);
+      inflightIpLookup = null;
+    }
+  })();
+
+  return inflightIpLookup;
 }
 
 export function getOrCreateTerminalId(storage?: Pick<Storage, 'getItem' | 'setItem'> | null): string {
@@ -343,6 +442,52 @@ export function extractDeviceFromAuditRow(row: Record<string, unknown>): ParsedA
   }
 
   return null;
+}
+
+export function extractIpFromAuditRow(row: Record<string, unknown>): string {
+  const directCandidates = [
+    row.AlamatIP,
+    row.alamatIp,
+    row.SessionIP,
+    row.IpAddress,
+    row.ipAddress,
+    row.IP,
+    row.ip,
+  ];
+  for (const candidate of directCandidates) {
+    const normalized = normalizeIpAddress(candidate);
+    if (normalized) return normalized;
+  }
+
+  const rawInfo = row.DeviceInfo || row.deviceInfo;
+  let infoObj: Record<string, unknown> | null = null;
+  if (rawInfo && typeof rawInfo === 'object' && !Array.isArray(rawInfo)) {
+    infoObj = rawInfo as Record<string, unknown>;
+  } else if (typeof rawInfo === 'string' && rawInfo.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawInfo);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        infoObj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore invalid JSON
+    }
+  }
+  if (infoObj) {
+    const infoIp = normalizeIpAddress(
+      infoObj.ipAddress || infoObj.AlamatIP || infoObj.ip || infoObj.IP,
+    );
+    if (infoIp) return infoIp;
+  }
+
+  const detailText = String(row.Detail || row.Keterangan || '');
+  if (!detailText) return '';
+  const tagMatch = detailText.match(/\[IP\s*:\s*([^\]]+)\]/i);
+  if (tagMatch?.[1]) {
+    const fromTag = normalizeIpAddress(tagMatch[1]);
+    if (fromTag) return fromTag;
+  }
+  return '';
 }
 
 export function extractAuditRowDateKey(row: Record<string, unknown>): string {
