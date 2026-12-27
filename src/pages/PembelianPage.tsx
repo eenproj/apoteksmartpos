@@ -426,7 +426,13 @@ export const PembelianPage: React.FC<{
   const [selesaiPoList, setSelesaiPoList] = useState<OpenPoGroup[]>([]);
   const [pendingInvPoNo, setPendingInvPoNo] = useState('');
   const [txRows, setTxRows] = useState<Array<Record<string, unknown>>>([]);
+  const [returnHistoryRows, setReturnHistoryRows] = useState<Array<Record<string, unknown>>>([]);
   const [detailDoc, setDetailDoc] = useState<GroupedDoc | null>(null);
+
+  // Filter state: Riwayat Faktur Pembelian
+  const [invHistSearch, setInvHistSearch] = useState('');
+  const [invHistFrom, setInvHistFrom] = useState('');
+  const [invHistTo, setInvHistTo] = useState('');
 
   // Retur Pembelian state
   const [retDate, setRetDate] = useState(todayInputDate());
@@ -443,6 +449,11 @@ export const PembelianPage: React.FC<{
   const [editReturnModal, setEditReturnModal] = useState<EditReturnModalState | null>(null);
   const [editReturnBusy, setEditReturnBusy] = useState(false);
   const [editReturnError, setEditReturnError] = useState('');
+
+  // Filter state: Riwayat Retur Pembelian
+  const [retHistSearch, setRetHistSearch] = useState('');
+  const [retHistFrom, setRetHistFrom] = useState('');
+  const [retHistTo, setRetHistTo] = useState('');
 
   // Print preview modal
   const [poPrintData, setPoPrintData] = useState<PurchaseOrderPrintData | null>(null);
@@ -535,18 +546,52 @@ export const PembelianPage: React.FC<{
         setPurchaseHistoryRows(allPurchases);
         setPurchaseHistoryLoaded(true);
       } else if (mode === 'returBeli') {
-        const [opts, tx] = await Promise.all([
+        const fetchAllReturns = async (): Promise<Array<Record<string, unknown>>> => {
+          try {
+            const raw = await apotekApi.call<unknown>('getTransactions', 'purchaseReturn');
+            if (Array.isArray(raw)) {
+              return raw as Array<Record<string, unknown>>;
+            }
+            if (raw && Array.isArray((raw as {rows?: unknown[]}).rows)) {
+              return (raw as {rows: Array<Record<string, unknown>>}).rows;
+            }
+          } catch {
+            // Fallback to paginated calls below
+          }
+          const collected: Array<Record<string, unknown>> = [];
+          for (let pg = 1; pg <= 20; pg += 1) {
+            const res = await apotekApi.call<PaginatedResult<Record<string, unknown>>>(
+              'getTransactionsPage',
+              'purchaseReturn',
+              pg,
+              100,
+              {},
+            );
+            const chunk = Array.isArray(res?.rows) ? res.rows : [];
+            collected.push(...chunk);
+            const maxPages = Math.max(1, Number(res?.totalPages || 1));
+            if (pg >= maxPages || chunk.length === 0) break;
+          }
+          return collected;
+        };
+
+        const [opts, allReturns] = await Promise.all([
           apotekApi.call<InvoiceReturnOption[]>('getPurchaseInvoiceOptions'),
-          apotekApi.call<PaginatedResult<Record<string, unknown>>>(
-            'getTransactionsPage',
-            'purchaseReturn',
-            1,
-            30,
-            {},
-          ),
+          fetchAllReturns(),
         ]);
         setInvoiceReturnOptions(Array.isArray(opts) ? opts : []);
-        setTxRows(Array.isArray(tx?.rows) ? tx.rows : []);
+        setReturnHistoryRows(allReturns);
+        const recentGroups = new Set<string>();
+        const recentTxRows: Array<Record<string, unknown>> = [];
+        for (const row of allReturns) {
+          const docNo = String(row.NoRetur || row.ID || '-');
+          if (!recentGroups.has(docNo)) {
+            if (recentGroups.size >= 30) continue;
+            recentGroups.add(docNo);
+          }
+          recentTxRows.push(row);
+        }
+        setTxRows(recentTxRows);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat data pembelian.', 'error');
@@ -1361,35 +1406,280 @@ export const PembelianPage: React.FC<{
     }
   };
 
+  const groupTxRows = useCallback(
+    (rows: Array<Record<string, unknown>>, docMode: 'pembelian' | 'returBeli'): GroupedDoc[] => {
+      const map = new Map<string, GroupedDoc>();
+      rows.forEach((r) => {
+        const docNo = String(
+          docMode === 'pembelian' ? r.NoFaktur || r.ID || '-' : r.NoRetur || r.ID || '-',
+        );
+        if (!map.has(docNo)) {
+          const sup = supplierById.get(String(r.SupplierID || ''));
+          map.set(docNo, {
+            docNo,
+            refNo: String(docMode === 'pembelian' ? r.NoPesanan || '-' : r.NoFaktur || '-'),
+            tanggal: String(r.Tanggal || ''),
+            supplier: String(r.SupplierNama || sup?.Nama || r.SupplierID || '-'),
+            status: String(r.Status || 'POSTED').toUpperCase(),
+            total: 0,
+            items: [],
+          });
+        }
+        const g = map.get(docNo)!;
+        const prod = productById.get(String(r.ProdukID || ''));
+        g.total += Number(r.Total ?? Number(r.Qty || 0) * Number(r.HargaBeli || 0));
+        g.items.push({
+          ...r,
+          NamaProduk: prod?.NamaProduk || r.NamaProduk || r.ProdukID || 'Produk',
+        });
+      });
+      return Array.from(map.values());
+    },
+    [productById, supplierById],
+  );
+
+  const filterGroupedDocs = useCallback(
+    (docs: GroupedDoc[], query: string, fromDate: string, toDate: string): GroupedDoc[] => {
+      const q = query.trim().toLowerCase();
+      return docs.filter((doc) => {
+        const dateKey = normalizePurchaseDate(doc.tanggal);
+        if (fromDate && (!dateKey || dateKey < fromDate)) return false;
+        if (toDate && (!dateKey || dateKey > toDate)) return false;
+        if (!q) return true;
+        if (
+          doc.docNo.toLowerCase().includes(q) ||
+          doc.refNo.toLowerCase().includes(q) ||
+          doc.supplier.toLowerCase().includes(q) ||
+          doc.status.toLowerCase().includes(q)
+        ) {
+          return true;
+        }
+        return doc.items.some((it) => {
+          const nama = String(it.NamaProduk || '').toLowerCase();
+          const batch = String(it.NoBatch || '').toLowerCase();
+          const alasan = String(it.Alasan || it.Keterangan || '').toLowerCase();
+          return nama.includes(q) || batch.includes(q) || alasan.includes(q);
+        });
+      });
+    },
+    [],
+  );
+
+  const invHistHasFilter = Boolean(invHistSearch.trim() || invHistFrom || invHistTo);
+  const retHistHasFilter = Boolean(retHistSearch.trim() || retHistFrom || retHistTo);
+
   const groupedTxDocs = useMemo<GroupedDoc[]>(() => {
     if (mode !== 'pembelian' && mode !== 'returBeli') return [];
-    const map = new Map<string, GroupedDoc>();
-    txRows.forEach((r) => {
-      const docNo = String(
-        mode === 'pembelian' ? r.NoFaktur || r.ID || '-' : r.NoRetur || r.ID || '-',
-      );
-      if (!map.has(docNo)) {
-        const sup = supplierById.get(String(r.SupplierID || ''));
-        map.set(docNo, {
-          docNo,
-          refNo: String(mode === 'pembelian' ? r.NoPesanan || '-' : r.NoFaktur || '-'),
-          tanggal: String(r.Tanggal || ''),
-          supplier: String(r.SupplierNama || sup?.Nama || r.SupplierID || '-'),
-          status: String(r.Status || 'POSTED').toUpperCase(),
-          total: 0,
-          items: [],
-        });
-      }
-      const g = map.get(docNo)!;
-      const prod = productById.get(String(r.ProdukID || ''));
-      g.total += Number(r.Total ?? Number(r.Qty || 0) * Number(r.HargaBeli || 0));
-      g.items.push({
-        ...r,
-        NamaProduk: prod?.NamaProduk || r.NamaProduk || r.ProdukID || 'Produk',
-      });
-    });
-    return Array.from(map.values());
-  }, [mode, txRows, productById, supplierById]);
+    return groupTxRows(txRows, mode);
+  }, [mode, txRows, groupTxRows]);
+
+  const allInvoiceDocs = useMemo<GroupedDoc[]>(() => {
+    if (mode !== 'pembelian') return [];
+    const source = purchaseHistoryRows.length > 0 ? purchaseHistoryRows : txRows;
+    return groupTxRows(source, 'pembelian');
+  }, [mode, purchaseHistoryRows, txRows, groupTxRows]);
+
+  const filteredInvoiceDocs = useMemo<GroupedDoc[]>(() => {
+    if (mode !== 'pembelian') return [];
+    if (!invHistHasFilter) return groupedTxDocs;
+    return filterGroupedDocs(allInvoiceDocs, invHistSearch, invHistFrom, invHistTo);
+  }, [
+    mode,
+    invHistHasFilter,
+    groupedTxDocs,
+    allInvoiceDocs,
+    invHistSearch,
+    invHistFrom,
+    invHistTo,
+    filterGroupedDocs,
+  ]);
+
+  const allReturnDocs = useMemo<GroupedDoc[]>(() => {
+    if (mode !== 'returBeli') return [];
+    const source = returnHistoryRows.length > 0 ? returnHistoryRows : txRows;
+    return groupTxRows(source, 'returBeli');
+  }, [mode, returnHistoryRows, txRows, groupTxRows]);
+
+  const filteredReturnDocs = useMemo<GroupedDoc[]>(() => {
+    if (mode !== 'returBeli') return [];
+    if (!retHistHasFilter) return groupedTxDocs;
+    return filterGroupedDocs(allReturnDocs, retHistSearch, retHistFrom, retHistTo);
+  }, [
+    mode,
+    retHistHasFilter,
+    groupedTxDocs,
+    allReturnDocs,
+    retHistSearch,
+    retHistFrom,
+    retHistTo,
+    filterGroupedDocs,
+  ]);
+
+  const applyHistoryPreset = (
+    target: 'pembelian' | 'returBeli',
+    preset: 'all' | 'today' | '7d' | 'month',
+  ) => {
+    const today = todayInputDate();
+    let from = '';
+    let to = '';
+    if (preset === 'today') {
+      from = today;
+      to = today;
+    } else if (preset === '7d') {
+      const d = new Date(`${today}T00:00:00`);
+      d.setDate(d.getDate() - 6);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      from = `${y}-${m}-${day}`;
+      to = today;
+    } else if (preset === 'month') {
+      from = `${today.slice(0, 7)}-01`;
+      to = today;
+    }
+    if (target === 'pembelian') {
+      setInvHistFrom(from);
+      setInvHistTo(to);
+    } else {
+      setRetHistFrom(from);
+      setRetHistTo(to);
+    }
+  };
+
+  const renderHistoryFilterBar = (target: 'pembelian' | 'returBeli') => {
+    const isInv = target === 'pembelian';
+    const searchVal = isInv ? invHistSearch : retHistSearch;
+    const setSearchVal = isInv ? setInvHistSearch : setRetHistSearch;
+    const fromVal = isInv ? invHistFrom : retHistFrom;
+    const setFromVal = isInv ? setInvHistFrom : setRetHistFrom;
+    const toVal = isInv ? invHistTo : retHistTo;
+    const setToVal = isInv ? setInvHistTo : setRetHistTo;
+    const hasFilter = isInv ? invHistHasFilter : retHistHasFilter;
+    const filteredCount = isInv ? filteredInvoiceDocs.length : filteredReturnDocs.length;
+    const totalCount = isInv ? allInvoiceDocs.length : allReturnDocs.length;
+    const today = todayInputDate();
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const d7 = new Date(`${today}T00:00:00`);
+    d7.setDate(d7.getDate() - 6);
+    const sevenDaysAgo = `${d7.getFullYear()}-${String(d7.getMonth() + 1).padStart(2, '0')}-${String(
+      d7.getDate(),
+    ).padStart(2, '0')}`;
+
+    const activePreset: 'all' | 'today' | '7d' | 'month' | null =
+      !fromVal && !toVal
+        ? 'all'
+        : fromVal === today && toVal === today
+          ? 'today'
+          : fromVal === sevenDaysAgo && toVal === today
+            ? '7d'
+            : fromVal === monthStart && toVal === today
+              ? 'month'
+              : null;
+
+    const resetAll = () => {
+      setSearchVal('');
+      setFromVal('');
+      setToVal('');
+    };
+
+    return (
+      <div className="mt-3 space-y-2.5">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchVal}
+              onChange={(e) => setSearchVal(e.target.value)}
+              placeholder={
+                isInv
+                  ? 'Cari no. faktur, no. PO, supplier, produk, batch...'
+                  : 'Cari no. retur, no. faktur, supplier, produk, batch...'
+              }
+              aria-label={isInv ? 'Cari riwayat faktur pembelian' : 'Cari riwayat retur pembelian'}
+              className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white py-2 pr-8 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 focus:outline-none sm:min-h-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+            {searchVal && (
+              <button
+                type="button"
+                onClick={() => setSearchVal('')}
+                aria-label="Hapus pencarian"
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+            <label className="flex min-w-0 flex-col gap-0.5 text-[10px] font-semibold text-slate-500 sm:flex-row sm:items-center sm:gap-1.5 sm:text-[11px] dark:text-slate-400">
+              <span>Dari</span>
+              <input
+                type="date"
+                value={fromVal}
+                max={toVal || undefined}
+                onChange={(e) => setFromVal(e.target.value)}
+                aria-label={isInv ? 'Tanggal mulai faktur' : 'Tanggal mulai retur'}
+                className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-normal text-slate-900 focus:border-cyan-600 focus:outline-none sm:min-h-0 sm:w-auto dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </label>
+            <label className="flex min-w-0 flex-col gap-0.5 text-[10px] font-semibold text-slate-500 sm:flex-row sm:items-center sm:gap-1.5 sm:text-[11px] dark:text-slate-400">
+              <span>Sampai</span>
+              <input
+                type="date"
+                value={toVal}
+                min={fromVal || undefined}
+                onChange={(e) => setToVal(e.target.value)}
+                aria-label={isInv ? 'Tanggal akhir faktur' : 'Tanggal akhir retur'}
+                className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-normal text-slate-900 focus:border-cyan-600 focus:outline-none sm:min-h-0 sm:w-auto dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </label>
+            {hasFilter && (
+              <button
+                type="button"
+                onClick={resetAll}
+                className="col-span-2 inline-flex min-h-[36px] items-center justify-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 sm:min-h-0 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+            {(
+              [
+                {key: 'all', label: 'Semua'},
+                {key: 'today', label: 'Hari Ini'},
+                {key: '7d', label: '7 Hari'},
+                {key: 'month', label: 'Bulan Ini'},
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => applyHistoryPreset(target, p.key)}
+                className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  activePreset === p.key
+                    ? 'border-cyan-700 bg-cyan-700 text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+            {hasFilter
+              ? `Menampilkan ${filteredCount} dari ${totalCount} dokumen`
+              : `${filteredCount} terbaru${totalCount > filteredCount ? ` dari ${totalCount} total` : ''}`}
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   // Purchase Return helpers
   const uniqueInvoiceNumbers = useMemo(() => {
@@ -3007,18 +3297,21 @@ export const PembelianPage: React.FC<{
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Riwayat Faktur Pembelian
             </h3>
+            {renderHistoryFilterBar('pembelian')}
 
             <div className="mt-3 space-y-2.5 md:hidden">
               {loading ? (
                 <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
                   Memuat riwayat faktur...
                 </div>
-              ) : groupedTxDocs.length === 0 ? (
+              ) : filteredInvoiceDocs.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
-                  Belum ada faktur pembelian.
+                  {invHistHasFilter
+                    ? 'Tidak ada faktur pembelian yang sesuai filter.'
+                    : 'Belum ada faktur pembelian.'}
                 </div>
               ) : (
-                groupedTxDocs.map((doc) => (
+                filteredInvoiceDocs.map((doc) => (
                   <div
                     key={doc.docNo}
                     onClick={() => setDetailDoc(doc)}
@@ -3088,14 +3381,16 @@ export const PembelianPage: React.FC<{
                         Memuat riwayat faktur...
                       </td>
                     </tr>
-                  ) : groupedTxDocs.length === 0 ? (
+                  ) : filteredInvoiceDocs.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-slate-500">
-                        Belum ada faktur pembelian.
+                        {invHistHasFilter
+                          ? 'Tidak ada faktur pembelian yang sesuai filter.'
+                          : 'Belum ada faktur pembelian.'}
                       </td>
                     </tr>
                   ) : (
-                    groupedTxDocs.map((doc) => (
+                    filteredInvoiceDocs.map((doc) => (
                       <tr key={doc.docNo}>
                         <td className="py-2.5 pr-3 font-mono">{formatDateID(doc.tanggal)}</td>
                         <td className="py-2.5 pr-3 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
@@ -3352,18 +3647,21 @@ export const PembelianPage: React.FC<{
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Riwayat Retur Pembelian
             </h3>
+            {renderHistoryFilterBar('returBeli')}
             {/* Mobile Cards: Riwayat Retur Pembelian */}
             <div className="mt-3 space-y-2.5 md:hidden">
               {loading ? (
                 <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
                   Memuat riwayat retur pembelian...
                 </div>
-              ) : groupedTxDocs.length === 0 ? (
+              ) : filteredReturnDocs.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
-                  Belum ada retur pembelian.
+                  {retHistHasFilter
+                    ? 'Tidak ada retur pembelian yang sesuai filter.'
+                    : 'Belum ada retur pembelian.'}
                 </div>
               ) : (
-                groupedTxDocs.map((doc) => {
+                filteredReturnDocs.map((doc) => {
                   const isCancelled =
                     doc.status === 'DIBATALKAN' || doc.status === 'BATAL' || doc.status === 'VOID';
                   return (
@@ -3454,14 +3752,16 @@ export const PembelianPage: React.FC<{
                         Memuat riwayat retur pembelian...
                       </td>
                     </tr>
-                  ) : groupedTxDocs.length === 0 ? (
+                  ) : filteredReturnDocs.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-8 text-center text-slate-500">
-                        Belum ada retur pembelian.
+                        {retHistHasFilter
+                          ? 'Tidak ada retur pembelian yang sesuai filter.'
+                          : 'Belum ada retur pembelian.'}
                       </td>
                     </tr>
                   ) : (
-                    groupedTxDocs.map((doc) => (
+                    filteredReturnDocs.map((doc) => (
                       <tr key={doc.docNo}>
                         <td className="py-2.5 pr-3 font-mono">{formatDateID(doc.tanggal)}</td>
                         <td className="py-2.5 pr-3 font-mono font-semibold text-cyan-700 dark:text-cyan-400">
