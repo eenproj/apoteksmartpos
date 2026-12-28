@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Boxes,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   ClipboardList,
   FileDown,
@@ -12,8 +14,10 @@ import {
   PowerOff,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   ShoppingBag,
+  Tag,
   X,
 } from 'lucide-react';
 import type {LabelPrintSeed} from '../components/BatchLabelPrintModal';
@@ -1110,8 +1114,71 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     );
   }
 
+  const selectedBatchList = Object.values(selectedBatches);
+  const selectedBatchCount = selectedBatchList.length;
+
+  const activeFilterCount =
+    (search.trim() ? 1 : 0) +
+    (categoryFilter !== 'all' ? 1 : 0) +
+    (locationFilter !== 'all' ? 1 : 0) +
+    (expiryFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0) +
+    (lowStockOnly ? 1 : 0);
+
+  const resetAllStockFilters = () => {
+    setSearch('');
+    setCategoryFilter('all');
+    setLocationFilter('all');
+    setExpiryFilter('all');
+    setStatusFilter('all');
+    setLowStockOnly(false);
+  };
+
+  const buildBatchLabelSeed = (b: StockBatch, idx: number): LabelPrintSeed => {
+    const master = opProductsById.get(String(b.ProdukID));
+    const batchNo = String(b.NoBatch || 'DEFAULT').trim();
+    return {
+      key: `${String(b.ProdukID)}|${batchNo.toUpperCase()}_${String(b.ID || idx)}`,
+      ProdukID: String(b.ProdukID),
+      KodeProduk: b.KodeProduk || master?.KodeProduk || '',
+      Barcode: master?.Barcode || '',
+      NamaProduk: b.NamaProduk || master?.NamaProduk || '',
+      Satuan: b.Satuan || master?.Satuan || '',
+      NoBatch: batchNo,
+      Expired: b.Expired ? String(b.Expired).slice(0, 10) : '',
+      QtyStok: Number(b.Qty ?? 0),
+      HargaJual: Number(master?.HargaJual || 0),
+      LokasiRak: b.LokasiRak || master?.RakNama || '',
+      LokasiDetail: b.LokasiDetail || '',
+      copies: 1,
+      source: 'batch',
+    };
+  };
+
+  const openBulkLabelPrint = () => {
+    const chosen = selectedBatchCount > 0 ? selectedBatchList : displayedRows;
+    if (chosen.length === 0) {
+      showToast('Tidak ada batch persediaan untuk dicetak.', 'warning');
+      return;
+    }
+    setLabelModalSeeds(chosen.map((b, idx) => buildBatchLabelSeed(b, idx)));
+  };
+
+  const getStatusPillClass = (status: string) => {
+    if (status === 'NEGATIF') {
+      return 'bg-rose-100 text-rose-700 ring-1 ring-rose-200/80 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800/70';
+    }
+    if (status === 'KOSONG') {
+      return 'bg-amber-100 text-amber-800 ring-1 ring-amber-200/80 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-800/70';
+    }
+    if (status === 'NORMAL') {
+      return 'bg-cyan-50 text-cyan-800 ring-1 ring-cyan-200/80 dark:bg-cyan-950/60 dark:text-cyan-300 dark:ring-cyan-800/70';
+    }
+    return 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/70';
+  };
+
   return (
-    <div className="min-w-0 max-w-full space-y-4">
+    <div className="min-w-0 max-w-full space-y-3.5 sm:space-y-4">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto dark:bg-slate-800">
           <button
@@ -1155,59 +1222,31 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
 
         {stokTab === 'batches' && (
           <div className="flex w-full flex-nowrap items-center gap-2 sm:w-auto sm:flex-wrap">
-            {Object.keys(selectedBatches).length > 0 && (
+            {selectedBatchCount > 0 && (
               <button
                 type="button"
                 onClick={() => setSelectedBatches({})}
-                className="shrink-0 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 sm:py-1.5 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="min-h-[38px] shrink-0 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-slate-600 hover:bg-slate-50 sm:min-h-[34px] dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                <span className="sm:hidden">Batal ({Object.keys(selectedBatches).length})</span>
-                <span className="hidden sm:inline">Batal Pilih ({Object.keys(selectedBatches).length})</span>
+                <span className="sm:hidden">Batal ({selectedBatchCount})</span>
+                <span className="hidden sm:inline">Batal Pilih ({selectedBatchCount})</span>
               </button>
             )}
             <button
               type="button"
-              disabled={rows.length === 0 && Object.keys(selectedBatches).length === 0}
-              onClick={() => {
-                const chosen =
-                  Object.keys(selectedBatches).length > 0 ? Object.values(selectedBatches) : rows;
-                if (chosen.length === 0) {
-                  showToast('Tidak ada batch persediaan untuk dicetak.', 'warning');
-                  return;
-                }
-                const seeds: LabelPrintSeed[] = chosen.map((b, idx) => {
-                  const master = opProductsById.get(String(b.ProdukID));
-                  const batchNo = String(b.NoBatch || 'DEFAULT').trim();
-                  return {
-                    key: `${String(b.ProdukID)}|${batchNo.toUpperCase()}_${String(b.ID || idx)}`,
-                    ProdukID: String(b.ProdukID),
-                    KodeProduk: b.KodeProduk || master?.KodeProduk || '',
-                    Barcode: master?.Barcode || '',
-                    NamaProduk: b.NamaProduk || master?.NamaProduk || '',
-                    Satuan: b.Satuan || master?.Satuan || '',
-                    NoBatch: batchNo,
-                    Expired: b.Expired ? String(b.Expired).slice(0, 10) : '',
-                    QtyStok: Number(b.Qty ?? 0),
-                    HargaJual: Number(master?.HargaJual || 0),
-                    LokasiRak: b.LokasiRak || master?.RakNama || '',
-                    LokasiDetail: b.LokasiDetail || '',
-                    copies: 1,
-                    source: 'batch',
-                  };
-                });
-                setLabelModalSeeds(seeds);
-              }}
-              className="inline-flex min-w-0 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-40 sm:flex-none"
+              disabled={displayedRows.length === 0 && selectedBatchCount === 0}
+              onClick={openBulkLabelPrint}
+              className="inline-flex min-h-[38px] min-w-0 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3.5 py-2 text-xs font-bold whitespace-nowrap text-white shadow-xs transition-colors hover:bg-cyan-800 disabled:opacity-40 sm:min-h-[34px] sm:flex-none sm:py-1.5"
             >
               <QrCode className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate sm:hidden">
-                {Object.keys(selectedBatches).length > 0
-                  ? `Cetak Label (${Object.keys(selectedBatches).length})`
+                {selectedBatchCount > 0
+                  ? `Cetak Label (${selectedBatchCount})`
                   : 'Cetak Label FEFO'}
               </span>
               <span className="hidden sm:inline">
-                {Object.keys(selectedBatches).length > 0
-                  ? `Cetak Label FEFO (${Object.keys(selectedBatches).length})`
+                {selectedBatchCount > 0
+                  ? `Cetak Label FEFO (${selectedBatchCount})`
                   : 'Cetak Label QR/Barcode FEFO'}
               </span>
             </button>
@@ -1242,51 +1281,97 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         </Suspense>
       ) : (
         <>
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-            Ringkasan Kondisi Persediaan
-          </h3>
+          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <h3 className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+              Ringkasan Kondisi Persediaan
+            </h3>
+            {!showConditionSummary && (
+              <span className="hidden truncate font-mono text-[11px] text-slate-500 sm:inline">
+                {conditionStats.sellable} dijual · {conditionStats.negativeStock} negatif
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setShowConditionSummary((v) => !v)}
-            className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+            className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
-            {showConditionSummary ? 'Sembunyikan' : 'Tampilkan'}
+            <span>{showConditionSummary ? 'Sembunyikan' : 'Tampilkan'}</span>
+            {showConditionSummary ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
           </button>
         </div>
         {showConditionSummary && (
           <>
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Produk Dijual</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-emerald-600 tabular-nums">
-                  {conditionStats.sellable} produk
+            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+              <button
+                type="button"
+                onClick={() => setStatusFilter((prev) => (prev === 'POSITIF' ? 'all' : 'POSITIF'))}
+                aria-pressed={statusFilter === 'POSITIF'}
+                className={`group rounded-xl border p-3 text-left transition-colors ${
+                  statusFilter === 'POSITIF'
+                    ? 'border-emerald-400 bg-emerald-50 ring-1 ring-emerald-300 dark:border-emerald-700 dark:bg-emerald-950/50 dark:ring-emerald-800'
+                    : 'border-slate-200/80 bg-slate-50/70 hover:border-emerald-300 hover:bg-emerald-50/50 dark:border-slate-800 dark:bg-slate-800/50 dark:hover:border-emerald-800/70'
+                }`}
+              >
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Produk Dijual
+                </div>
+                <div className="mt-1 flex items-baseline gap-1 font-mono text-base font-extrabold text-emerald-600 tabular-nums sm:text-lg dark:text-emerald-400">
+                  <span>{conditionStats.sellable}</span>
+                  <span className="font-sans text-[10px] font-semibold text-slate-500">produk</span>
+                </div>
+              </button>
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/50">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Produk Nonaktif
+                </div>
+                <div className="mt-1 flex items-baseline gap-1 font-mono text-base font-extrabold text-slate-700 tabular-nums sm:text-lg dark:text-slate-200">
+                  <span>{conditionStats.inactive}</span>
+                  <span className="font-sans text-[10px] font-semibold text-slate-500">produk</span>
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Produk Nonaktif</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-slate-700 tabular-nums dark:text-slate-200">
-                  {conditionStats.inactive} produk
+              <div className="rounded-xl border border-amber-200/70 bg-amber-50/40 p-3 dark:border-amber-900/50 dark:bg-amber-950/20">
+                <div className="text-[11px] font-medium text-amber-800/80 dark:text-amber-300/90">
+                  Potensi Rugi (HJ &lt; HB)
+                </div>
+                <div className="mt-1 flex items-baseline gap-1 font-mono text-base font-extrabold text-amber-600 tabular-nums sm:text-lg dark:text-amber-400">
+                  <span>{conditionStats.potentialLoss}</span>
+                  <span className="font-sans text-[10px] font-semibold text-amber-700/70 dark:text-amber-300/70">
+                    produk
+                  </span>
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Berpotensi Rugi (HJ &lt; HB)</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-amber-600 tabular-nums">
-                  {conditionStats.potentialLoss} produk
+              <button
+                type="button"
+                onClick={() => setStatusFilter((prev) => (prev === 'NEGATIF' ? 'all' : 'NEGATIF'))}
+                aria-pressed={statusFilter === 'NEGATIF'}
+                className={`rounded-xl border p-3 text-left transition-colors ${
+                  statusFilter === 'NEGATIF'
+                    ? 'border-rose-400 bg-rose-50 ring-1 ring-rose-300 dark:border-rose-700 dark:bg-rose-950/50 dark:ring-rose-800'
+                    : 'border-rose-200/70 bg-rose-50/40 hover:border-rose-300 hover:bg-rose-50/80 dark:border-rose-900/50 dark:bg-rose-950/20 dark:hover:border-rose-800/70'
+                }`}
+              >
+                <div className="text-[11px] font-medium text-rose-800/80 dark:text-rose-300/90">
+                  Stok Negatif
                 </div>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500">Stok Negatif</div>
-                <div className="mt-1 font-mono text-sm font-extrabold text-rose-600 tabular-nums">
-                  {conditionStats.negativeStock} produk
+                <div className="mt-1 flex items-baseline gap-1 font-mono text-base font-extrabold text-rose-600 tabular-nums sm:text-lg dark:text-rose-400">
+                  <span>{conditionStats.negativeStock}</span>
+                  <span className="font-sans text-[10px] font-semibold text-rose-700/70 dark:text-rose-300/70">
+                    produk
+                  </span>
                 </div>
-              </div>
+              </button>
             </div>
             {criticalLowProducts.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
-                <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="mt-3 flex flex-col justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center dark:border-amber-900/60 dark:bg-amber-950/30">
+                <div className="flex items-start gap-2 text-amber-900 sm:items-center dark:text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 sm:mt-0 dark:text-amber-400" />
                   <span>
                     <strong className="font-mono">{criticalLowProducts.length}</strong> produk berada pada atau di bawah stok minimal.
                   </span>
@@ -1295,7 +1380,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                   <button
                     type="button"
                     onClick={() => setLowStockOnly((v) => !v)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    className={`min-h-[34px] flex-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors sm:min-h-[30px] sm:flex-none ${
                       lowStockOnly
                         ? 'border-amber-700 bg-amber-700 text-white'
                         : 'border-amber-300 bg-white text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-300'
@@ -1308,13 +1393,13 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                       type="button"
                       disabled={quickReorderBusy}
                       onClick={() => void handleQuickReorderCritical()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                      className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-[30px] sm:flex-none"
                     >
-                      <ShoppingBag className="h-3.5 w-3.5" />
-                      <span>
+                      <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
                         {quickReorderBusy
                           ? 'Menyiapkan...'
-                          : `1-Klik Rencana Stok Kritis (${criticalLowProducts.length})`}
+                          : `Rencana Stok Kritis (${criticalLowProducts.length})`}
                       </span>
                     </button>
                   )}
@@ -1325,23 +1410,25 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         )}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-6">
-          <div className="relative col-span-2 lg:col-span-2">
+      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+        {/* Filter Toolbar */}
+        <div className="grid grid-cols-2 gap-2 sm:gap-2.5 md:grid-cols-4 xl:grid-cols-12">
+          <div className="relative col-span-2 md:col-span-2 xl:col-span-4">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               ref={stockSearchRef}
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama obat, kode, barcode, rak... (F3)"
-              className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
+              placeholder="Cari obat, kode, barcode, rak... (F3)"
+              className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-9 text-xs outline-none transition-colors focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
           <select
             value={expiryFilter}
             onChange={(e) => setExpiryFilter(e.target.value)}
-            className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+            aria-label="Filter masa berlaku"
+            className="min-h-[38px] min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs outline-none focus:border-cyan-700 sm:px-3 xl:col-span-2 dark:border-slate-700 dark:bg-slate-800"
           >
             <option value="all">Semua Masa Berlaku</option>
             <option value="expired">Sudah Kadaluarsa</option>
@@ -1353,7 +1440,8 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="min-w-0 rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:px-3 dark:border-slate-700 dark:bg-slate-800"
+            aria-label="Filter status stok"
+            className="min-h-[38px] min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs outline-none focus:border-cyan-700 sm:px-3 xl:col-span-2 dark:border-slate-700 dark:bg-slate-800"
           >
             <option value="all">Semua Status Stok</option>
             <option value="POSITIF">Positif</option>
@@ -1361,158 +1449,226 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             <option value="KOSONG">Kosong</option>
             <option value="NEGATIF">Negatif</option>
           </select>
-          <label className="flex min-w-0 items-center gap-2 rounded-xl border border-slate-300 px-2.5 py-2 text-xs whitespace-nowrap sm:px-3 dark:border-slate-700 dark:bg-slate-800">
+          <label
+            className={`flex min-h-[38px] min-w-0 cursor-pointer items-center justify-center gap-2 rounded-xl border px-2.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors sm:justify-start sm:px-3 xl:col-span-2 ${
+              lowStockOnly
+                ? 'border-amber-500 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700/70'
+            }`}
+          >
             <input
               type="checkbox"
               checked={lowStockOnly}
               onChange={(e) => setLowStockOnly(e.target.checked)}
+              className="h-3.5 w-3.5 accent-amber-600"
             />
             <span className="truncate">Stok Menipis</span>
           </label>
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setCategoryFilter('all');
-              setLocationFilter('all');
-              setExpiryFilter('all');
-              setStatusFilter('all');
-              setLowStockOnly(false);
-            }}
-            className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
-          >
-            Reset Filter
-          </button>
+          <div className="flex min-w-0 items-center gap-1.5 xl:col-span-2">
+            <button
+              type="button"
+              onClick={resetAllStockFilters}
+              disabled={activeFilterCount === 0}
+              className="inline-flex min-h-[38px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Reset</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-cyan-700 px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold text-white tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadInventory(page)}
+              disabled={loading}
+              aria-label="Muat ulang data stok"
+              title="Muat ulang data stok"
+              className="inline-flex min-h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-slate-300 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
-        {quickCategoryStats.items.length > 0 && (
-          <div
-            role="group"
-            aria-label="Filter kategori cepat"
-            className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-1"
-          >
-            <span className="shrink-0 pr-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Kategori:
-            </span>
-            <button
-              type="button"
-              onClick={() => setCategoryFilter('all')}
-              aria-pressed={categoryFilter === 'all'}
-              className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                categoryFilter === 'all'
-                  ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
-              }`}
-            >
-              <span>Semua</span>
-              <span
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
-                  categoryFilter === 'all'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
-                }`}
+        {/* Quick Category & Location Filter Strips */}
+        {(quickCategoryStats.items.length > 0 || quickLocationStats.items.length > 0) && (
+          <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+            {quickCategoryStats.items.length > 0 && (
+              <div
+                role="group"
+                aria-label="Filter kategori cepat"
+                className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:flex-wrap lg:overflow-x-visible"
               >
-                {quickCategoryStats.totalCount}
-              </span>
-            </button>
-            {quickCategoryStats.items.map(({name: cat, count}) => {
-              const active = categoryFilter.toLowerCase() === cat.toLowerCase();
-              return (
+                <span className="inline-flex shrink-0 items-center gap-1 pr-1 text-[11px] font-semibold text-slate-500 lg:w-16 dark:text-slate-400">
+                  <Tag className="h-3 w-3 shrink-0" />
+                  <span>Kategori</span>
+                </span>
                 <button
-                  key={cat}
                   type="button"
-                  onClick={() => setCategoryFilter(active ? 'all' : cat)}
-                  aria-pressed={active}
-                  className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                    active
+                  onClick={() => setCategoryFilter('all')}
+                  aria-pressed={categoryFilter === 'all'}
+                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[30px] ${
+                    categoryFilter === 'all'
                       ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
                   }`}
                 >
-                  <span>{cat}</span>
+                  <span>Semua</span>
                   <span
                     className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
-                      active
+                      categoryFilter === 'all'
                         ? 'bg-white/20 text-white'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                        : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
                     }`}
                   >
-                    {count}
+                    {quickCategoryStats.totalCount}
                   </span>
                 </button>
-              );
-            })}
+                {quickCategoryStats.items.map(({name: cat, count}) => {
+                  const active = categoryFilter.toLowerCase() === cat.toLowerCase();
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoryFilter(active ? 'all' : cat)}
+                      aria-pressed={active}
+                      className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[30px] ${
+                        active
+                          ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+                      }`}
+                    >
+                      <span>{cat}</span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {quickLocationStats.items.length > 0 && (
+              <div
+                role="group"
+                aria-label="Filter lokasi cepat"
+                className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:flex-wrap lg:overflow-x-visible"
+              >
+                <span className="inline-flex shrink-0 items-center gap-1 pr-1 text-[11px] font-semibold text-slate-500 lg:w-16 dark:text-slate-400">
+                  <MapPin className="h-3 w-3 shrink-0" />
+                  <span>Lokasi</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLocationFilter('all')}
+                  aria-pressed={locationFilter === 'all'}
+                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[30px] ${
+                    locationFilter === 'all'
+                      ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+                  }`}
+                >
+                  <span>Semua</span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                      locationFilter === 'all'
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                    }`}
+                  >
+                    {quickLocationStats.totalCount}
+                  </span>
+                </button>
+                {quickLocationStats.items.map(({name: loc, count}) => {
+                  const active = locationFilter.toLowerCase() === loc.toLowerCase();
+                  return (
+                    <button
+                      key={loc}
+                      type="button"
+                      onClick={() => setLocationFilter(active ? 'all' : loc)}
+                      aria-pressed={active}
+                      className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[30px] ${
+                        active
+                          ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+                      }`}
+                    >
+                      <span>{loc}</span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
-        {quickLocationStats.items.length > 0 && (
-          <div
-            role="group"
-            aria-label="Filter lokasi cepat"
-            className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1"
-          >
-            <span className="inline-flex shrink-0 items-center gap-1 pr-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              <MapPin className="h-3 w-3" />
-              <span>Lokasi:</span>
+        {/* Contextual Bulk Selection or Active Filter Strip */}
+        {selectedBatchCount > 0 ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-200 bg-cyan-50/80 px-3 py-2 text-xs dark:border-cyan-800/70 dark:bg-cyan-950/40">
+            <span className="font-semibold text-cyan-900 dark:text-cyan-200">
+              <strong className="font-mono">{selectedBatchCount}</strong> batch dipilih
             </span>
-            <button
-              type="button"
-              onClick={() => setLocationFilter('all')}
-              aria-pressed={locationFilter === 'all'}
-              className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                locationFilter === 'all'
-                  ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
-              }`}
-            >
-              <span>Semua</span>
-              <span
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
-                  locationFilter === 'all'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
-                }`}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedBatches({})}
+                className="min-h-[30px] rounded-lg border border-cyan-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100 dark:border-cyan-700 dark:bg-slate-900 dark:text-cyan-200"
               >
-                {quickLocationStats.totalCount}
-              </span>
-            </button>
-            {quickLocationStats.items.map(({name: loc, count}) => {
-              const active = locationFilter.toLowerCase() === loc.toLowerCase();
-              return (
-                <button
-                  key={loc}
-                  type="button"
-                  onClick={() => setLocationFilter(active ? 'all' : loc)}
-                  aria-pressed={active}
-                  className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                    active
-                      ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
-                  }`}
-                >
-                  <span>{loc}</span>
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
-                      active
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="mt-4 space-y-2.5 md:hidden">
-          {loading ? (
-            <div className="rounded-xl border border-slate-200 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-800">
-              Memuat data batch persediaan...
+                Batal Pilih
+              </button>
+              <button
+                type="button"
+                onClick={openBulkLabelPrint}
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-cyan-800"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>Cetak Label ({selectedBatchCount})</span>
+              </button>
             </div>
+          </div>
+        ) : activeFilterCount > 0 ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
+            <span>
+              Menampilkan <strong className="font-mono text-slate-900 dark:text-white">{displayedRows.length}</strong> batch di halaman ini ({activeFilterCount} filter aktif)
+            </span>
+            <button
+              type="button"
+              onClick={resetAllStockFilters}
+              className="font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
+            >
+              Hapus semua filter
+            </button>
+          </div>
+        ) : null}
+
+        {/* Smartphone Cards (< md) */}
+        <div className="mt-3.5 space-y-2.5 md:hidden">
+          {loading ? (
+            Array.from({length: 4}).map((_, idx) => (
+              <div
+                key={`sk-mob-${idx}`}
+                className="skeleton-shimmer h-[108px] rounded-xl border border-slate-200 dark:border-slate-800"
+              />
+            ))
           ) : displayedRows.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
+            <div className="rounded-xl border border-dashed border-slate-300 px-3 py-10 text-center text-xs text-slate-500 dark:border-slate-700">
               Tidak ada batch persediaan yang cocok.
             </div>
           ) : (
@@ -1520,57 +1676,74 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
               const rowSelectKey = String(row.ID || `${row.ProdukID}|${row.NoBatch || idx}`);
               const isRowSelected = Boolean(selectedBatches[rowSelectKey]);
               const expBadge = getExpiryBadge(row.Expired);
+              const isDanger = row.StatusStok === 'NEGATIF' || expBadge?.label === 'Expired';
+              const isWarning = !isDanger && (row.StatusStok === 'KOSONG' || Boolean(expBadge));
+              const accentClass = isRowSelected
+                ? 'border-cyan-400 border-l-cyan-600 bg-cyan-50/50 dark:border-cyan-700 dark:border-l-cyan-400 dark:bg-cyan-950/30'
+                : isDanger
+                  ? 'border-slate-200 border-l-rose-500 bg-white dark:border-slate-800 dark:border-l-rose-500 dark:bg-slate-800/35'
+                  : isWarning
+                    ? 'border-slate-200 border-l-amber-500 bg-white dark:border-slate-800 dark:border-l-amber-500 dark:bg-slate-800/35'
+                    : 'border-slate-200 border-l-emerald-500/80 bg-white dark:border-slate-800 dark:border-l-emerald-500/80 dark:bg-slate-800/35';
+
               return (
                 <div
                   key={rowSelectKey}
                   onClick={() => setDetailBatch(row)}
-                  className={`cursor-pointer rounded-xl border p-3 transition-colors active:scale-[0.99] ${
-                    isRowSelected
-                      ? 'border-cyan-400 bg-cyan-50/50 dark:border-cyan-700 dark:bg-cyan-950/30'
-                      : 'border-slate-200 bg-slate-50/40 dark:border-slate-800 dark:bg-slate-800/30'
-                  }`}
+                  className={`cursor-pointer rounded-xl border border-l-4 p-3 shadow-2xs transition-colors active:scale-[0.995] ${accentClass}`}
                 >
-                  <div className="flex items-start gap-2.5">
-                    <input
-                      type="checkbox"
-                      aria-label={`Pilih batch ${row.NamaProduk} ${row.NoBatch || ''}`}
-                      checked={isRowSelected}
+                  <div className="flex items-start gap-2">
+                    <label
                       onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setSelectedBatches((prev) => {
-                          const next = {...prev};
-                          if (checked) next[rowSelectKey] = row;
-                          else delete next[rowSelectKey];
-                          return next;
-                        });
-                      }}
-                      className="mt-0.5 h-4 w-4 shrink-0 rounded"
-                    />
+                      className="-m-1 flex shrink-0 cursor-pointer items-center justify-center p-1"
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Pilih batch ${row.NamaProduk} ${row.NoBatch || ''}`}
+                        checked={isRowSelected}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setSelectedBatches((prev) => {
+                            const next = {...prev};
+                            if (checked) next[rowSelectKey] = row;
+                            else delete next[rowSelectKey];
+                            return next;
+                          });
+                        }}
+                        className="h-4 w-4 rounded accent-cyan-700"
+                      />
+                    </label>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                          <div className="line-clamp-2 text-xs leading-snug font-bold text-slate-900 dark:text-white">
                             {row.NamaProduk}
                           </div>
-                          <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                          <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
                             {row.KodeProduk} · {row.Kategori || '-'}
                           </div>
                         </div>
-                        <span
-                          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                            row.StatusStok === 'NEGATIF'
-                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                              : row.StatusStok === 'KOSONG'
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          }`}
-                        >
-                          {row.StatusStok}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${getStatusPillClass(row.StatusStok)}`}
+                          >
+                            {row.StatusStok}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLabelModalSeeds([buildBatchLabelSeed(row, idx)]);
+                            }}
+                            aria-label={`Cetak label ${row.NamaProduk}`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-cyan-700 active:bg-cyan-100 dark:border-slate-700 dark:bg-slate-800 dark:text-cyan-300"
+                          >
+                            <QrCode className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
-                        <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700 dark:bg-slate-700/80 dark:text-slate-200">
                           Batch: {row.NoBatch || '-'}
                         </span>
                         <span className="text-slate-600 dark:text-slate-300">
@@ -1582,15 +1755,18 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                           </span>
                         )}
                       </div>
-                      <div className="mt-2 flex items-center justify-between border-t border-slate-200/80 pt-2 text-[11px] tabular-nums dark:border-slate-700/70">
-                        <span className="truncate text-slate-500 dark:text-slate-400">
-                          {[row.LokasiRak, row.LokasiDetail].filter(Boolean).join(', ') || 'Rak -'}
+                      <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] tabular-nums dark:border-slate-700/70">
+                        <span className="inline-flex min-w-0 items-center gap-1 truncate text-slate-500 dark:text-slate-400">
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          <span className="truncate">
+                            {[row.LokasiRak, row.LokasiDetail].filter(Boolean).join(', ') || 'Belum diatur'}
+                          </span>
                         </span>
                         <div className="flex shrink-0 items-center gap-2 font-mono">
-                          <span className="font-bold text-slate-900 dark:text-white">
+                          <span className="font-extrabold text-slate-900 dark:text-white">
                             {row.Qty} {row.Satuan || ''}
                           </span>
-                          <span className="text-cyan-700 dark:text-cyan-400">
+                          <span className="font-semibold text-cyan-700 dark:text-cyan-400">
                             {formatRupiah(Number(row.Qty || 0) * Number(row.HargaBeli || 0))}
                           </span>
                         </div>
@@ -1603,11 +1779,12 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           )}
         </div>
 
-        <div className="mt-4 hidden overflow-x-auto md:block">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+        {/* Tablet & Desktop Table (md+) */}
+        <div className="mt-4 hidden overflow-x-auto rounded-xl border border-slate-200 md:block dark:border-slate-800">
+          <table className="w-full min-w-[840px] text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50/90 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-300">
               <tr>
-                <th className="w-8 py-2.5 pr-2">
+                <th className="w-9 py-2.5 pl-3 pr-2">
                   <input
                     type="checkbox"
                     aria-label="Pilih semua batch di halaman ini"
@@ -1633,28 +1810,31 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                         return next;
                       });
                     }}
+                    className="h-3.5 w-3.5 accent-cyan-700"
                   />
                 </th>
-                <th className="py-2.5 pr-3 font-semibold">Produk</th>
-                <th className="py-2.5 pr-3 font-semibold">Batch</th>
-                <th className="py-2.5 pr-3 text-right font-semibold">Qty</th>
-                <th className="py-2.5 pr-3 text-right font-semibold">Nilai Batch</th>
-                <th className="py-2.5 pr-3 font-semibold">Status</th>
-                <th className="py-2.5 pr-3 font-semibold">Kadaluarsa</th>
-                <th className="py-2.5 pr-3 font-semibold">Lokasi Rak</th>
-                <th className="py-2.5 text-right font-semibold">Aksi</th>
+                <th className="px-2.5 py-2.5 font-semibold">Produk</th>
+                <th className="px-2.5 py-2.5 font-semibold whitespace-nowrap">Batch</th>
+                <th className="px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">Qty</th>
+                <th className="px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">Nilai Batch</th>
+                <th className="px-2.5 py-2.5 font-semibold whitespace-nowrap">Status</th>
+                <th className="px-2.5 py-2.5 font-semibold whitespace-nowrap">Kadaluarsa</th>
+                <th className="px-2.5 py-2.5 font-semibold">Lokasi Rak</th>
+                <th className="py-2.5 pl-2 pr-3 text-right font-semibold whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
-                <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-500">
-                    Memuat data batch persediaan...
-                  </td>
-                </tr>
+                Array.from({length: 5}).map((_, idx) => (
+                  <tr key={`sk-desk-${idx}`}>
+                    <td colSpan={9} className="px-3 py-2.5">
+                      <div className="skeleton-shimmer h-6 rounded-md" />
+                    </td>
+                  </tr>
+                ))
               ) : displayedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-500">
+                  <td colSpan={9} className="py-10 text-center text-slate-500">
                     Tidak ada batch persediaan yang cocok.
                   </td>
                 </tr>
@@ -1662,14 +1842,16 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                 displayedRows.map((row, idx) => {
                   const rowSelectKey = String(row.ID || `${row.ProdukID}|${row.NoBatch || idx}`);
                   const isRowSelected = Boolean(selectedBatches[rowSelectKey]);
+                  const expBadge = getExpiryBadge(row.Expired);
                   return (
                     <tr
                       key={rowSelectKey}
-                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
-                        isRowSelected ? 'bg-cyan-50/50 dark:bg-cyan-950/20' : ''
+                      onClick={() => setDetailBatch(row)}
+                      className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
+                        isRowSelected ? 'bg-cyan-50/60 dark:bg-cyan-950/25' : ''
                       }`}
                     >
-                      <td className="py-2.5 pr-2">
+                      <td className="py-2.5 pl-3 pr-2" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           aria-label={`Pilih batch ${row.NamaProduk} ${row.NoBatch || ''}`}
@@ -1683,66 +1865,58 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                               return next;
                             });
                           }}
+                          className="h-3.5 w-3.5 accent-cyan-700"
                         />
                       </td>
-                      <td className="py-2.5 pr-3">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                      <td className="max-w-[240px] px-2.5 py-2.5">
+                        <div className="truncate font-semibold text-slate-900 dark:text-slate-100">
                           {row.NamaProduk}
                         </div>
-                        <div className="font-mono text-[11px] text-slate-500">
+                        <div className="truncate font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
                           {row.KodeProduk} · {row.Kategori || '-'}
                         </div>
                       </td>
-                      <td className="py-2.5 pr-3 font-mono">{row.NoBatch || '-'}</td>
-                      <td className="py-2.5 pr-3 text-right font-mono font-bold tabular-nums">
-                        {row.Qty} {row.Satuan || ''}
+                      <td className="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap text-slate-700 dark:text-slate-200">
+                        {row.NoBatch || '-'}
                       </td>
-                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                      <td className="px-2.5 py-2.5 text-right font-mono font-bold whitespace-nowrap tabular-nums text-slate-900 dark:text-white">
+                        {row.Qty}{' '}
+                        <span className="font-sans text-[10px] font-medium text-slate-500">
+                          {row.Satuan || ''}
+                        </span>
+                      </td>
+                      <td className="px-2.5 py-2.5 text-right font-mono whitespace-nowrap tabular-nums text-cyan-800 dark:text-cyan-400">
                         {formatRupiah(Number(row.Qty || 0) * Number(row.HargaBeli || 0))}
                       </td>
-                      <td className="py-2.5 pr-3">
+                      <td className="px-2.5 py-2.5 whitespace-nowrap">
                         <span
-                          className={`font-semibold ${
-                            row.StatusStok === 'NEGATIF'
-                              ? 'text-rose-600'
-                              : row.StatusStok === 'KOSONG'
-                                ? 'text-amber-600'
-                                : 'text-emerald-600'
-                          }`}
+                          className={`inline-flex rounded-md px-1.5 py-0.5 text-[10px] font-bold ${getStatusPillClass(row.StatusStok)}`}
                         >
                           {row.StatusStok}
                         </span>
                       </td>
-                      <td className="py-2.5 pr-3 font-mono">{formatDateID(row.Expired)}</td>
-                      <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">
-                        {[row.LokasiRak, row.LokasiDetail].filter(Boolean).join(', ') || '-'}
+                      <td className="px-2.5 py-2.5 whitespace-nowrap">
+                        <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200">
+                          {formatDateID(row.Expired)}
+                        </div>
+                        {expBadge && (
+                          <span
+                            className={`mt-0.5 inline-flex rounded px-1.5 py-0.5 text-[9.5px] font-bold ${expBadge.className}`}
+                          >
+                            {expBadge.label}
+                          </span>
+                        )}
                       </td>
-                      <td className="py-2.5 text-right">
+                      <td className="max-w-[160px] px-2.5 py-2.5 text-slate-600 dark:text-slate-300">
+                        <div className="truncate">
+                          {[row.LokasiRak, row.LokasiDetail].filter(Boolean).join(', ') || '-'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 pl-2 pr-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              const master = opProductsById.get(String(row.ProdukID));
-                              const batchNo = String(row.NoBatch || 'DEFAULT').trim();
-                              setLabelModalSeeds([
-                                {
-                                  key: `${String(row.ProdukID)}|${batchNo.toUpperCase()}_${String(row.ID || idx)}`,
-                                  ProdukID: String(row.ProdukID),
-                                  KodeProduk: row.KodeProduk || master?.KodeProduk || '',
-                                  Barcode: master?.Barcode || '',
-                                  NamaProduk: row.NamaProduk || master?.NamaProduk || '',
-                                  Satuan: row.Satuan || master?.Satuan || '',
-                                  NoBatch: batchNo,
-                                  Expired: row.Expired ? String(row.Expired).slice(0, 10) : '',
-                                  QtyStok: Number(row.Qty ?? 0),
-                                  HargaJual: Number(master?.HargaJual || 0),
-                                  LokasiRak: row.LokasiRak || master?.RakNama || '',
-                                  LokasiDetail: row.LokasiDetail || '',
-                                  copies: 1,
-                                  source: 'batch',
-                                },
-                              ]);
-                            }}
+                            onClick={() => setLabelModalSeeds([buildBatchLabelSeed(row, idx)])}
                             title="Cetak Label QR Code & Barcode FEFO"
                             className="rounded-lg border border-slate-200 p-1.5 text-cyan-700 hover:bg-cyan-50 dark:border-slate-700 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
                           >
@@ -1811,26 +1985,30 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </table>
         </div>
 
-        <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
-          <span>
-            Total {totalRecords} batch · Halaman {page} / {totalPages}
+        {/* Pagination */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-slate-800">
+          <span className="tabular-nums">
+            Total <strong className="font-mono text-slate-700 dark:text-slate-200">{totalRecords}</strong> batch · Hal.{' '}
+            <strong className="font-mono text-slate-700 dark:text-slate-200">{page}</strong> / {totalPages}
           </span>
-          <div className="flex gap-1.5">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={page <= 1}
               onClick={() => void loadInventory(page - 1)}
-              className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40 sm:min-h-[32px] dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
-              Prev
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>Prev</span>
             </button>
             <button
               type="button"
               disabled={page >= totalPages}
               onClick={() => void loadInventory(page + 1)}
-              className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 dark:border-slate-700"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40 sm:min-h-[32px] dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
             >
-              Next
+              <span>Next</span>
+              <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
