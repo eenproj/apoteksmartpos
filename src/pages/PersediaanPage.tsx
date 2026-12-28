@@ -113,6 +113,203 @@ export const PersediaanPage: React.FC<{mode: 'stok' | 'opname' | 'kartuStok'}> =
   );
 };
 
+interface QuickFilterItem {
+  name: string;
+  count: number;
+}
+
+const HorizontalFilterStrip: React.FC<{
+  label: string;
+  ariaLabel: string;
+  icon: React.ReactNode;
+  items: QuickFilterItem[];
+  totalCount: number;
+  activeValue: string;
+  onSelect: (value: string) => void;
+}> = ({label, ariaLabel, icon, items, totalCount, activeValue, onSelect}) => {
+  const railRef = useRef<HTMLDivElement>(null);
+  const activeBtnRef = useRef<HTMLButtonElement>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+  }>({active: false, startX: 0, startScrollLeft: 0, moved: false});
+  const suppressClickRef = useRef(false);
+  const hasMountedRef = useRef(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollEdges = useCallback(() => {
+    const el = railRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(maxScroll - el.scrollLeft > 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollEdges();
+    const el = railRef.current;
+    if (!el) return;
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollEdges) : null;
+    observer?.observe(el);
+    window.addEventListener('resize', updateScrollEdges);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateScrollEdges);
+    };
+  }, [items, updateScrollEdges]);
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    activeBtnRef.current?.scrollIntoView({behavior: 'smooth', inline: 'nearest', block: 'nearest'});
+  }, [activeValue]);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = railRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+
+    dragStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      moved: false,
+    };
+
+    const handleMove = (ev: PointerEvent) => {
+      const state = dragStateRef.current;
+      if (!state.active || !railRef.current) return;
+      const dx = ev.clientX - state.startX;
+      if (!state.moved && Math.abs(dx) > 5) {
+        state.moved = true;
+      }
+      if (state.moved) {
+        railRef.current.scrollLeft = state.startScrollLeft - dx;
+      }
+    };
+
+    const handleUp = () => {
+      if (dragStateRef.current.moved) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
+      dragStateRef.current.active = false;
+      dragStateRef.current.moved = false;
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+  }, []);
+
+  const handleClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (suppressClickRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressClickRef.current = false;
+    }
+  }, []);
+
+  const isAll = activeValue === 'all';
+  const hasOverflow = canScrollLeft || canScrollRight;
+
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <span className="inline-flex w-[70px] shrink-0 items-center gap-1.5 text-[11px] font-semibold text-slate-500 sm:w-[74px] dark:text-slate-400">
+        {icon}
+        <span className="truncate">{label}</span>
+      </span>
+      <div className="relative min-w-0 flex-1">
+        {canScrollLeft && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-gradient-to-r from-white to-transparent dark:from-slate-900"
+          />
+        )}
+        <div
+          ref={railRef}
+          role="group"
+          aria-label={ariaLabel}
+          onScroll={updateScrollEdges}
+          onPointerDown={handlePointerDown}
+          onClickCapture={handleClickCapture}
+          className={`no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain py-0.5 select-none touch-pan-x snap-x snap-proximity ${
+            hasOverflow ? 'pr-2 md:cursor-grab md:active:cursor-grabbing' : ''
+          }`}
+        >
+          <button
+            ref={isAll ? activeBtnRef : undefined}
+            type="button"
+            onClick={() => onSelect('all')}
+            aria-pressed={isAll}
+            className={`inline-flex min-h-[36px] shrink-0 snap-start items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[32px] ${
+              isAll
+                ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+            }`}
+          >
+            <span>Semua</span>
+            <span
+              className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                isAll
+                  ? 'bg-white/20 text-white'
+                  : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+              }`}
+            >
+              {totalCount}
+            </span>
+          </button>
+          {items.map(({name, count}) => {
+            const active = activeValue.toLowerCase() === name.toLowerCase();
+            return (
+              <button
+                key={name}
+                ref={active ? activeBtnRef : undefined}
+                type="button"
+                onClick={() => onSelect(active ? 'all' : name)}
+                aria-pressed={active}
+                className={`inline-flex min-h-[36px] shrink-0 snap-start items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[32px] ${
+                  active
+                    ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+                }`}
+              >
+                <span>{name}</span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {canScrollRight && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-gradient-to-l from-white to-transparent dark:from-slate-900"
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
 const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => {
   const {
     user,
@@ -1492,129 +1689,30 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           </div>
         </div>
 
-        {/* Quick Category & Location Filter Strips */}
+        {/* Quick Category & Location Filter Strips (always horizontal scroll without visible scrollbar) */}
         {(quickCategoryStats.items.length > 0 || quickLocationStats.items.length > 0) && (
           <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
             {quickCategoryStats.items.length > 0 && (
-              <div
-                role="group"
-                aria-label="Filter kategori cepat"
-                className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:flex-wrap lg:overflow-x-visible"
-              >
-                <span className="inline-flex shrink-0 items-center gap-1 pr-1 text-[11px] font-semibold text-slate-500 lg:w-16 dark:text-slate-400">
-                  <Tag className="h-3 w-3 shrink-0" />
-                  <span>Kategori</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCategoryFilter('all')}
-                  aria-pressed={categoryFilter === 'all'}
-                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[30px] ${
-                    categoryFilter === 'all'
-                      ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
-                  }`}
-                >
-                  <span>Semua</span>
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
-                      categoryFilter === 'all'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
-                    }`}
-                  >
-                    {quickCategoryStats.totalCount}
-                  </span>
-                </button>
-                {quickCategoryStats.items.map(({name: cat, count}) => {
-                  const active = categoryFilter.toLowerCase() === cat.toLowerCase();
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setCategoryFilter(active ? 'all' : cat)}
-                      aria-pressed={active}
-                      className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[30px] ${
-                        active
-                          ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
-                      }`}
-                    >
-                      <span>{cat}</span>
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
-                          active
-                            ? 'bg-white/20 text-white'
-                            : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <HorizontalFilterStrip
+                label="Kategori"
+                ariaLabel="Filter kategori cepat"
+                icon={<Tag className="h-3.5 w-3.5 shrink-0" />}
+                items={quickCategoryStats.items}
+                totalCount={quickCategoryStats.totalCount}
+                activeValue={categoryFilter}
+                onSelect={setCategoryFilter}
+              />
             )}
-
             {quickLocationStats.items.length > 0 && (
-              <div
-                role="group"
-                aria-label="Filter lokasi cepat"
-                className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:flex-wrap lg:overflow-x-visible"
-              >
-                <span className="inline-flex shrink-0 items-center gap-1 pr-1 text-[11px] font-semibold text-slate-500 lg:w-16 dark:text-slate-400">
-                  <MapPin className="h-3 w-3 shrink-0" />
-                  <span>Lokasi</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setLocationFilter('all')}
-                  aria-pressed={locationFilter === 'all'}
-                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[30px] ${
-                    locationFilter === 'all'
-                      ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
-                  }`}
-                >
-                  <span>Semua</span>
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
-                      locationFilter === 'all'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
-                    }`}
-                  >
-                    {quickLocationStats.totalCount}
-                  </span>
-                </button>
-                {quickLocationStats.items.map(({name: loc, count}) => {
-                  const active = locationFilter.toLowerCase() === loc.toLowerCase();
-                  return (
-                    <button
-                      key={loc}
-                      type="button"
-                      onClick={() => setLocationFilter(active ? 'all' : loc)}
-                      aria-pressed={active}
-                      className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors sm:min-h-[30px] ${
-                        active
-                          ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
-                      }`}
-                    >
-                      <span>{loc}</span>
-                      <span
-                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
-                          active
-                            ? 'bg-white/20 text-white'
-                            : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
-                        }`}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <HorizontalFilterStrip
+                label="Lokasi"
+                ariaLabel="Filter lokasi cepat"
+                icon={<MapPin className="h-3.5 w-3.5 shrink-0" />}
+                items={quickLocationStats.items}
+                totalCount={quickLocationStats.totalCount}
+                activeValue={locationFilter}
+                onSelect={setLocationFilter}
+              />
             )}
           </div>
         )}
