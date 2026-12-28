@@ -373,6 +373,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   // Kartu Stok state
   const [kartuTab, setKartuTab] = useState<'summary' | 'history'>('summary');
   const [ksProdSearch, setKsProdSearch] = useState('');
+  const [ksQuery, setKsQuery] = useState('');
   const [ksProdId, setKsProdId] = useState('');
   const [ksFrom, setKsFrom] = useState('');
   const [ksTo, setKsTo] = useState('');
@@ -385,6 +386,18 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   const [ksExporting, setKsExporting] = useState(false);
   const [detailMutation, setDetailMutation] = useState<Record<string, unknown> | null>(null);
   const ksPageSize = 50;
+
+  useEffect(() => {
+    const trimmed = ksProdSearch.trim();
+    if (!trimmed) {
+      setKsQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setKsQuery(trimmed);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [ksProdSearch]);
 
   const getExpiryBadge = (raw: unknown): {label: string; className: string} | null => {
     const clean = String(raw || '').trim();
@@ -779,8 +792,9 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
 
 
   const loadStockCard = useCallback(
-    async (targetPage = 1, forceFresh = false) => {
+    async (targetPage = 1, forceFresh = false, queryOverride?: string) => {
       if (mode !== 'kartuStok') return;
+      const effectiveQuery = (queryOverride !== undefined ? queryOverride : ksQuery).trim();
       setKsLoading(true);
       setKsPage(targetPage);
       const invoke = <T,>(method: string, ...args: unknown[]) =>
@@ -793,7 +807,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             total?: number;
             totalRecords?: number;
             totalPages?: number;
-          }>('getStockCardPage', ksProdId, ksFrom, ksTo, targetPage, ksPageSize);
+          }>('getStockCardPage', ksProdId, ksFrom, ksTo, targetPage, ksPageSize, effectiveQuery);
           if (paged && Array.isArray(paged.rows)) {
             setKsRows(paged.rows);
             setKsPage(Math.max(1, Number(paged.page || targetPage)));
@@ -810,6 +824,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           ksProdId,
           ksFrom,
           ksTo,
+          effectiveQuery,
         );
         setKsRows(Array.isArray(res) ? res : []);
         setKsPage(1);
@@ -820,7 +835,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         setKsLoading(false);
       }
     },
-    [mode, ksProdId, ksFrom, ksTo, showToast],
+    [mode, ksProdId, ksFrom, ksTo, ksQuery, showToast],
   );
 
   useEffect(() => {
@@ -897,29 +912,65 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     );
   }, [data, ksProdSearch]);
 
-  const ksTotalCount = ksPagedMode ? ksServerTotal : ksRows.length;
-  const ksTotalPages = ksPagedMode
-    ? Math.max(1, ksServerTotalPages)
-    : Math.max(1, Math.ceil(ksRows.length / ksPageSize));
+  const matchesStockCardQuery = useCallback(
+    (r: Record<string, unknown>, rawQuery: string): boolean => {
+      const q = rawQuery.trim().toLowerCase();
+      if (!q) return true;
+      const prod = opProductsById.get(String(r.ProdukID || ''));
+      return [
+        r.NoBatch,
+        r.NamaProduk,
+        prod?.NamaProduk,
+        prod?.KodeProduk,
+        prod?.Barcode,
+        r.Ref,
+        r.Jenis,
+        r.Keterangan,
+      ].some((v) => String(v || '').toLowerCase().includes(q));
+    },
+    [opProductsById],
+  );
+
+  const filteredKsRows = useMemo(() => {
+    const q = ksProdSearch.trim();
+    if (!q) return ksRows;
+    return ksRows.filter((r) => matchesStockCardQuery(r, q));
+  }, [ksRows, ksProdSearch, matchesStockCardQuery]);
+
+  const ksClientFilteredOnPaged =
+    ksPagedMode && ksProdSearch.trim().length > 0 && filteredKsRows.length !== ksRows.length;
+  const ksTotalCount =
+    ksPagedMode && !ksClientFilteredOnPaged ? ksServerTotal : filteredKsRows.length;
+  const ksTotalPages =
+    ksPagedMode && !ksClientFilteredOnPaged
+      ? Math.max(1, ksServerTotalPages)
+      : Math.max(1, Math.ceil(filteredKsRows.length / ksPageSize));
   const ksSlice = useMemo(
-    () => (ksPagedMode ? ksRows : ksRows.slice((ksPage - 1) * ksPageSize, ksPage * ksPageSize)),
-    [ksPagedMode, ksRows, ksPage],
+    () =>
+      ksPagedMode && !ksClientFilteredOnPaged
+        ? filteredKsRows
+        : filteredKsRows.slice((ksPage - 1) * ksPageSize, ksPage * ksPageSize),
+    [ksPagedMode, ksClientFilteredOnPaged, filteredKsRows, ksPage],
   );
 
   const handleExportStockCardCsv = async () => {
     setKsExporting(true);
+    const activeQ = ksProdSearch.trim();
     try {
-      let exportRows = ksRows;
-      if (ksPagedMode && ksTotalCount > ksRows.length) {
+      let exportRows = filteredKsRows;
+      if (ksPagedMode && ksTotalCount > filteredKsRows.length) {
         try {
           const allRows = await apotekApi.call<Array<Record<string, unknown>>>(
             'getStockCard',
             ksProdId,
             ksFrom,
             ksTo,
+            activeQ,
           );
           if (Array.isArray(allRows) && allRows.length > 0) {
-            exportRows = allRows;
+            exportRows = activeQ
+              ? allRows.filter((r) => matchesStockCardQuery(r, activeQ))
+              : allRows;
           }
         } catch {
           // Fall back to visible page rows if full fetch fails
@@ -998,7 +1049,8 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
               type="search"
               value={ksProdSearch}
               onChange={(e) => setKsProdSearch(e.target.value)}
-              placeholder="Saring pilihan produk... (F3)"
+              placeholder="Cari produk, kode, barcode, no. batch... (F3)"
+              aria-label="Cari produk, kode, barcode, atau nomor batch pada riwayat mutasi"
               className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-8 text-xs dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
@@ -1029,7 +1081,11 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
           <div className="col-span-2 flex gap-2 lg:col-span-1">
             <button
               type="button"
-              onClick={() => void loadStockCard(1, true)}
+              onClick={() => {
+                const immediate = ksProdSearch.trim();
+                setKsQuery(immediate);
+                void loadStockCard(1, true, immediate);
+              }}
               className="flex-1 rounded-xl bg-cyan-700 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-800"
             >
               Muat
@@ -1037,7 +1093,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             {canKartuActions && (
               <button
                 type="button"
-                disabled={!ksRows.length || ksExporting}
+                disabled={!filteredKsRows.length || ksExporting}
                 onClick={() => void handleExportStockCardCsv()}
                 title="Ekspor CSV"
                 className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200"
@@ -1617,7 +1673,8 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari obat, kode, barcode, rak... (F3)"
+              placeholder="Cari obat, kode, barcode, no. batch, rak... (F3)"
+              aria-label="Cari obat, kode, barcode, nomor batch, atau rak"
               className="min-h-[38px] w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-9 text-xs outline-none transition-colors focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>

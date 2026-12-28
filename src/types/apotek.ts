@@ -772,6 +772,7 @@ export interface StockMutationProductBucket {
   opnameNetQty: number;
   returMasukQty: number;
   returKeluarQty: number;
+  batches?: string[];
   lastTime: string;
 }
 

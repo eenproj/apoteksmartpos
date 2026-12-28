@@ -527,5 +527,101 @@ describe('GAS backend deviceInfo in AuditLog', () => {
     expect(byLoc.rows).toHaveLength(2);
     const byMissingLoc = ctx.getInventoryPage('TOKEN', 1, 25, {location: 'Rak A1'});
     expect(byMissingLoc.rows).toHaveLength(0);
+
+    const byBatch = ctx.getInventoryPage('TOKEN', 1, 25, {q: 'b1'});
+    expect(byBatch.rows).toHaveLength(1);
+    expect(byBatch.rows[0].NamaProduk).toBe('Amoxicillin');
+    expect(byBatch.rows[0].NoBatch).toBe('B1');
+  });
+
+  it('filters stock card rows by NoBatch in getStockCard/getStockCardPage and exposes batches in getStockMutationSummary', () => {
+    const kartuSheet = createMockSheet([
+      ['ID', 'Tanggal', 'Waktu', 'ProdukID', 'NoBatch', 'Jenis', 'Ref', 'QtyMasuk', 'QtyKeluar', 'Saldo', 'Keterangan', 'User'],
+      ['K1', '2026-12-27', '08:00', 'P1', 'BATCH-A01', 'PEMBELIAN', 'INV-001', 20, 0, 20, 'Masuk awal', 'admin'],
+      ['K2', '2026-12-27', '09:00', 'P1', 'BATCH-B02', 'PEMBELIAN', 'INV-002', 15, 0, 35, 'Masuk kedua', 'admin'],
+      ['K3', '2026-12-27', '10:00', 'P2', 'BATCH-C03', 'PENJUALAN', 'SL-001', 0, 3, 7, 'Kasir', 'kasir'],
+    ]);
+    const origGetRange = kartuSheet.getRange.bind(kartuSheet);
+    (kartuSheet as Record<string, unknown>).getRange = (
+      row: number,
+      col: number,
+      numRows = 1,
+      numCols = 1,
+    ) => {
+      const range = origGetRange(row, col, numRows, numCols);
+      return {
+        ...range,
+        getDisplayValues: () =>
+          range.getValues().map((r: unknown[]) => r.map((v) => String(v ?? ''))),
+      };
+    };
+    const cacheStore = new Map<string, string>();
+    const ctx = loadGasAuditContext(createMockSheet([]));
+    Object.assign(ctx, {
+      Session: {getScriptTimeZone: () => 'Asia/Jakarta'},
+      Utilities: {
+        ...ctx.Utilities,
+        DigestAlgorithm: {SHA_256: 'SHA_256'},
+        computeDigest: (_alg: string, input: string) =>
+          Array.from(input).map((ch) => ch.charCodeAt(0)),
+        base64EncodeWebSafe: (bytes: number[]) =>
+          Buffer.from(bytes.map((b) => b & 0xff)).toString('base64url'),
+        formatDate: (d: Date) =>
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+      },
+      db_: () => ({
+        getSheetByName: (name: string) => (name === 'KARTU_STOK' ? kartuSheet : null),
+      }),
+      productIndex_: () => ({
+        byId: {
+          P1: {ID: 'P1', NamaProduk: 'Paracetamol', KodeProduk: 'OBT-1', Barcode: '899001', SatuanID: 'S1', RakID: 'R1', HargaBeli: 1000},
+          P2: {ID: 'P2', NamaProduk: 'Amoxicillin', KodeProduk: 'OBT-2', Barcode: '899002', SatuanID: 'S1', RakID: 'R1', HargaBeli: 2000},
+        },
+      }),
+      listMaster_: (name: string) => {
+        if (name === 'SATUAN') return [{ID: 'S1', Nama: 'Strip'}];
+        if (name === 'RAK') return [{ID: 'R1', Nama: 'Rak A'}];
+        return [];
+      },
+      map_: (arr: Array<{ID: string; Nama: string}>) =>
+        Object.fromEntries(arr.map((x) => [x.ID, x.Nama])),
+      stockCardRowsCached_: () => [
+        {ID: 'K1', Tanggal: '2026-12-27', Waktu: '08:00', ProdukID: 'P1', NoBatch: 'BATCH-A01', Jenis: 'PEMBELIAN', Ref: 'INV-001', QtyMasuk: 20, QtyKeluar: 0, Saldo: 20, Keterangan: 'Masuk awal', User: 'admin'},
+        {ID: 'K2', Tanggal: '2026-12-27', Waktu: '09:00', ProdukID: 'P1', NoBatch: 'BATCH-B02', Jenis: 'PEMBELIAN', Ref: 'INV-002', QtyMasuk: 15, QtyKeluar: 0, Saldo: 35, Keterangan: 'Masuk kedua', User: 'admin'},
+        {ID: 'K3', Tanggal: '2026-12-27', Waktu: '10:00', ProdukID: 'P2', NoBatch: 'BATCH-C03', Jenis: 'PENJUALAN', Ref: 'SL-001', QtyMasuk: 0, QtyKeluar: 3, Saldo: 7, Keterangan: 'Kasir', User: 'kasir'},
+      ],
+      tenantCache_: () => ({
+        get: (k: string) => cacheStore.get(k) ?? null,
+        put: (k: string, v: string) => {
+          cacheStore.set(k, v);
+        },
+        remove: (k: string) => {
+          cacheStore.delete(k);
+        },
+      }),
+      cacheDomainRevision_: () => '1',
+      cacheKey_: (domain: string, suffix: string) => `${domain}:${suffix}`,
+      formatCell_: (v: unknown) => v,
+      dateStr_: (v: string) => String(v || '').slice(0, 10),
+      num_: (v: unknown) => Number(v) || 0,
+    });
+
+    const cardFull = ctx.getStockCard('TOKEN', '', '', '', 'batch-b02');
+    expect(cardFull).toHaveLength(1);
+    expect(cardFull[0].NoBatch).toBe('BATCH-B02');
+
+    const pageA = ctx.getStockCardPage('TOKEN', '', '', '', 1, 25, 'batch-a01');
+    expect(pageA.total).toBe(1);
+    expect(pageA.rows[0].NoBatch).toBe('BATCH-A01');
+
+    const pageC = ctx.getStockCardPage('TOKEN', '', '', '', 1, 25, 'BATCH-C03');
+    expect(pageC.total).toBe(1);
+    expect(pageC.rows[0].NamaProduk).toBe('Amoxicillin');
+
+    const summary = ctx.getStockMutationSummary('TOKEN', 'daily', '2026-12-27', '');
+    const p1 = summary.products.find((x: {ProdukID: string}) => x.ProdukID === 'P1');
+    const p2 = summary.products.find((x: {ProdukID: string}) => x.ProdukID === 'P2');
+    expect(p1.batches).toEqual(['BATCH-A01', 'BATCH-B02']);
+    expect(p2.batches).toEqual(['BATCH-C03']);
   });
 });

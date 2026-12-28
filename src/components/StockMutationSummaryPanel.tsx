@@ -114,6 +114,7 @@ function aggregateStockCardClient(
   const byTypeMap = new Map<string, StockMutationTypeBreakdown>();
   const dailyMap = new Map<string, StockMutationDayBucket>();
   const productMap = new Map<string, StockMutationProductBucket>();
+  const productBatchSets = new Map<string, Set<string>>();
   const recentEntries: Array<Record<string, unknown>> = [];
 
   // Process chronologically (getStockCard returns newest first, so reverse copy)
@@ -211,9 +212,19 @@ function aggregateStockCardClient(
         opnameNetQty: 0,
         returMasukQty: 0,
         returKeluarQty: 0,
+        batches: [],
         lastTime: '',
       };
       productMap.set(pid, pb);
+      productBatchSets.set(pid, new Set<string>());
+    }
+    const batchCode = String(r.NoBatch || '').trim();
+    if (batchCode) {
+      const bSet = productBatchSets.get(pid);
+      if (bSet && !bSet.has(batchCode)) {
+        bSet.add(batchCode);
+        pb.batches = Array.from(bSet);
+      }
     }
     pb.qtyMasuk += qIn;
     pb.qtyKeluar += qOut;
@@ -393,16 +404,52 @@ export const StockMutationSummaryPanel: React.FC<{
     };
   }, [autoSync, loadSummary]);
 
+  const recentBatchesByPid = useMemo(() => {
+    const map = new Map<string, string[]>();
+    (summary?.recentEntries || []).forEach((row) => {
+      const pid = String(row.ProdukID || '').trim();
+      const batch = String(row.NoBatch || '').trim();
+      if (!pid || !batch) return;
+      const list = map.get(pid) || [];
+      if (!list.includes(batch)) {
+        list.push(batch);
+        map.set(pid, list);
+      }
+    });
+    return map;
+  }, [summary?.recentEntries]);
+
   const filteredProducts = useMemo(() => {
     const list = summary?.products || [];
     const q = tableSearch.trim().toLowerCase();
     if (!q) return list;
-    return list.filter((p) =>
-      [p.NamaProduk, p.KodeProduk, p.LokasiRak].some((v) =>
+    return list.filter((p) => {
+      const batches = Array.isArray(p.batches) && p.batches.length > 0
+        ? p.batches
+        : recentBatchesByPid.get(String(p.ProdukID || '').trim()) || [];
+      return [p.NamaProduk, p.KodeProduk, p.LokasiRak, ...batches].some((v) =>
         String(v || '').toLowerCase().includes(q),
-      ),
-    );
-  }, [summary?.products, tableSearch]);
+      );
+    });
+  }, [summary?.products, recentBatchesByPid, tableSearch]);
+
+  const filteredRecentEntries = useMemo(() => {
+    const list = summary?.recentEntries || [];
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((row) => {
+      const prod = productsById.get(String(row.ProdukID || ''));
+      return [
+        row.NamaProduk,
+        prod?.KodeProduk,
+        row.NoBatch,
+        row.Ref,
+        row.Jenis,
+        row.Keterangan,
+        row.User,
+      ].some((v) => String(v || '').toLowerCase().includes(q));
+    });
+  }, [summary?.recentEntries, productsById, tableSearch]);
 
   const maxDayVolume = useMemo(() => {
     const series = summary?.dailySeries || [];
@@ -569,7 +616,8 @@ export const StockMutationSummaryPanel: React.FC<{
             type="search"
             value={tableSearch}
             onChange={(e) => setTableSearch(e.target.value)}
-            placeholder="Cari obat, kode, atau rak di ringkasan..."
+            placeholder="Cari obat, kode, rak, no. batch..."
+            aria-label="Cari obat, kode, rak, atau nomor batch di ringkasan mutasi"
             className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-8 text-xs text-slate-900 outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
           />
         </div>
@@ -761,7 +809,7 @@ export const StockMutationSummaryPanel: React.FC<{
                 : 'text-slate-600 dark:text-slate-300'
             }`}
           >
-            Aktivitas Terbaru ({summary?.recentEntries.length || 0})
+            Aktivitas Terbaru ({filteredRecentEntries.length})
           </button>
         </div>
 
@@ -1043,12 +1091,14 @@ export const StockMutationSummaryPanel: React.FC<{
       ) : (
         <>
           <div className="mt-3 space-y-2 md:hidden">
-            {!summary || summary.recentEntries.length === 0 ? (
+            {filteredRecentEntries.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 px-3 py-8 text-center text-xs text-slate-500 dark:border-slate-700">
-                Belum ada aktivitas mutasi pada periode ini.
+                {tableSearch.trim()
+                  ? 'Tidak ada aktivitas mutasi yang cocok dengan pencarian.'
+                  : 'Belum ada aktivitas mutasi pada periode ini.'}
               </div>
             ) : (
-              summary.recentEntries.map((row, idx) => {
+              filteredRecentEntries.map((row, idx) => {
                 const masuk = Number(row.QtyMasuk || 0);
                 const keluar = Number(row.QtyKeluar || 0);
                 return (
@@ -1106,14 +1156,16 @@ export const StockMutationSummaryPanel: React.FC<{
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {!summary || summary.recentEntries.length === 0 ? (
+              {filteredRecentEntries.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-500">
-                    Belum ada aktivitas mutasi pada periode ini.
+                    {tableSearch.trim()
+                      ? 'Tidak ada aktivitas mutasi yang cocok dengan pencarian.'
+                      : 'Belum ada aktivitas mutasi pada periode ini.'}
                   </td>
                 </tr>
               ) : (
-                summary.recentEntries.map((row, idx) => (
+                filteredRecentEntries.map((row, idx) => (
                   <tr key={String(row.ID || idx)} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                     <td className="px-3 py-2 font-mono text-[11px] text-slate-600 dark:text-slate-300">
                       {formatDateID(row.Tanggal)}
@@ -1244,6 +1296,21 @@ export const StockMutationSummaryPanel: React.FC<{
                       {prod.netQty > 0 ? `+${formatNumberID(prod.netQty)}` : formatNumberID(prod.netQty)}
                     </dd>
                   </div>
+                  {(() => {
+                    const batches =
+                      Array.isArray(prod.batches) && prod.batches.length > 0
+                        ? prod.batches
+                        : recentBatchesByPid.get(String(prod.ProdukID || '').trim()) || [];
+                    if (batches.length === 0) return null;
+                    return (
+                      <div className="flex justify-between gap-3 px-3 py-2.5">
+                        <dt className="shrink-0 text-slate-500">No. Batch</dt>
+                        <dd className="text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
+                          {batches.join(', ')}
+                        </dd>
+                      </div>
+                    );
+                  })()}
                 </dl>
               </div>
               <div className="flex gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">

@@ -671,8 +671,13 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={
                   mode === 'sales'
-                    ? 'Cari No. Struk, pelanggan, produk...'
-                    : 'Cari No. Retur, No. Struk, produk...'
+                    ? 'Cari No. Struk, pelanggan, produk, no. batch...'
+                    : 'Cari No. Retur, No. Struk, produk, no. batch...'
+                }
+                aria-label={
+                  mode === 'sales'
+                    ? 'Cari nomor struk, pelanggan, produk, atau nomor batch'
+                    : 'Cari nomor retur, nomor struk, produk, atau nomor batch'
                 }
                 className="w-full rounded-xl border border-slate-300 py-2 pr-3 pl-9 text-xs outline-none focus:border-cyan-700 dark:border-slate-700 dark:bg-slate-800"
               />

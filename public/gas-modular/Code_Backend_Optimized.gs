@@ -3290,7 +3290,7 @@ function getInventoryPage(token,page,pageSize,filters){
         if(d>limit)return false;
       }
     }
-    return !q||[x.NamaProduk,x.KodeProduk,x.Barcode,x.Kategori,x.LokasiRak,x.LokasiDetail].some(v=>String(v||'').toLowerCase().includes(q));
+    return !q||[x.NamaProduk,x.KodeProduk,x.Barcode,x.NoBatch,x.Kategori,x.LokasiRak,x.LokasiDetail].some(v=>String(v||'').toLowerCase().includes(q));
   });
   const size=Math.max(10,Math.min(100,Math.floor(num_(pageSize)||25))),pg=Math.max(1,Math.floor(num_(page)||1));
   const total=filtered.length,totalPages=Math.max(1,Math.ceil(total/size));
@@ -8375,16 +8375,17 @@ function stockCardRowsCached_(){
   return out;
 }
 function invalidateStockCardCache_(){if(_TX_DEFERRED_CACHE_){bumpCacheDomains_(['stockCard']);_TX_DEFERRED_CACHE_.props.STOCK_CARD_CACHE_REV=true;return;}const rev=bumpCacheDomains_(['stockCard']);try{tenantPropSet_('STOCK_CARD_CACHE_REV',rev);}catch(e){}}
-function getStockCardPage(token,pid,from,to,page,pageSize){
+function getStockCardPage(token,pid,from,to,page,pageSize,query){
   const s=requireSession_(token);
   requireFeatureAccess_(s,['kartuStok','reportKartuStok'],'Akses kartu stok ditolak.');
   page=Math.max(1,Math.floor(num_(page)||1));
   pageSize=Math.min(100,Math.max(10,Math.floor(num_(pageSize)||25)));
+  const q=String(query||'').trim().toLowerCase();
   const sh=db_().getSheetByName(APP.SHEETS.KARTU_STOK);
   if(!sh||sh.getLastRow()<2)return {rows:[],page,pageSize,total:0,totalPages:1};
 
   const rev=cacheDomainRevision_('stockCard');
-  const raw=[String(pid||''),String(from||''),String(to||''),String(page),String(pageSize),rev].join('|');
+  const raw=[String(pid||''),String(from||''),String(to||''),String(page),String(pageSize),q,rev].join('|');
   const digest=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,raw)).replace(/=+$/,'').slice(0,32);
   const cache=tenantCache_(),key=cacheKey_('stockCard','PAGE_'+digest),hit=cache.get(key);
   if(hit){try{return JSON.parse(hit);}catch(e){}}
@@ -8418,8 +8419,14 @@ function getStockCardPage(token,pid,from,to,page,pageSize){
       if(pid&&String(r.ProdukID)!==String(pid))continue;
       if(from&&date<String(from))continue;
       if(to&&date>String(to))continue;
+      const prod=productById[String(r.ProdukID)]||{};
+      const namaProduk=prod.NamaProduk||r.ProdukID;
+      if(q){
+        const matched=[r.NoBatch,namaProduk,prod.KodeProduk,prod.Barcode,r.Ref,r.Jenis,r.Keterangan].some(v=>String(v||'').toLowerCase().includes(q));
+        if(!matched)continue;
+      }
       if(total>=startIndex&&total<endIndex){
-        selected.push({...r,NamaProduk:(productById[String(r.ProdukID)]||{}).NamaProduk||r.ProdukID});
+        selected.push({...r,NamaProduk:namaProduk});
       }
       total++;
     }
@@ -8430,16 +8437,23 @@ function getStockCardPage(token,pid,from,to,page,pageSize){
   try{const json=JSON.stringify(result);if(json.length<95000)cache.put(key,json,120);}catch(e){}
   return result;
 }
-function getStockCard(token,pid,from,to){
+function getStockCard(token,pid,from,to,query){
   const s=requireSession_(token);requireFeatureAccess_(s,['kartuStok','reportKartuStok'],'Akses kartu stok ditolak.');
   // Endpoint kompatibilitas: satu pembacaan/cache snapshot, bukan memanggil endpoint halaman berulang.
+  const q=String(query||'').trim().toLowerCase();
   const productById=productIndex_().byId||{},all=stockCardRowsCached_(),out=[];
   for(let i=all.length-1;i>=0;i--){
     const r=all[i],date=String(r.Tanggal||'');
     if(pid&&String(r.ProdukID)!==String(pid))continue;
     if(from&&date<String(from))continue;
     if(to&&date>String(to))continue;
-    out.push({...r,NamaProduk:(productById[String(r.ProdukID)]||{}).NamaProduk||r.ProdukID});
+    const prod=productById[String(r.ProdukID)]||{};
+    const namaProduk=prod.NamaProduk||r.ProdukID;
+    if(q){
+      const matched=[r.NoBatch,namaProduk,prod.KodeProduk,prod.Barcode,r.Ref,r.Jenis,r.Keterangan].some(v=>String(v||'').toLowerCase().includes(q));
+      if(!matched)continue;
+    }
+    out.push({...r,NamaProduk:namaProduk});
   }
   return out;
 }
@@ -8482,7 +8496,7 @@ function getStockMutationSummary(token, periodMode, refDate, pid) {
   const rawKey = [mode, normRef, String(pid || ''), rev].join('|');
   const digest = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, rawKey)).replace(/=+$/, '').slice(0, 32);
   const cache = tenantCache_();
-  const cKey = cacheKey_('stockCard', 'MUT_SUM_' + digest);
+  const cKey = cacheKey_('stockCard', 'MUT_SUM_V2_' + digest);
   const hit = cache.get(cKey);
   if (hit) {
     try { return JSON.parse(hit); } catch (e) {}
@@ -8517,6 +8531,7 @@ function getStockMutationSummary(token, periodMode, refDate, pid) {
   const byTypeMap = {};
   const dailyMap = {};
   const productMap = {};
+  const productBatchSets = {};
   const recentEntries = [];
 
   for (let i = 0; i < allCards.length; i++) {
@@ -8599,10 +8614,17 @@ function getStockMutationSummary(token, periodMode, refDate, pid) {
         opnameNetQty: 0,
         returMasukQty: 0,
         returKeluarQty: 0,
+        batches: [],
         lastTime: '',
       };
+      productBatchSets[rowPid] = {};
     }
     const pb = productMap[rowPid];
+    const batchCode = String(r.NoBatch || '').trim();
+    if (batchCode && !productBatchSets[rowPid][batchCode]) {
+      productBatchSets[rowPid][batchCode] = true;
+      pb.batches.push(batchCode);
+    }
     pb.qtyMasuk += qIn;
     pb.qtyKeluar += qOut;
     pb.netQty += (qIn - qOut);
