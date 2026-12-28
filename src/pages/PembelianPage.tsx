@@ -44,6 +44,11 @@ import {
 } from '../components/pembelian/SupplierPriceComparisonPanel';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
+import {
+  createOfflineIdempotencyKey,
+  getOfflineTenantScope,
+  isSafeNetworkOfflineError,
+} from '../services/offlineQueue';
 import {formatDateID, formatRupiah, todayInputDate} from '../services/security';
 import type {
   PaginatedResult,
@@ -351,6 +356,8 @@ export const PembelianPage: React.FC<{
     hasFeature,
     pendingOrdersCount,
     setActivePage,
+    user,
+    enqueueOfflineMutation,
   } = useApotek();
 
   const [loading, setLoading] = useState(false);
@@ -1349,44 +1356,26 @@ export const PembelianPage: React.FC<{
     }
 
     setInvBusy(true);
-    try {
-      if (invNoPesanan) {
-        const [freshOrders, freshPurchases] = await Promise.all([
-          apotekApi.call<PoOptionRow[]>('getPurchaseOrderOptions'),
-          fetchAllPurchaseTransactions(),
-        ]);
-        const freshPoList = computeOpenPoList(
-          Array.isArray(freshOrders) ? freshOrders : [],
-          freshPurchases,
-        );
-        setSelesaiPoList(freshPoList);
-        const serverCheckErr = validateCartAgainstPo(invCart, invNoPesanan, freshPoList);
-        if (serverCheckErr) {
-          setInvOverLimitWarning(serverCheckErr);
-          showToast(serverCheckErr, 'warning');
-          setInvBusy(false);
-          return;
-        }
-      }
-
-      await apotekApi.call('savePurchase', {
-        tanggal: invDate,
-        noFaktur: invNo.trim(),
-        noPesanan: invNoPesanan,
-        idempotencyKey: `PB_${invNo.trim()}_${Date.now()}`,
-        items: invCart.map((x) => ({
-          ProdukID: x.ProdukID,
-          SupplierID: x.SupplierID,
-          SatuanID: x.SatuanID,
-          NoBatch: x.NoBatch,
-          Expired: x.Expired,
-          LokasiDetail: x.LokasiDetail,
-          Qty: x.Qty,
-          HargaBeli: x.HargaBeli,
-          NoPesanan: x.NoPesanan || invNoPesanan,
-        })),
-      });
-      showToast('Faktur pembelian berhasil diposting dan stok bertambah.');
+    const cleanInvNo = invNo.trim();
+    const idempotencyKey = createOfflineIdempotencyKey('PB', cleanInvNo);
+    const payload: Record<string, unknown> = {
+      tanggal: invDate,
+      noFaktur: cleanInvNo,
+      noPesanan: invNoPesanan,
+      idempotencyKey,
+      items: invCart.map((x) => ({
+        ProdukID: x.ProdukID,
+        SupplierID: x.SupplierID,
+        SatuanID: x.SatuanID,
+        NoBatch: x.NoBatch,
+        Expired: x.Expired,
+        LokasiDetail: x.LokasiDetail,
+        Qty: x.Qty,
+        HargaBeli: x.HargaBeli,
+        NoPesanan: x.NoPesanan || invNoPesanan,
+      })),
+    };
+    const clearInvoiceForm = () => {
       setInvNo('');
       setInvNoPesanan('');
       setInvSupplierId('');
@@ -1395,12 +1384,78 @@ export const PembelianPage: React.FC<{
       setInvLinePrice('0');
       setInvCart([]);
       setInvOverLimitWarning('');
+    };
+    const queueInvoice = () => {
+      const saved = enqueueOfflineMutation({
+        id: idempotencyKey,
+        kind: 'purchase',
+        method: 'savePurchase',
+        label: 'Faktur Pembelian',
+        summary: `${cleanInvNo} · ${invCart.length} item`,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        tenantScope: getOfflineTenantScope(user) || undefined,
+        payload,
+      });
+      if (saved) {
+        showToast(
+          `Faktur ${cleanInvNo} disimpan ke antrean offline dan akan dikirim saat sinyal stabil.`,
+          'warning',
+        );
+        clearInvoiceForm();
+      } else {
+        showToast('Gagal menyimpan faktur pembelian ke antrean offline.', 'error');
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      queueInvoice();
+      setInvBusy(false);
+      return;
+    }
+
+    try {
+      if (invNoPesanan) {
+        try {
+          const [freshOrders, freshPurchases] = await Promise.all([
+            apotekApi.call<PoOptionRow[]>('getPurchaseOrderOptions'),
+            fetchAllPurchaseTransactions(),
+          ]);
+          const freshPoList = computeOpenPoList(
+            Array.isArray(freshOrders) ? freshOrders : [],
+            freshPurchases,
+          );
+          setSelesaiPoList(freshPoList);
+          const serverCheckErr = validateCartAgainstPo(invCart, invNoPesanan, freshPoList);
+          if (serverCheckErr) {
+            setInvOverLimitWarning(serverCheckErr);
+            showToast(serverCheckErr, 'warning');
+            setInvBusy(false);
+            return;
+          }
+        } catch (checkErr) {
+          if (isSafeNetworkOfflineError(checkErr)) {
+            queueInvoice();
+            setInvBusy(false);
+            return;
+          }
+          throw checkErr;
+        }
+      }
+
+      await apotekApi.call('savePurchase', payload);
+      showToast('Faktur pembelian berhasil diposting dan stok bertambah.');
+      clearInvoiceForm();
       setPurchaseHistoryLoaded(false);
       await refreshBootstrap();
       void refreshSidebarCounts();
       void loadList();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menyimpan faktur.', 'error');
+      if (isSafeNetworkOfflineError(err)) {
+        queueInvoice();
+      } else {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan faktur.', 'error');
+      }
     } finally {
       setInvBusy(false);
     }
@@ -1740,31 +1795,67 @@ export const PembelianPage: React.FC<{
       return;
     }
     setRetBusy(true);
-    try {
-      await apotekApi.call('savePurchaseReturn', {
-        tanggal: retDate,
-        noRetur: retNo.trim(),
-        noFaktur: retInvoiceNo,
-        idempotencyKey: `RB_${retInvoiceNo}_${Date.now()}`,
-        items: retCart.map((x) => ({
-          ProdukID: x.ProdukID,
-          SupplierID: x.SupplierID,
-          SatuanID: x.SatuanID,
-          NoBatch: x.NoBatch,
-          Expired: x.Expired,
-          Qty: x.Qty,
-          HargaBeli: x.HargaBeli,
-          Alasan: x.Alasan,
-        })),
-      });
-      showToast('Retur pembelian berhasil diposting dan stok batch berkurang.');
+    const idempotencyKey = createOfflineIdempotencyKey('RB', retInvoiceNo);
+    const payload: Record<string, unknown> = {
+      tanggal: retDate,
+      noRetur: retNo.trim(),
+      noFaktur: retInvoiceNo,
+      idempotencyKey,
+      items: retCart.map((x) => ({
+        ProdukID: x.ProdukID,
+        SupplierID: x.SupplierID,
+        SatuanID: x.SatuanID,
+        NoBatch: x.NoBatch,
+        Expired: x.Expired,
+        Qty: x.Qty,
+        HargaBeli: x.HargaBeli,
+        Alasan: x.Alasan,
+      })),
+    };
+    const clearReturnForm = () => {
       setRetNo('');
       setRetInvoiceNo('');
       setRetCart([]);
+    };
+    const queuePurchaseReturn = () => {
+      const saved = enqueueOfflineMutation({
+        id: idempotencyKey,
+        kind: 'purchaseReturn',
+        method: 'savePurchaseReturn',
+        label: 'Retur Pembelian',
+        summary: `${retNo.trim() || retInvoiceNo} · ${retCart.length} item`,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        tenantScope: getOfflineTenantScope(user) || undefined,
+        payload,
+      });
+      if (saved) {
+        showToast(
+          `Retur pembelian ${retInvoiceNo} disimpan ke antrean offline dan akan dikirim saat sinyal stabil.`,
+          'warning',
+        );
+        clearReturnForm();
+      } else {
+        showToast('Gagal menyimpan retur pembelian ke antrean offline.', 'error');
+      }
+    };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      queuePurchaseReturn();
+      setRetBusy(false);
+      return;
+    }
+    try {
+      await apotekApi.call('savePurchaseReturn', payload);
+      showToast('Retur pembelian berhasil diposting dan stok batch berkurang.');
+      clearReturnForm();
       await refreshBootstrap();
       void loadList();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menyimpan retur pembelian.', 'error');
+      if (isSafeNetworkOfflineError(err)) {
+        queuePurchaseReturn();
+      } else {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan retur pembelian.', 'error');
+      }
     } finally {
       setRetBusy(false);
     }

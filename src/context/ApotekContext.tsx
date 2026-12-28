@@ -8,8 +8,12 @@ import {
 import {
   getOfflineTenantScope,
   isQueueItemForCurrentTenant,
+  isSafeNetworkOfflineError,
+  normalizeLoadedOfflineMutations,
   normalizeLoadedOfflineQueue,
+  patchOfflineMutationItem,
   patchOfflineQueueItem,
+  upsertOfflineMutationItem,
   upsertOfflineQueueItem,
 } from '../services/offlineQueue';
 import type {
@@ -22,6 +26,7 @@ import type {
   MasterItem,
   MyFeatureAccessResponse,
   NotificationSummary,
+  OfflineMutationQueueItem,
   OfflineSaleQueueItem,
   Product,
   ReceiptPrefs,
@@ -99,6 +104,10 @@ interface ApotekContextValue {
   enqueueOfflineSale: (item: OfflineSaleQueueItem) => boolean;
   removeOfflineQueueItem: (id: string) => void;
   clearSyncedOfflineQueue: () => void;
+  offlineMutationQueue: OfflineMutationQueueItem[];
+  enqueueOfflineMutation: (item: OfflineMutationQueueItem) => boolean;
+  removeOfflineMutationItem: (id: string) => void;
+  clearSyncedOfflineMutations: () => void;
   syncOfflineQueue: (includeFailed?: boolean) => Promise<void>;
   isSyncingOffline: boolean;
   receiptPrefs: ReceiptPrefs;
@@ -158,6 +167,7 @@ export const DEFAULT_RECEIPT_PREFS: ReceiptPrefs = {
 };
 
 const OFFLINE_QUEUE_KEY = 'apotek_react_offline_queue_v1';
+const OFFLINE_MUTATIONS_KEY = 'apotek_react_offline_mutations_v1';
 const RECEIPT_PREFS_KEY = 'apotek_printer_struk_v2';
 const THEME_STORAGE_KEY = 'apotek_theme_mode_v1';
 const ACTIVE_PAGE_SESSION_KEY = 'apotek_active_page_v1';
@@ -374,6 +384,17 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   });
   const offlineQueueRef = useRef<OfflineSaleQueueItem[]>(offlineQueue);
   offlineQueueRef.current = offlineQueue;
+
+  const [offlineMutationQueue, setOfflineMutationQueue] = useState<OfflineMutationQueueItem[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(OFFLINE_MUTATIONS_KEY) || '[]');
+      return normalizeLoadedOfflineMutations(raw);
+    } catch {
+      return [];
+    }
+  });
+  const offlineMutationQueueRef = useRef<OfflineMutationQueueItem[]>(offlineMutationQueue);
+  offlineMutationQueueRef.current = offlineMutationQueue;
   const syncingOfflineRef = useRef<boolean>(false);
 
   const [receiptPrefs, setReceiptPrefs] = useState<ReceiptPrefs>(() => {
@@ -660,6 +681,59 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       showToast('Riwayat antrean offline yang sudah tersinkron dibersihkan.');
     }
   }, [persistOfflineQueue, showToast]);
+
+  const persistOfflineMutations = useCallback(
+    (next: OfflineMutationQueueItem[]): boolean => {
+      try {
+        localStorage.setItem(OFFLINE_MUTATIONS_KEY, JSON.stringify(next));
+      } catch {
+        showToast(
+          'Penyimpanan lokal perangkat penuh! Antrean offline gagal disimpan. Bersihkan riwayat tersinkron terlebih dahulu.',
+          'error',
+        );
+        return false;
+      }
+      offlineMutationQueueRef.current = next;
+      setOfflineMutationQueue(next);
+      return true;
+    },
+    [showToast],
+  );
+
+  const enqueueOfflineMutation = useCallback(
+    (item: OfflineMutationQueueItem): boolean => {
+      const enriched: OfflineMutationQueueItem = {
+        ...item,
+        tenantScope: item.tenantScope || getOfflineTenantScope(user),
+        userId: item.userId || String(user?.userId || user?.id || user?.username || ''),
+        attempts: Number.isFinite(Number(item.attempts)) ? Number(item.attempts) : 0,
+      };
+      const next = upsertOfflineMutationItem(offlineMutationQueueRef.current, enriched);
+      const saved = persistOfflineMutations(next);
+      if (saved) {
+        showToast(`${enriched.label} disimpan aman di antrean offline.`, 'warning');
+      }
+      return saved;
+    },
+    [persistOfflineMutations, showToast, user],
+  );
+
+  const removeOfflineMutationItem = useCallback(
+    (id: string) => {
+      const next = offlineMutationQueueRef.current.filter((x) => x.id !== id);
+      if (persistOfflineMutations(next)) {
+        showToast('Item antrean offline dihapus dari cache lokal.');
+      }
+    },
+    [persistOfflineMutations, showToast],
+  );
+
+  const clearSyncedOfflineMutations = useCallback(() => {
+    const remaining = offlineMutationQueueRef.current.filter((x) => x.status !== 'SYNCED');
+    if (persistOfflineMutations(remaining)) {
+      showToast('Riwayat antrean mutasi tersinkron dibersihkan.');
+    }
+  }, [persistOfflineMutations, showToast]);
 
   const refreshNotifications = useCallback(async () => {
     if (!apotekApi.isAuthenticated()) return;
@@ -1276,22 +1350,30 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     async (includeFailed = false) => {
       if (syncingOfflineRef.current || !isOnline || !apotekApi.isAuthenticated()) return;
       const activeUser = user || apotekApi.getUser();
-      const targetIds = offlineQueueRef.current
+      const saleTargetIds = offlineQueueRef.current
         .filter(
           (x) =>
             (x.status === 'PENDING' || (includeFailed && x.status === 'FAILED')) &&
             isQueueItemForCurrentTenant(x, activeUser),
         )
         .map((x) => x.id);
-      if (!targetIds.length) return;
+      const mutTargetIds = offlineMutationQueueRef.current
+        .filter(
+          (x) =>
+            (x.status === 'PENDING' || (includeFailed && x.status === 'FAILED')) &&
+            isQueueItemForCurrentTenant(x, activeUser),
+        )
+        .map((x) => x.id);
+      if (!saleTargetIds.length && !mutTargetIds.length) return;
 
       syncingOfflineRef.current = true;
       setIsSyncingOffline(true);
       let successCount = 0;
       let failCount = 0;
+      let connectivityLost = false;
 
       try {
-        for (const id of targetIds) {
+        for (const id of saleTargetIds) {
           const item = offlineQueueRef.current.find((x) => x.id === id);
           if (!item) continue;
           if (item.status !== 'PENDING' && !(includeFailed && item.status === 'FAILED')) {
@@ -1321,10 +1403,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             persistOfflineQueue(afterSuccess);
             successCount += 1;
           } catch (err) {
-            const offlineLost =
-              (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-              (err instanceof Error &&
-                err.message.toLowerCase().includes('perangkat sedang offline'));
+            const offlineLost = isSafeNetworkOfflineError(err);
             const afterError = patchOfflineQueueItem(offlineQueueRef.current, id, {
               status: offlineLost ? 'PENDING' : 'FAILED',
               error: offlineLost
@@ -1339,13 +1418,67 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             if (!offlineLost) {
               failCount += 1;
             } else {
-              // Stop hammering the network once connectivity drops again
+              connectivityLost = true;
               break;
             }
           }
         }
+
+        if (!connectivityLost) {
+          for (const id of mutTargetIds) {
+            const item = offlineMutationQueueRef.current.find((x) => x.id === id);
+            if (!item) continue;
+            if (item.status !== 'PENDING' && !(includeFailed && item.status === 'FAILED')) {
+              continue;
+            }
+            if (!isQueueItemForCurrentTenant(item, activeUser)) continue;
+
+            const nowIso = new Date().toISOString();
+            const nextAttempts = Number(item.attempts || 0) + 1;
+            const syncingState = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
+              status: 'SYNCING',
+              error: '',
+              lastAttemptAt: nowIso,
+              attempts: nextAttempts,
+            });
+            offlineMutationQueueRef.current = syncingState;
+            setOfflineMutationQueue(syncingState);
+
+            try {
+              await apotekApi.call(item.method, item.payload);
+              const afterSuccess = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
+                status: 'SYNCED',
+                error: '',
+                lastAttemptAt: new Date().toISOString(),
+                attempts: nextAttempts,
+              });
+              persistOfflineMutations(afterSuccess);
+              successCount += 1;
+            } catch (err) {
+              const offlineLost = isSafeNetworkOfflineError(err);
+              const afterError = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
+                status: offlineLost ? 'PENDING' : 'FAILED',
+                error: offlineLost
+                  ? 'Menunggu koneksi kembali stabil.'
+                  : err instanceof Error
+                    ? err.message
+                    : 'Gagal sinkronisasi.',
+                lastAttemptAt: new Date().toISOString(),
+                attempts: nextAttempts,
+              });
+              persistOfflineMutations(afterError);
+              if (!offlineLost) {
+                failCount += 1;
+              } else {
+                break;
+              }
+            }
+          }
+        }
+
         if (successCount > 0) {
           await refreshBootstrap({silent: true, skipStatic: true});
+          void refreshSidebarCounts();
         }
         if (successCount > 0 || failCount > 0) {
           showToast(
@@ -1358,19 +1491,41 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         setIsSyncingOffline(false);
       }
     },
-    [isOnline, persistOfflineQueue, refreshBootstrap, showToast, user],
+    [
+      isOnline,
+      persistOfflineQueue,
+      persistOfflineMutations,
+      refreshBootstrap,
+      refreshSidebarCounts,
+      showToast,
+      user,
+    ],
   );
 
   useEffect(() => {
     if (!isOnline || !isAuthenticated) return;
     const activeUser = user || apotekApi.getUser();
-    const hasSyncablePending = offlineQueue.some(
-      (x) => x.status === 'PENDING' && isQueueItemForCurrentTenant(x, activeUser),
-    );
+    const hasSyncablePending =
+      offlineQueue.some(
+        (x) => x.status === 'PENDING' && isQueueItemForCurrentTenant(x, activeUser),
+      ) ||
+      offlineMutationQueue.some(
+        (x) => x.status === 'PENDING' && isQueueItemForCurrentTenant(x, activeUser),
+      );
     if (hasSyncablePending) {
       void syncOfflineQueue(false);
     }
-  }, [isOnline, isAuthenticated, offlineQueue, syncOfflineQueue, user]);
+  }, [isOnline, isAuthenticated, offlineQueue, offlineMutationQueue, syncOfflineQueue, user]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine && apotekApi.isAuthenticated()) {
+        void syncOfflineQueue(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [syncOfflineQueue]);
 
   const signIn = useCallback(
     async (email: string, password: string) => {
@@ -1731,6 +1886,10 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         enqueueOfflineSale,
         removeOfflineQueueItem,
         clearSyncedOfflineQueue,
+        offlineMutationQueue,
+        enqueueOfflineMutation,
+        removeOfflineMutationItem,
+        clearSyncedOfflineMutations,
         syncOfflineQueue,
         isSyncingOffline,
         receiptPrefs,

@@ -624,4 +624,80 @@ describe('GAS backend deviceInfo in AuditLog', () => {
     expect(p1.batches).toEqual(['BATCH-A01', 'BATCH-B02']);
     expect(p2.batches).toEqual(['BATCH-C03']);
   });
+
+  it('caches slim getInventoryPage payloads for 300s and emits hardened C3.3 gateway HTML', () => {
+    const cacheStore = new Map<string, {val: string; ttl: number}>();
+    let batchReads = 0;
+    const ctx = loadGasAuditContext(createMockSheet([]));
+    Object.assign(ctx, {
+      Utilities: {
+        ...ctx.Utilities,
+        DigestAlgorithm: {SHA_256: 'SHA_256'},
+        computeDigest: (_alg: string, input: string) =>
+          Array.from(input).map((ch) => ch.charCodeAt(0)),
+        base64EncodeWebSafe: (bytes: number[]) =>
+          Buffer.from(bytes.map((b) => b & 0xff)).toString('base64url'),
+      },
+      tenantCache_: () => ({
+        get: (k: string) => cacheStore.get(k)?.val ?? null,
+        put: (k: string, val: string, ttl: number) => {
+          cacheStore.set(k, {val, ttl});
+        },
+      }),
+      cacheDomainRevision_: () => '2',
+      productCacheRevision_: () => '5',
+      cacheKey_: (domain: string, suffix: string) => `${domain}:${suffix}`,
+      productIndex_: () => ({
+        byId: {
+          P1: {ID: 'P1', NamaProduk: 'Paracetamol', KodeProduk: 'OBT-1', Barcode: '', KategoriID: '', StokMinimal: 5, SatuanID: 'S1', RakID: 'R1'},
+        },
+      }),
+      rows_: () => {
+        batchReads += 1;
+        return [{ID: 'B1', ProdukID: 'P1', NoBatch: 'A01', Qty: 10, HargaBeli: 1000, Expired: '2027-05-01', LokasiDetail: ''}];
+      },
+      buildStockIndex_: () => ({byProduct: {P1: 10}}),
+      masterRows_: (name: string) => {
+        if (name === 'SATUAN') return [{ID: 'S1', Nama: 'Strip'}];
+        if (name === 'RAK') return [{ID: 'R1', Nama: 'Rak A'}];
+        return [];
+      },
+      map_: (arr: Array<{ID: string; Nama: string}>) =>
+        Object.fromEntries(arr.map((x) => [x.ID, x.Nama])),
+      today_: () => '2026-12-28',
+      dateStr_: (v: string) => v,
+      num_: (v: unknown) => Number(v) || 0,
+      getPwaGatewayOrigins_: () => ['https://example.app'],
+      normalizePwaOriginValue_: (v: string) => String(v || '').trim(),
+      apotekLifecycleDiag_: () => {},
+      HtmlService: {
+        XFrameOptionsMode: {ALLOWALL: 'ALLOWALL'},
+        createHtmlOutput: (html: string) => ({
+          html,
+          setXFrameOptionsMode() {
+            return this;
+          },
+        }),
+      },
+    });
+
+    const first = ctx.getInventoryPage('TOKEN', 1, 25, {});
+    const second = ctx.getInventoryPage('TOKEN', 1, 25, {});
+    expect(batchReads).toBe(1);
+    expect(second).toEqual(first);
+    expect(first.rows[0].RakNama).toBeUndefined();
+    expect(first.rows[0].Barcode).toBeUndefined();
+    expect(first.rows[0].Kategori).toBeUndefined();
+    expect(first.rows[0].LokasiDetail).toBeUndefined();
+    const cachedEntry = Array.from(cacheStore.values())[0];
+    expect(cachedEntry.ttl).toBe(300);
+
+    const gwOut = ctx.pwaGatewayResponse_('https://example.app', 'req_1234567890abcdef', {ok: true});
+    expect(gwOut.html).toContain('data-gw="ready"');
+    expect(gwOut.html).toContain('"version":"C3.3"');
+    expect(gwOut.html).toContain('"retryWindowMs":20000');
+    expect(gwOut.html).toContain('"maxAttempts":60');
+    expect(gwOut.html).toContain('pagehide');
+    expect(gwOut.html).toContain('__apotekGwAck');
+  });
 });

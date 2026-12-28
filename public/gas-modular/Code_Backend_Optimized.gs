@@ -3265,16 +3265,35 @@ function savePurchasePlan(token,data) {
 function getInventoryPage(token,page,pageSize,filters){
   const s=requireSession_(token);
   requireFeatureAccess_(s,['stok','opname','kasir','produk','reportPersediaan','reportStokNegatif','rencana'],'Anda tidak memiliki hak akses data stok.');
+  const f=filters||{},q=String(f.q||'').trim().toLowerCase(),category=String(f.category||'').trim().toLowerCase(),location=String(f.location||'').trim().toLowerCase(),expiry=String(f.expiry||'all'),status=String(f.status||'all'),low=!!f.lowStock;
+  const size=Math.max(10,Math.min(100,Math.floor(num_(pageSize)||25))),pg=Math.max(1,Math.floor(num_(page)||1));
+  const todayStr=today_();
+
+  let invCache=null,invCacheKey='';
+  try{
+    invCache=tenantCache_();
+    const sRev=typeof cacheDomainRevision_==='function'?cacheDomainRevision_('stock'):'0';
+    const pRev=typeof productCacheRevision_==='function'?productCacheRevision_():'0';
+    const rawKey=[todayStr,sRev,pRev,pg,size,q,category,location,expiry,status,low?'1':'0'].join('|');
+    const digest=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,rawKey)).replace(/=+$/,'').slice(0,32);
+    invCacheKey=cacheKey_('stock','INV_PG_V2_'+digest);
+    const hit=invCache&&invCache.get(invCacheKey);
+    if(hit){return JSON.parse(hit);}
+  }catch(_){}
+
   const productIndex=productIndex_(),productById=productIndex.byId||{},batches=rows_(APP.SHEETS.BATCH);
   const stockIndex=buildStockIndex_(batches),cats=map_(masterRows_(APP.SHEETS.KATEGORI)),racks=map_(masterRows_(APP.SHEETS.RAK)),units=map_(masterRows_(APP.SHEETS.SATUAN));
-  const all=[],today=new Date(today_()+'T00:00:00');today.setHours(0,0,0,0);
+  const all=[],today=new Date(todayStr+'T00:00:00');today.setHours(0,0,0,0);
   for(let i=0;i<batches.length;i++){
     const b=batches[i];if(!b.ProdukID)continue;const p=productById[String(b.ProdukID)];if(!p)continue;
     const pid=String(p.ID),qty=num_(b.Qty),totalQty=num_(stockIndex.byProduct[pid]||0),minimum=num_(p.StokMinimal);
-    all.push({ID:b.ID,ProdukID:p.ID,NamaProduk:p.NamaProduk,KodeProduk:p.KodeProduk,Barcode:p.Barcode||'',Kategori:cats[p.KategoriID]||'',NoBatch:b.NoBatch,Qty:qty,TotalQty:totalQty,StokMinimal:minimum,Satuan:units[p.SatuanID]||'',StatusStok:totalQty===0?'KOSONG':totalQty>minimum?'POSITIF':totalQty<minimum?'NEGATIF':'NORMAL',Expired:b.Expired?dateStr_(b.Expired):'',LokasiRak:racks[p.RakID]||'',LokasiDetail:b.LokasiDetail||'',HargaBeli:num_(b.HargaBeli),RakNama:racks[p.RakID]||''});
+    const row={ID:b.ID,ProdukID:p.ID,NamaProduk:p.NamaProduk,KodeProduk:p.KodeProduk,NoBatch:b.NoBatch,Qty:qty,TotalQty:totalQty,StokMinimal:minimum,Satuan:units[p.SatuanID]||'',StatusStok:totalQty===0?'KOSONG':totalQty>minimum?'POSITIF':totalQty<minimum?'NEGATIF':'NORMAL',Expired:b.Expired?dateStr_(b.Expired):'',LokasiRak:racks[p.RakID]||'',HargaBeli:num_(b.HargaBeli)};
+    if(p.Barcode)row.Barcode=p.Barcode;
+    const catName=cats[p.KategoriID]||'';if(catName)row.Kategori=catName;
+    if(b.LokasiDetail)row.LokasiDetail=b.LokasiDetail;
+    all.push(row);
   }
   const summary={totalUniqueProducts:new Set(all.map(x=>String(x.ProdukID))).size,negativeProducts:new Set(all.filter(x=>x.StatusStok==='NEGATIF').map(x=>String(x.ProdukID))).size};
-  const f=filters||{},q=String(f.q||'').trim().toLowerCase(),category=String(f.category||'').trim().toLowerCase(),location=String(f.location||'').trim().toLowerCase(),expiry=String(f.expiry||'all'),status=String(f.status||'all'),low=!!f.lowStock;
   const filtered=all.filter(x=>{
     if(status!=='all'&&x.StatusStok!==status)return false;
     if(category&&category!=='all'&&String(x.Kategori||'').trim().toLowerCase()!==category)return false;
@@ -3292,9 +3311,12 @@ function getInventoryPage(token,page,pageSize,filters){
     }
     return !q||[x.NamaProduk,x.KodeProduk,x.Barcode,x.NoBatch,x.Kategori,x.LokasiRak,x.LokasiDetail].some(v=>String(v||'').toLowerCase().includes(q));
   });
-  const size=Math.max(10,Math.min(100,Math.floor(num_(pageSize)||25))),pg=Math.max(1,Math.floor(num_(page)||1));
   const total=filtered.length,totalPages=Math.max(1,Math.ceil(total/size));
-  return {rows:filtered.slice((pg-1)*size,pg*size),page:pg,pageSize:size,totalRecords:total,totalPages,summary,hasPrevious:pg>1,hasNext:pg<totalPages};
+  const result={rows:filtered.slice((pg-1)*size,pg*size),page:pg,pageSize:size,totalRecords:total,totalPages,summary,hasPrevious:pg>1,hasNext:pg<totalPages};
+  if(invCache&&invCacheKey){
+    try{const json=JSON.stringify(result);if(json.length<95000)invCache.put(invCacheKey,json,300);}catch(_){}
+  }
+  return result;
 }
 
 function getInventory(token) {
@@ -8412,7 +8434,7 @@ function getStockCardPage(token,pid,from,to,page,pageSize,query){
       part=values.map(row=>{
         const o={};headers.forEach((h,i)=>{if(h)o[h]=formatCell_(row[i]);});return o;
       });
-      try{const json=JSON.stringify(part);if(json.length<95000)cache.put(chunkKey,json,300);}catch(e){}
+      try{const json=JSON.stringify(part);if(json.length<95000)cache.put(chunkKey,json,600);}catch(e){}
     }
     for(let i=part.length-1;i>=0;i--){
       const r=part[i],date=String(r.Tanggal||'');
@@ -8434,7 +8456,7 @@ function getStockCardPage(token,pid,from,to,page,pageSize,query){
   }
 
   const result={rows:selected,page,pageSize,total,totalPages:Math.max(1,Math.ceil(total/pageSize))};
-  try{const json=JSON.stringify(result);if(json.length<95000)cache.put(key,json,120);}catch(e){}
+  try{const json=JSON.stringify(result);if(json.length<95000)cache.put(key,json,300);}catch(e){}
   return result;
 }
 function getStockCard(token,pid,from,to,query){
@@ -8679,7 +8701,7 @@ function getStockMutationSummary(token, periodMode, refDate, pid) {
 
   try {
     const json = JSON.stringify(result);
-    if (json.length < 95000) cache.put(cKey, json, 90);
+    if (json.length < 95000) cache.put(cKey, json, 300);
   } catch (e) {}
 
   return result;
@@ -14081,18 +14103,20 @@ function pwaGatewayResponse_(origin, requestId, result) {
   if(!origin || getPwaGatewayOrigins_().indexOf(origin)<0) throw new Error('Gateway response origin tidak diizinkan.');
   requestId=String(requestId||'').trim();
   if(!/^[A-Za-z0-9_-]{16,100}$/.test(requestId)) throw new Error('Gateway response request ID tidak valid.');
-  var transportTrace={version:'C3.2',responsePreparedAt:Date.now(),retryWindowMs:12000,retryIntervalMs:300,maxAttempts:40,ackProtocol:'APOTEK_PWA_GATEWAY_ACK_V1.1'};
+  var transportTrace={version:'C3.3',responsePreparedAt:Date.now(),retryWindowMs:20000,retryIntervalMs:200,maxAttempts:60,ackProtocol:'APOTEK_PWA_GATEWAY_ACK_V1.1'};
   var payload = pwaGatewaySafeJson_({channel:'APOTEK_PWA_GATEWAY_V1', requestId:requestId, result:result, transportTrace:transportTrace});
   var target = JSON.stringify(origin);
-  var html = '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"></head><body><script>' +
-    '(function(){var m=' + payload + ',target=' + target + ',ack=false,n=0,started=Date.now(),sendErrors=0;' +
+  var html = '<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"></head><body data-gw="ready"><script>' +
+    '(function(){var m=' + payload + ',target=' + target + ',ack=false,n=0,started=Date.now(),sendErrors=0,timer=null;' +
+    'function cleanup(){if(timer){clearTimeout(timer);timer=null;}try{window.removeEventListener("message",onAck);}catch(x){}try{window.removeEventListener("pagehide",cleanup);}catch(x){}}' +
     'function validAck(e){var d=e&&e.data;return e.origin===target&&d&&d.channel==="APOTEK_PWA_GATEWAY_ACK_V1"&&d.requestId===m.requestId;}' +
-    'function onAck(e){if(validAck(e)){ack=true;try{window.removeEventListener("message",onAck);}catch(x){} }}' +
-    'window.addEventListener("message",onAck);' +
-    'function send(){if(ack)return;var elapsed=Date.now()-started,attempt=n+1;m.deliveryTrace={version:"C3.2",attempt:attempt,elapsedMs:elapsed,sendErrors:sendErrors};try{window.top.postMessage(m,target);}catch(e){sendErrors++;try{window.parent.postMessage(m,target);}catch(x){sendErrors++;}}n++;}' +
-    'send();var t=setInterval(function(){if(ack||n>=40||Date.now()-started>12000){clearInterval(t);try{window.removeEventListener("message",onAck);}catch(x){}return;}send();},300);' +
+    'function onAck(e){if(validAck(e)){ack=true;window.__apotekGwAck=1;cleanup();}}' +
+    'window.addEventListener("message",onAck);window.addEventListener("pagehide",cleanup);' +
+    'function send(){if(ack)return;var elapsed=Date.now()-started,attempt=n+1;m.deliveryTrace={version:"C3.3",attempt:attempt,elapsedMs:elapsed,sendErrors:sendErrors};try{window.top.postMessage(m,target);}catch(e){sendErrors++;try{window.parent.postMessage(m,target);}catch(x){sendErrors++;}}n++;}' +
+    'function schedule(){if(ack||n>=60||Date.now()-started>20000){cleanup();return;}var delay=n<5?200:400;timer=setTimeout(function(){send();schedule();},delay);}' +
+    'send();schedule();' +
     '})();</script></body></html>';
-  try{apotekLifecycleDiag_(requestId,'pwa_api_v1','RESPONSE_HTML_CREATED',{responseHtmlBytes:html.length,transportVersion:'C3.2',retryWindowMs:transportTrace.retryWindowMs,retryIntervalMs:transportTrace.retryIntervalMs,maxAttempts:transportTrace.maxAttempts});}catch(_){}
+  try{apotekLifecycleDiag_(requestId,'pwa_api_v1','RESPONSE_HTML_CREATED',{responseHtmlBytes:html.length,transportVersion:'C3.3',retryWindowMs:transportTrace.retryWindowMs,retryIntervalMs:transportTrace.retryIntervalMs,maxAttempts:transportTrace.maxAttempts});}catch(_){}
   return HtmlService.createHtmlOutput(html).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 function pwaGatewayDispatch_(p) {

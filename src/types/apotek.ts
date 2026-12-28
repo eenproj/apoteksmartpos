@@ -307,6 +307,28 @@ export interface OfflineSaleQueueItem {
   receipt: SaleReceipt;
 }
 
+export type OfflineMutationKind =
+  | 'stockOpname'
+  | 'saleReturn'
+  | 'purchase'
+  | 'purchaseReturn';
+
+export interface OfflineMutationQueueItem {
+  id: string;
+  kind: OfflineMutationKind;
+  method: 'saveStockOpname' | 'saveSaleReturn' | 'savePurchase' | 'savePurchaseReturn';
+  label: string;
+  summary: string;
+  status: 'PENDING' | 'SYNCING' | 'SYNCED' | 'FAILED';
+  createdAt: string;
+  lastAttemptAt?: string;
+  attempts?: number;
+  error?: string;
+  tenantScope?: string;
+  userId?: string;
+  payload: Record<string, unknown>;
+}
+
 export interface PaginatedResult<T = Record<string, unknown>> {
   rows: T[];
   page: number;

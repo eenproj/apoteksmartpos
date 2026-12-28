@@ -28,6 +28,11 @@ const ReceiptPreviewModal = lazy(() =>
 import {AnimatedDataSheet} from '../components/AnimatedSheet';
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
+import {
+  createOfflineIdempotencyKey,
+  getOfflineTenantScope,
+  isSafeNetworkOfflineError,
+} from '../services/offlineQueue';
 import {formatDateID, formatNumberID, formatRupiah, todayInputDate} from '../services/security';
 import type {PaginatedResult, SaleReceipt} from '../types/apotek';
 
@@ -77,6 +82,8 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
     showToast,
     askConfirm,
     refreshBootstrap,
+    user,
+    enqueueOfflineMutation,
   } = useApotek();
 
   const canDetail = hasFeature('salesDetailAction');
@@ -383,23 +390,61 @@ export const PenjualanPage: React.FC<{mode: 'sales' | 'returns'}> = ({mode}) => 
     }
 
     setRetBusy(true);
-    try {
-      await apotekApi.call('saveSaleReturn', {
-        tanggal: retDate,
-        noStruk: retStruk.trim(),
-        items: itemsToPost,
-      });
-      showToast('Retur penjualan berhasil diposting dan stok batch diperbarui.');
+    const cleanStruk = retStruk.trim();
+    const idempotencyKey = createOfflineIdempotencyKey('RJ', cleanStruk);
+    const payload: Record<string, unknown> = {
+      tanggal: retDate,
+      noStruk: cleanStruk,
+      idempotencyKey,
+      items: itemsToPost,
+    };
+    const clearForm = () => {
       setRetStruk('');
       setRetProductId('');
       setRetBatch('');
       setRetBatches([]);
       setRetCart([]);
       setRetReason('');
+    };
+    const queueReturn = () => {
+      const saved = enqueueOfflineMutation({
+        id: idempotencyKey,
+        kind: 'saleReturn',
+        method: 'saveSaleReturn',
+        label: 'Retur Penjualan',
+        summary: `${cleanStruk} · ${itemsToPost.length} item`,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        tenantScope: getOfflineTenantScope(user) || undefined,
+        payload,
+      });
+      if (saved) {
+        showToast(
+          `Retur penjualan ${cleanStruk} disimpan ke antrean offline dan akan dikirim saat sinyal stabil.`,
+          'warning',
+        );
+        clearForm();
+      } else {
+        showToast('Gagal menyimpan retur penjualan ke antrean offline.', 'error');
+      }
+    };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      queueReturn();
+      setRetBusy(false);
+      return;
+    }
+    try {
+      await apotekApi.call('saveSaleReturn', payload);
+      showToast('Retur penjualan berhasil diposting dan stok batch diperbarui.');
+      clearForm();
       await refreshBootstrap();
       void loadData(1);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menyimpan retur.', 'error');
+      if (isSafeNetworkOfflineError(err)) {
+        queueReturn();
+      } else {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan retur.', 'error');
+      }
     } finally {
       setRetBusy(false);
     }

@@ -24,6 +24,15 @@ import {
   isValidGasEndpoint,
   resolveInitialGasEndpoint,
 } from './security';
+import {isSafeNetworkOfflineError} from './offlineQueue';
+import {
+  getReadRetryDelayMs,
+  isRetryableReadNetworkError,
+  loadReadSnapshot,
+  PERSISTENT_SNAPSHOT_METHODS,
+  saveReadSnapshot,
+  type CachedFallbackEvent,
+} from './readSnapshotCache';
 
 const TAB_SESSION_STORAGE_KEY = 'apotek_tab_session_v1';
 const TAB_SESSION_PREF_KEY = 'apotek_tab_session_pref_v1';
@@ -511,6 +520,8 @@ class ApotekSecureClient {
   private lastPrewarmEndpoint = '';
   private diagnosticLogs: ApiDiagnosticLogEntry[] = [];
   private logListeners = new Set<(logs: ApiDiagnosticLogEntry[]) => void>();
+  private lastCachedFallback: CachedFallbackEvent | null = null;
+  private fallbackListeners = new Set<(event: CachedFallbackEvent | null) => void>();
   private tabMeta: {
     features?: string[];
     profileComplete?: boolean;
@@ -520,6 +531,37 @@ class ApotekSecureClient {
 
   constructor() {
     this.ensureMessageListener();
+  }
+
+  private getSnapshotScope(): string {
+    const raw = this.auth.user?.tenantId || this.auth.user?.tenantCode || '';
+    const clean = String(raw).trim().toUpperCase();
+    return clean || 'GLOBAL';
+  }
+
+  private emitCachedFallback(event: CachedFallbackEvent | null): void {
+    this.lastCachedFallback = event;
+    this.fallbackListeners.forEach((listener) => {
+      try {
+        listener(event);
+      } catch {
+        // Ignore subscriber errors
+      }
+    });
+  }
+
+  public subscribeCachedFallback(
+    listener: (event: CachedFallbackEvent | null) => void,
+  ): () => void {
+    this.fallbackListeners.add(listener);
+    listener(this.lastCachedFallback);
+    return () => {
+      this.fallbackListeners.delete(listener);
+    };
+  }
+
+  public dismissCachedFallback(): void {
+    this.emitCachedFallback(null);
   }
 
   private emitDiagnosticLog(entry: Omit<ApiDiagnosticLogEntry, 'id' | 'timestamp'>): void {
@@ -815,6 +857,7 @@ class ApotekSecureClient {
     this.inflightReads.clear();
     this.domainEpochs = {};
     this.currentRevision = {};
+    this.emitCachedFallback(null);
   }
 
   public invalidateCache(domains?: CacheDomain[]): void {
@@ -1101,7 +1144,16 @@ class ApotekSecureClient {
       method === 'exportFullBackup' ||
       method === 'importFullBackup' ||
       method === 'runTahap4DFailureInjectionSuite';
-    const timeoutMs = isLookup ? 30000 : isHeavyOwnerCall ? 180000 : 75000;
+    const constrained = isConstrainedNetwork();
+    const timeoutMs = isLookup
+      ? constrained
+        ? 35000
+        : 30000
+      : isHeavyOwnerCall
+        ? 180000
+        : constrained
+          ? 90000
+          : 75000;
 
     return new Promise<T>((resolve, reject) => {
       const frame = document.createElement('iframe');
@@ -1483,6 +1535,8 @@ class ApotekSecureClient {
     const isRead = READ_METHODS.has(method);
     const cacheKey = `${method}|${JSON.stringify(args)}`;
     const policy = isRead ? resolveCachePolicy(method, args) : null;
+    const snapshotEligible = isRead && PERSISTENT_SNAPSHOT_METHODS.has(method);
+    const snapshotScope = this.getSnapshotScope();
 
     if (options?.bypassCache) {
       this.readCache.delete(cacheKey);
@@ -1500,42 +1554,112 @@ class ApotekSecureClient {
       }
     }
 
+    // Immediate offline snapshot serving (avoids waiting on dead radio)
+    if (
+      snapshotEligible &&
+      typeof navigator !== 'undefined' &&
+      navigator.onLine === false
+    ) {
+      const snap = loadReadSnapshot<T>(snapshotScope, method, args);
+      if (snap) {
+        this.emitCachedFallback({method, savedAt: snap.savedAt, reason: 'offline'});
+        this.emitDiagnosticLog({
+          source: 'CACHE',
+          level: 'WARN',
+          method,
+          durationMs: 0,
+          message: `${method} disajikan dari snapshot lokal (offline)`,
+        });
+        return Promise.resolve(snap.data);
+      }
+    }
+
     if (isRead && !options?.bypassCache && this.inflightReads.has(cacheKey)) {
       return this.inflightReads.get(cacheKey) as Promise<T>;
     }
 
     const task = (async () => {
-      const accessToken = await this.ensureAccessToken();
-      const result =
-        method === 'validateSession'
-          ? await this.rawPostTracked<T>('validateSession', [accessToken])
-          : await this.rawPostTracked<T>(method, [accessToken, ...args]);
+      const maxAttempts = isRead ? 3 : 1;
+      let lastErr: unknown;
 
-      if (isRead) {
-        if (method === 'getDataRevision' && result && typeof result === 'object') {
-          this.syncRevision(result as Record<string, unknown>);
-        } else if (
-          (method === 'bootstrap' ||
-            method === 'bootstrapShell' ||
-            method === 'bootstrapStartupBundle' ||
-            method === 'getDashboardFastBundle') &&
-          result &&
-          typeof result === 'object' &&
-          'dataRevision' in (result as Record<string, unknown>)
-        ) {
-          this.syncRevision(
-            (result as {dataRevision?: Record<string, unknown>}).dataRevision,
-          );
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          const accessToken = await this.ensureAccessToken();
+          const result =
+            method === 'validateSession'
+              ? await this.rawPostTracked<T>('validateSession', [accessToken])
+              : await this.rawPostTracked<T>(method, [accessToken, ...args]);
+
+          if (isRead) {
+            if (method === 'getDataRevision' && result && typeof result === 'object') {
+              this.syncRevision(result as Record<string, unknown>);
+            } else if (
+              (method === 'bootstrap' ||
+                method === 'bootstrapShell' ||
+                method === 'bootstrapStartupBundle' ||
+                method === 'getDashboardFastBundle') &&
+              result &&
+              typeof result === 'object' &&
+              'dataRevision' in (result as Record<string, unknown>)
+            ) {
+              this.syncRevision(
+                (result as {dataRevision?: Record<string, unknown>}).dataRevision,
+              );
+            }
+            if (policy) {
+              this.setCachedRead(cacheKey, policy, result);
+            }
+            if (snapshotEligible) {
+              saveReadSnapshot(snapshotScope, method, args, result);
+            }
+            if (this.lastCachedFallback) {
+              this.emitCachedFallback(null);
+            }
+          } else {
+            const affectedDomains = MUTATION_DOMAIN_MAP[method];
+            this.invalidateCache(affectedDomains);
+          }
+
+          return result;
+        } catch (err) {
+          lastErr = err;
+          if (isRead && attempt < maxAttempts && isRetryableReadNetworkError(err)) {
+            const delayMs = getReadRetryDelayMs(attempt);
+            this.emitDiagnosticLog({
+              source: 'GATEWAY',
+              level: 'WARN',
+              method,
+              attempts: attempt,
+              message: `Koneksi lambat pada ${method}, mencoba ulang otomatis (${attempt + 1}/${maxAttempts}) dalam ${delayMs} ms...`,
+            });
+            await new Promise<void>((resolve) => {
+              window.setTimeout(resolve, delayMs);
+            });
+            continue;
+          }
+          break;
         }
-        if (policy) {
-          this.setCachedRead(cacheKey, policy, result);
-        }
-      } else {
-        const affectedDomains = MUTATION_DOMAIN_MAP[method];
-        this.invalidateCache(affectedDomains);
       }
 
-      return result;
+      if (snapshotEligible && isSafeNetworkOfflineError(lastErr)) {
+        const snap = loadReadSnapshot<T>(snapshotScope, method, args);
+        if (snap) {
+          const reason =
+            typeof navigator !== 'undefined' && navigator.onLine === false
+              ? 'offline'
+              : 'network';
+          this.emitCachedFallback({method, savedAt: snap.savedAt, reason});
+          this.emitDiagnosticLog({
+            source: 'CACHE',
+            level: 'WARN',
+            method,
+            message: `${method} gagal tersambung; menyajikan data tersimpan lokal`,
+          });
+          return snap.data;
+        }
+      }
+
+      throw lastErr;
     })();
 
     if (isRead) {

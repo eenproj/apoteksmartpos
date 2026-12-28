@@ -46,6 +46,11 @@ const PersediaanTabFallback: React.FC = () => (
 );
 import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
+import {
+  createOfflineIdempotencyKey,
+  getOfflineTenantScope,
+  isSafeNetworkOfflineError,
+} from '../services/offlineQueue';
 import {exportRowsToCsv, formatDateID, formatRupiah, todayInputDate} from '../services/security';
 import {
   OPNAME_DISCREPANCY_REASONS,
@@ -322,6 +327,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     askConfirm,
     refreshBootstrap,
     refreshSidebarCounts,
+    enqueueOfflineMutation,
   } = useApotek();
 
   const isOwner = Boolean(user?.isLicenseOwner);
@@ -862,22 +868,56 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     e.preventDefault();
     if (!quickOpModal) return;
     setQuickOpSaving(true);
-    try {
-      await apotekApi.call('saveStockOpname', {
-        tanggal: todayInputDate(),
-        ProdukID: quickOpModal.ProdukID,
-        NoBatch: quickOpModal.NoBatch,
-        QtyFisik: Number(quickOpModal.QtyFisik),
-        Expired: quickOpModal.Expired,
-        AlasanSelisih: quickOpModal.AlasanSelisih || '',
-        Catatan: quickOpModal.Catatan.trim() || 'Opname cepat dari tabel stok',
+    const idempotencyKey = createOfflineIdempotencyKey('OPN', quickOpModal.NoBatch);
+    const payload: Record<string, unknown> = {
+      tanggal: todayInputDate(),
+      ProdukID: quickOpModal.ProdukID,
+      NoBatch: quickOpModal.NoBatch,
+      QtyFisik: Number(quickOpModal.QtyFisik),
+      Expired: quickOpModal.Expired,
+      AlasanSelisih: quickOpModal.AlasanSelisih || '',
+      Catatan: quickOpModal.Catatan.trim() || 'Opname cepat dari tabel stok',
+      idempotencyKey,
+    };
+    const queueQuickOpname = () => {
+      const saved = enqueueOfflineMutation({
+        id: idempotencyKey,
+        kind: 'stockOpname',
+        method: 'saveStockOpname',
+        label: 'Stok Opname',
+        summary: `${quickOpModal.NoBatch} · Qty ${Number(quickOpModal.QtyFisik)}`,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        tenantScope: getOfflineTenantScope(user) || undefined,
+        payload,
       });
+      if (saved) {
+        showToast(
+          `Opname batch ${quickOpModal.NoBatch} disimpan ke antrean offline dan akan dikirim saat sinyal stabil.`,
+          'warning',
+        );
+        setQuickOpModal(null);
+      } else {
+        showToast('Gagal menyimpan opname ke antrean offline.', 'error');
+      }
+    };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      queueQuickOpname();
+      setQuickOpSaving(false);
+      return;
+    }
+    try {
+      await apotekApi.call('saveStockOpname', payload);
       showToast(`Opname batch ${quickOpModal.NoBatch} berhasil disimpan.`);
       setQuickOpModal(null);
       await refreshBootstrap();
       void loadInventory(page);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal menyimpan opname cepat.', 'error');
+      if (isSafeNetworkOfflineError(err)) {
+        queueQuickOpname();
+      } else {
+        showToast(err instanceof Error ? err.message : 'Gagal menyimpan opname cepat.', 'error');
+      }
     } finally {
       setQuickOpSaving(false);
     }
