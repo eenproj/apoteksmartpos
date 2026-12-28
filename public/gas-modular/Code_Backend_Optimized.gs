@@ -3274,10 +3274,11 @@ function getInventoryPage(token,page,pageSize,filters){
     all.push({ID:b.ID,ProdukID:p.ID,NamaProduk:p.NamaProduk,KodeProduk:p.KodeProduk,Barcode:p.Barcode||'',Kategori:cats[p.KategoriID]||'',NoBatch:b.NoBatch,Qty:qty,TotalQty:totalQty,StokMinimal:minimum,Satuan:units[p.SatuanID]||'',StatusStok:totalQty===0?'KOSONG':totalQty>minimum?'POSITIF':totalQty<minimum?'NEGATIF':'NORMAL',Expired:b.Expired?dateStr_(b.Expired):'',LokasiRak:racks[p.RakID]||'',LokasiDetail:b.LokasiDetail||'',HargaBeli:num_(b.HargaBeli),RakNama:racks[p.RakID]||''});
   }
   const summary={totalUniqueProducts:new Set(all.map(x=>String(x.ProdukID))).size,negativeProducts:new Set(all.filter(x=>x.StatusStok==='NEGATIF').map(x=>String(x.ProdukID))).size};
-  const f=filters||{},q=String(f.q||'').trim().toLowerCase(),category=String(f.category||'').trim().toLowerCase(),expiry=String(f.expiry||'all'),status=String(f.status||'all'),low=!!f.lowStock;
+  const f=filters||{},q=String(f.q||'').trim().toLowerCase(),category=String(f.category||'').trim().toLowerCase(),location=String(f.location||'').trim().toLowerCase(),expiry=String(f.expiry||'all'),status=String(f.status||'all'),low=!!f.lowStock;
   const filtered=all.filter(x=>{
     if(status!=='all'&&x.StatusStok!==status)return false;
     if(category&&category!=='all'&&String(x.Kategori||'').trim().toLowerCase()!==category)return false;
+    if(location&&location!=='all'&&String(x.LokasiRak||'').trim().toLowerCase()!==location&&String(x.LokasiDetail||'').trim().toLowerCase()!==location)return false;
     if(low&&Number(x.TotalQty)>Number(x.StokMinimal))return false;
     if(expiry!=='all'){
       if(!x.Expired)return false;

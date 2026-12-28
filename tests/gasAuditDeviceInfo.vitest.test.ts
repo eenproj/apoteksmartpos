@@ -509,7 +509,7 @@ describe('GAS backend deviceInfo in AuditLog', () => {
       masterRows_: (name: string) => {
         if (name === 'KATEGORI') return [{ID: 'K1', Nama: 'Obat Bebas'}, {ID: 'K2', Nama: 'Obat Bebas Terbatas'}];
         if (name === 'SATUAN') return [{ID: 'S1', Nama: 'Strip'}];
-        if (name === 'RAK') return [{ID: 'R1', Nama: 'Rak A'}];
+        if (name === 'RAK') return [{ID: 'R1', Nama: 'Rak A'}, {ID: 'R2', Nama: 'Rak A1'}];
         return [];
       },
       map_: (arr: Array<{ID: string; Nama: string}>) =>
@@ -522,5 +522,10 @@ describe('GAS backend deviceInfo in AuditLog', () => {
     expect(res.rows).toHaveLength(1);
     expect(res.rows[0].NamaProduk).toBe('Paracetamol');
     expect(res.rows[0].Kategori).toBe('Obat Bebas');
+
+    const byLoc = ctx.getInventoryPage('TOKEN', 1, 25, {location: 'Rak A'});
+    expect(byLoc.rows).toHaveLength(2);
+    const byMissingLoc = ctx.getInventoryPage('TOKEN', 1, 25, {location: 'Rak A1'});
+    expect(byMissingLoc.rows).toHaveLength(0);
   });
 });

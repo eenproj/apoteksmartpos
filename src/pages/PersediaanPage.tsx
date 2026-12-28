@@ -140,6 +140,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
   const [quickReorderBusy, setQuickReorderBusy] = useState(false);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [locationFilter, setLocationFilter] = useState('all');
   const [expiryFilter, setExpiryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [lowStockOnly, setLowStockOnly] = useState(false);
@@ -451,24 +452,107 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
     };
   }, [data?.master?.kategori, data?.master?.produk, rows]);
 
+  const quickLocationStats = useMemo(() => {
+    const locationNames = new Map<string, string>();
+    const locationNameById = new Map<string, string>();
+    (data?.master?.rak || []).forEach((item) => {
+      const name = String(item.Nama || '').trim();
+      if (name) locationNameById.set(String(item.ID), name);
+      if (String(item.Status || 'AKTIF').toUpperCase() === 'NONAKTIF') return;
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!locationNames.has(key)) locationNames.set(key, name);
+    });
+
+    const productsByLoc = new Map<string, Set<string>>();
+    const allProductIds = new Set<string>();
+    const register = (produkId: string, locNameRaw: string) => {
+      const pid = produkId.trim();
+      if (pid) allProductIds.add(pid);
+      const locName = locNameRaw.trim();
+      if (!locName) return;
+      const key = locName.toLowerCase();
+      if (!locationNames.has(key)) locationNames.set(key, locName);
+      if (!pid) return;
+      let bucket = productsByLoc.get(key);
+      if (!bucket) {
+        bucket = new Set<string>();
+        productsByLoc.set(key, bucket);
+      }
+      bucket.add(pid);
+    };
+
+    (data?.master?.produk || []).forEach((p) => {
+      if (String(p.Status || 'AKTIF').toUpperCase() === 'NONAKTIF') return;
+      const locName =
+        String(p.RakNama || '').trim() ||
+        locationNameById.get(String(p.RakID ?? '')) ||
+        '';
+      register(String(p.ID ?? ''), locName);
+    });
+
+    rows.forEach((r) => {
+      const locName = String(r.LokasiRak || '').trim();
+      if (!locName) return;
+      const pid = String(r.ProdukID ?? '').trim();
+      if (pid && !allProductIds.has(pid)) {
+        register(pid, locName);
+      } else {
+        const key = locName.toLowerCase();
+        if (!locationNames.has(key)) locationNames.set(key, locName);
+      }
+    });
+
+    const items = Array.from(locationNames.entries())
+      .map(([key, name]) => ({
+        name,
+        count: productsByLoc.get(key)?.size || 0,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+
+    return {
+      totalCount: allProductIds.size,
+      items,
+    };
+  }, [data?.master?.rak, data?.master?.produk, rows]);
+
   const displayedRows = useMemo(() => {
-    if (categoryFilter === 'all') return rows;
-    const target = categoryFilter.trim().toLowerCase();
-    return rows.filter((r) => String(r.Kategori || '').trim().toLowerCase() === target);
-  }, [rows, categoryFilter]);
+    const catTarget = categoryFilter !== 'all' ? categoryFilter.trim().toLowerCase() : '';
+    const locTarget = locationFilter !== 'all' ? locationFilter.trim().toLowerCase() : '';
+    if (!catTarget && !locTarget) return rows;
+    return rows.filter((r) => {
+      if (catTarget && String(r.Kategori || '').trim().toLowerCase() !== catTarget) return false;
+      if (
+        locTarget &&
+        String(r.LokasiRak || '').trim().toLowerCase() !== locTarget &&
+        String(r.LokasiDetail || '').trim().toLowerCase() !== locTarget
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [rows, categoryFilter, locationFilter]);
 
   const loadInventory = useCallback(
     async (targetPage = 1) => {
       if (mode !== 'stok') return;
       setLoading(true);
       try {
+        const fallbackQuery =
+          search ||
+          (categoryFilter !== 'all'
+            ? categoryFilter
+            : locationFilter !== 'all'
+              ? locationFilter
+              : '');
         const res = await apotekApi.call<PaginatedResult<StockBatch>>(
           'getInventoryPage',
           targetPage,
           25,
           {
-            q: search || (categoryFilter !== 'all' ? categoryFilter : ''),
+            q: fallbackQuery,
             category: categoryFilter,
+            location: locationFilter,
             expiry: expiryFilter,
             status: statusFilter,
             lowStock: lowStockOnly,
@@ -484,7 +568,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
         setLoading(false);
       }
     },
-    [mode, search, categoryFilter, expiryFilter, statusFilter, lowStockOnly, showToast],
+    [mode, search, categoryFilter, locationFilter, expiryFilter, statusFilter, lowStockOnly, showToast],
   );
 
   useEffect(() => {
@@ -1290,6 +1374,7 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
             onClick={() => {
               setSearch('');
               setCategoryFilter('all');
+              setLocationFilter('all');
               setExpiryFilter('all');
               setStatusFilter('all');
               setLowStockOnly(false);
@@ -1345,6 +1430,67 @@ const PersediaanWorkspace: React.FC<{mode: 'stok' | 'kartuStok'}> = ({mode}) => 
                   }`}
                 >
                   <span>{cat}</span>
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                      active
+                        ? 'bg-white/20 text-white'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {quickLocationStats.items.length > 0 && (
+          <div
+            role="group"
+            aria-label="Filter lokasi cepat"
+            className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-1"
+          >
+            <span className="inline-flex shrink-0 items-center gap-1 pr-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <MapPin className="h-3 w-3" />
+              <span>Lokasi:</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setLocationFilter('all')}
+              aria-pressed={locationFilter === 'all'}
+              className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                locationFilter === 'all'
+                  ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+              }`}
+            >
+              <span>Semua</span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
+                  locationFilter === 'all'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-200/80 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
+                }`}
+              >
+                {quickLocationStats.totalCount}
+              </span>
+            </button>
+            {quickLocationStats.items.map(({name: loc, count}) => {
+              const active = locationFilter.toLowerCase() === loc.toLowerCase();
+              return (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => setLocationFilter(active ? 'all' : loc)}
+                  aria-pressed={active}
+                  className={`inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    active
+                      ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-cyan-300 hover:bg-cyan-50 hover:text-cyan-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-cyan-700 dark:hover:bg-cyan-950/40'
+                  }`}
+                >
+                  <span>{loc}</span>
                   <span
                     className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none font-bold tabular-nums ${
                       active
