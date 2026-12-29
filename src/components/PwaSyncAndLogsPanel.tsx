@@ -64,7 +64,8 @@ import type {
   OfflineSaleQueueItem,
 } from '../types/apotek';
 
-type UnifiedQueueFilter = 'all' | 'conflict' | 'failed' | 'sale' | OfflineMutationKind;
+type QueueStatusTab = 'all' | 'pending' | 'conflict' | 'failed' | 'synced';
+type QueueKindFilter = 'all' | 'sale' | OfflineMutationKind;
 
 interface UnifiedQueueEntry {
   key: string;
@@ -87,16 +88,74 @@ interface UnifiedQueueEntry {
   rawMutation?: OfflineMutationQueueItem;
 }
 
-const QUEUE_FILTER_OPTIONS: Array<{id: UnifiedQueueFilter; label: string}> = [
+const QUEUE_STATUS_TABS: Array<{id: QueueStatusTab; label: string}> = [
   {id: 'all', label: 'Semua'},
+  {id: 'pending', label: 'Tertunda'},
   {id: 'conflict', label: 'Konflik'},
   {id: 'failed', label: 'Gagal'},
-  {id: 'sale', label: 'Kasir'},
-  {id: 'stockOpname', label: 'Opname'},
-  {id: 'saleReturn', label: 'Retur Jual'},
-  {id: 'purchase', label: 'Pembelian'},
-  {id: 'purchaseReturn', label: 'Retur Beli'},
+  {id: 'synced', label: 'Tersinkron'},
 ];
+
+const QUEUE_KIND_OPTIONS: Array<{id: QueueKindFilter; label: string}> = [
+  {id: 'all', label: 'Semua Jenis'},
+  {id: 'sale', label: 'Kasir'},
+  {id: 'stockOpname', label: 'Stok Opname'},
+  {id: 'saleReturn', label: 'Retur Jual'},
+  {id: 'purchase', label: 'Faktur Pembelian'},
+  {id: 'purchaseReturn', label: 'Retur Pembelian'},
+];
+
+function entryMatchesQueueSearch(entry: UnifiedQueueEntry, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const payload = (
+    entry.source === 'sale' ? entry.rawSale?.payload : entry.rawMutation?.payload
+  ) as Record<string, unknown> | undefined;
+
+  const chunks: string[] = [
+    entry.id,
+    entry.label,
+    entry.subtitle,
+    entry.amountLabel,
+    entry.status,
+    entry.error,
+    entry.conflictReason || '',
+  ];
+
+  if (payload && typeof payload === 'object') {
+    for (const field of [
+      'idempotencyKey',
+      'noFaktur',
+      'noRetur',
+      'noStruk',
+      'noPesanan',
+      'noResep',
+      'customer',
+      'supplier',
+      'supplierNama',
+      'NoBatch',
+      'ProdukID',
+      'NamaProduk',
+      'alasan',
+      'catatan',
+    ]) {
+      const val = payload[field];
+      if (val !== undefined && val !== null && val !== '') chunks.push(String(val));
+    }
+    if (Array.isArray(payload.items)) {
+      for (const it of payload.items) {
+        if (!it || typeof it !== 'object') continue;
+        const obj = it as Record<string, unknown>;
+        for (const sub of ['nama', 'NamaProduk', 'ProdukID', 'NoBatch', 'batch', 'KodeProduk']) {
+          const val = obj[sub];
+          if (val !== undefined && val !== null && val !== '') chunks.push(String(val));
+        }
+      }
+    }
+  }
+
+  return chunks.join(' ').toLowerCase().includes(q);
+}
 
 function formatRetryCountdown(nextRetryAt: string | undefined, nowMs: number): string {
   if (!nextRetryAt) return '';
@@ -245,7 +304,9 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
     apotekApi.getCacheTelemetryStats(),
   );
   const [selectedQueueItem, setSelectedQueueItem] = useState<UnifiedQueueEntry | null>(null);
-  const [queueFilter, setQueueFilter] = useState<UnifiedQueueFilter>('all');
+  const [queueStatusTab, setQueueStatusTab] = useState<QueueStatusTab>('all');
+  const [queueKindFilter, setQueueKindFilter] = useState<QueueKindFilter>('all');
+  const [queueSearchQuery, setQueueSearchQuery] = useState('');
   const [selectedQueueKeys, setSelectedQueueKeys] = useState<string[]>([]);
   const [retryNowMs, setRetryNowMs] = useState<number>(() => Date.now());
   const [retryPanelOpen, setRetryPanelOpen] = useState(false);
@@ -523,37 +584,43 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
     });
   }, [unifiedQueue]);
 
-  const queueFilterCounts = useMemo(() => {
-    const counts: Record<UnifiedQueueFilter, number> = {
+  const queueStatusCounts = useMemo(() => {
+    const counts: Record<QueueStatusTab, number> = {
       all: unifiedQueue.length,
+      pending: 0,
       conflict: 0,
       failed: 0,
-      sale: 0,
-      stockOpname: 0,
-      saleReturn: 0,
-      purchase: 0,
-      purchaseReturn: 0,
+      synced: 0,
     };
     unifiedQueue.forEach((entry) => {
-      counts[entry.kind] = (counts[entry.kind] || 0) + 1;
+      if (entry.status === 'PENDING' || entry.status === 'SYNCING') counts.pending += 1;
       if (entry.status === 'CONFLICT' || localDuplicateKeySet.has(entry.key)) counts.conflict += 1;
       if (entry.status === 'FAILED') counts.failed += 1;
+      if (entry.status === 'SYNCED') counts.synced += 1;
     });
     return counts;
   }, [localDuplicateKeySet, unifiedQueue]);
 
+  const hasActiveQueueFilters =
+    queueStatusTab !== 'all' || queueKindFilter !== 'all' || queueSearchQuery.trim().length > 0;
+
   const filteredQueue = useMemo(() => {
-    if (queueFilter === 'all') return unifiedQueue;
-    if (queueFilter === 'conflict') {
-      return unifiedQueue.filter(
-        (entry) => entry.status === 'CONFLICT' || localDuplicateKeySet.has(entry.key),
-      );
-    }
-    if (queueFilter === 'failed') {
-      return unifiedQueue.filter((entry) => entry.status === 'FAILED');
-    }
-    return unifiedQueue.filter((entry) => entry.kind === queueFilter);
-  }, [localDuplicateKeySet, queueFilter, unifiedQueue]);
+    return unifiedQueue.filter((entry) => {
+      if (queueStatusTab === 'pending') {
+        if (entry.status !== 'PENDING' && entry.status !== 'SYNCING') return false;
+      } else if (queueStatusTab === 'conflict') {
+        if (entry.status !== 'CONFLICT' && !localDuplicateKeySet.has(entry.key)) return false;
+      } else if (queueStatusTab === 'failed') {
+        if (entry.status !== 'FAILED') return false;
+      } else if (queueStatusTab === 'synced') {
+        if (entry.status !== 'SYNCED') return false;
+      }
+
+      if (queueKindFilter !== 'all' && entry.kind !== queueKindFilter) return false;
+      if (!entryMatchesQueueSearch(entry, queueSearchQuery)) return false;
+      return true;
+    });
+  }, [localDuplicateKeySet, queueKindFilter, queueSearchQuery, queueStatusTab, unifiedQueue]);
 
   const selectedKeySet = useMemo(() => new Set(selectedQueueKeys), [selectedQueueKeys]);
   const selectedTargets = useMemo(
@@ -1151,28 +1218,46 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             )}
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-              {QUEUE_FILTER_OPTIONS.map((opt) => {
-                const active = queueFilter === opt.id;
-                const count = queueFilterCounts[opt.id] || 0;
+          {/* Status Filter Tabs */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-800">
+            <div
+              role="tablist"
+              aria-label="Filter status antrean sinkronisasi"
+              className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5"
+            >
+              {QUEUE_STATUS_TABS.map((tab) => {
+                const active = queueStatusTab === tab.id;
+                const count = queueStatusCounts[tab.id] || 0;
+                const toneClass = active
+                  ? tab.id === 'conflict'
+                    ? 'border-orange-600 bg-orange-600 text-white dark:border-orange-500 dark:bg-orange-600'
+                    : tab.id === 'failed'
+                      ? 'border-rose-600 bg-rose-600 text-white dark:border-rose-500 dark:bg-rose-600'
+                      : tab.id === 'pending'
+                        ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-500 dark:bg-amber-600'
+                        : tab.id === 'synced'
+                          ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-600'
+                          : 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                  : tab.id === 'conflict' && count > 0
+                    ? 'border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300'
+                    : tab.id === 'failed' && count > 0
+                      ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300'
+                      : tab.id === 'pending' && count > 0
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800';
                 return (
                   <button
-                    key={opt.id}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setQueueFilter(opt.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                      active
-                        ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
-                        : opt.id === 'conflict' && count > 0
-                          ? 'border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800'
-                    }`}
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setQueueStatusTab(tab.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition ${toneClass}`}
                   >
-                    <span>{opt.label}</span>
+                    <span>{tab.label}</span>
                     <span
                       className={`font-mono text-[10px] tabular-nums ${
-                        active ? 'text-cyan-100' : 'text-slate-500 dark:text-slate-400'
+                        active ? 'text-white/90' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {count}
@@ -1202,6 +1287,68 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
               </button>
             )}
           </div>
+
+          {/* Search Input & Transaction Kind Filter */}
+          <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={queueSearchQuery}
+                onChange={(e) => setQueueSearchQuery(e.target.value)}
+                placeholder="Cari no. batch, faktur, struk, ID, pelanggan, atau pesan error..."
+                aria-label="Cari antrean sinkronisasi offline"
+                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-8 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+              {queueSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setQueueSearchQuery('')}
+                  aria-label="Bersihkan pencarian antrean"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <select
+                value={queueKindFilter}
+                onChange={(e) => setQueueKindFilter(e.target.value as QueueKindFilter)}
+                aria-label="Filter jenis transaksi antrean"
+                className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 sm:flex-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                {QUEUE_KIND_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              {hasActiveQueueFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQueueStatusTab('all');
+                    setQueueKindFilter('all');
+                    setQueueSearchQuery('');
+                  }}
+                  className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-600 whitespace-nowrap hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          {hasActiveQueueFilters && (
+            <div className="mt-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Menampilkan <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{filteredQueue.length}</span> dari{' '}
+              <span className="font-mono font-semibold">{unifiedQueue.length}</span> item antrean
+              {queueSearchQuery.trim() ? ` untuk "${queueSearchQuery.trim()}"` : ''}.
+            </div>
+          )}
 
           {localConflictGroups.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-200 bg-orange-50/90 px-3.5 py-2.5 text-xs text-orange-900 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-200">
@@ -1233,7 +1380,9 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   <button
                     type="button"
                     onClick={() => {
-                      setQueueFilter('conflict');
+                      setQueueStatusTab('conflict');
+                      setQueueKindFilter('all');
+                      setQueueSearchQuery('');
                       setSelectedQueueKeys(Array.from(localDuplicateKeySet));
                     }}
                     className="shrink-0 rounded-lg border border-orange-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-orange-800 hover:bg-orange-100 dark:border-orange-700 dark:bg-slate-900 dark:text-orange-300"
@@ -1315,9 +1464,24 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
           <div className="mt-3 space-y-2 md:hidden">
             {filteredQueue.length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                {queueFilter === 'all'
-                  ? 'Tidak ada data di antrean offline. Seluruh transaksi sudah tersinkron dengan server.'
-                  : 'Tidak ada item antrean pada kategori ini.'}
+                <p>
+                  {!hasActiveQueueFilters
+                    ? 'Tidak ada data di antrean offline. Seluruh transaksi sudah tersinkron dengan server.'
+                    : 'Tidak ada item antrean yang cocok dengan filter atau pencarian saat ini.'}
+                </p>
+                {hasActiveQueueFilters && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueueStatusTab('all');
+                      setQueueKindFilter('all');
+                      setQueueSearchQuery('');
+                    }}
+                    className="mt-2 rounded-lg border border-slate-300 px-3 py-1 text-[11px] font-semibold text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:text-cyan-400 dark:hover:bg-slate-800"
+                  >
+                    Reset Filter
+                  </button>
+                )}
               </div>
             ) : (
               filteredQueue.map((item) => {
@@ -1489,9 +1653,24 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                       colSpan={canPwaQueueActions ? 8 : 7}
                       className="px-4 py-8 text-center text-slate-500 dark:text-slate-400"
                     >
-                      {queueFilter === 'all'
-                        ? 'Tidak ada data di antrean offline. Seluruh transaksi sudah tersinkron dengan server.'
-                        : 'Tidak ada item antrean pada kategori ini.'}
+                      <p>
+                        {!hasActiveQueueFilters
+                          ? 'Tidak ada data di antrean offline. Seluruh transaksi sudah tersinkron dengan server.'
+                          : 'Tidak ada item antrean yang cocok dengan filter atau pencarian saat ini.'}
+                      </p>
+                      {hasActiveQueueFilters && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQueueStatusTab('all');
+                            setQueueKindFilter('all');
+                            setQueueSearchQuery('');
+                          }}
+                          className="mt-2 rounded-lg border border-slate-300 px-3 py-1 text-[11px] font-semibold text-cyan-700 hover:bg-slate-50 dark:border-slate-700 dark:text-cyan-400 dark:hover:bg-slate-800"
+                        >
+                          Reset Filter
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (
