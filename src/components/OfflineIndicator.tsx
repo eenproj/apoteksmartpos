@@ -75,10 +75,11 @@ export const OfflineIndicator: React.FC = () => {
     ].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
 
     const pending = allItems.filter((x) => x.status === 'PENDING' || x.status === 'SYNCING').length;
+    const conflict = allItems.filter((x) => x.status === 'CONFLICT').length;
     const failed = allItems.filter((x) => x.status === 'FAILED').length;
     const synced = allItems.filter((x) => x.status === 'SYNCED').length;
 
-    return {allItems, pending, failed, synced};
+    return {allItems, pending, conflict, failed, synced};
   }, [offlineMutationQueue, offlineQueue]);
 
   const hasQueue = stats.allItems.length > 0;
@@ -86,7 +87,7 @@ export const OfflineIndicator: React.FC = () => {
 
   if (!hasVisibleNotice) return null;
 
-  const activeCount = stats.pending + stats.failed;
+  const activeCount = stats.pending + stats.conflict + stats.failed;
   const savedTimeLabel = cachedFallback ? formatSavedTime(cachedFallback.savedAt) : '';
 
   return (
@@ -103,7 +104,7 @@ export const OfflineIndicator: React.FC = () => {
                 Antrean Sinkronisasi ({stats.allItems.length})
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {stats.pending} menunggu · {stats.failed} gagal · {stats.synced} terkirim
+                {stats.pending} antre{stats.conflict > 0 ? ` · ${stats.conflict} konflik` : ''} · {stats.failed} gagal · {stats.synced} terkirim
               </p>
             </div>
             <button
@@ -125,6 +126,8 @@ export const OfflineIndicator: React.FC = () => {
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
                     ) : item.status === 'FAILED' ? (
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                    ) : item.status === 'CONFLICT' ? (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-orange-500" />
                     ) : item.status === 'SYNCING' ? (
                       <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500" />
                     ) : (
@@ -137,8 +140,14 @@ export const OfflineIndicator: React.FC = () => {
                   <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
                     {item.summary}
                   </p>
-                  {item.status === 'FAILED' && item.error && (
-                    <p className="mt-0.5 line-clamp-2 text-[10px] font-medium text-rose-600 dark:text-rose-400">
+                  {(item.status === 'FAILED' || item.status === 'CONFLICT') && item.error && (
+                    <p
+                      className={`mt-0.5 line-clamp-2 text-[10px] font-medium ${
+                        item.status === 'CONFLICT'
+                          ? 'text-orange-600 dark:text-orange-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
                       {item.error}
                     </p>
                   )}
@@ -163,11 +172,11 @@ export const OfflineIndicator: React.FC = () => {
             <button
               type="button"
               disabled={!isOnline || isSyncingOffline || activeCount === 0}
-              onClick={() => void syncOfflineQueue(stats.failed > 0)}
+              onClick={() => void syncOfflineQueue(stats.failed > 0 || stats.conflict > 0)}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${isSyncingOffline ? 'animate-spin' : ''}`} />
-              <span>{stats.failed > 0 ? 'Sinkron & Ulangi' : 'Sinkronkan'}</span>
+              <span>{stats.failed > 0 || stats.conflict > 0 ? 'Sinkron & Ulangi' : 'Sinkronkan'}</span>
             </button>
             {stats.synced > 0 && (
               <button
@@ -221,17 +230,21 @@ export const OfflineIndicator: React.FC = () => {
                 className={`h-3.5 w-3.5 shrink-0 ${
                   stats.failed > 0
                     ? 'text-rose-500'
-                    : stats.pending > 0
-                      ? 'text-amber-500'
-                      : 'text-emerald-500'
+                    : stats.conflict > 0
+                      ? 'text-orange-500'
+                      : stats.pending > 0
+                        ? 'text-amber-500'
+                        : 'text-emerald-500'
                 }`}
               />
               <span>
-                {stats.failed > 0
-                  ? `${stats.failed} gagal · ${stats.pending} antre`
-                  : stats.pending > 0
-                    ? `${stats.pending} antrean offline`
-                    : `${stats.synced} tersinkron`}
+                {stats.conflict > 0
+                  ? `${stats.conflict} konflik · ${stats.pending + stats.failed} lain`
+                  : stats.failed > 0
+                    ? `${stats.failed} gagal · ${stats.pending} antre`
+                    : stats.pending > 0
+                      ? `${stats.pending} antrean offline`
+                      : `${stats.synced} tersinkron`}
               </span>
               {drawerOpen ? (
                 <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
@@ -243,7 +256,7 @@ export const OfflineIndicator: React.FC = () => {
               <button
                 type="button"
                 disabled={isSyncingOffline}
-                onClick={() => void syncOfflineQueue(stats.failed > 0)}
+                onClick={() => void syncOfflineQueue(stats.failed > 0 || stats.conflict > 0)}
                 className="flex items-center gap-1 border-l border-slate-200 bg-emerald-600 px-2.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60 dark:border-slate-700"
               >
                 <RefreshCw className={`h-3 w-3 ${isSyncingOffline ? 'animate-spin' : ''}`} />

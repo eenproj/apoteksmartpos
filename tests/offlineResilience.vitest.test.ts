@@ -8,7 +8,11 @@ import {
   saveReadSnapshot,
 } from '../src/services/readSnapshotCache';
 import {
+  classifySyncError,
   createOfflineIdempotencyKey,
+  detectLocalQueueConflicts,
+  getAutoRetryDelayMs,
+  isItemEligibleForAutoSync,
   isQueueItemForCurrentTenant,
   isSafeNetworkOfflineError,
   normalizeLoadedOfflineMutations,
@@ -207,5 +211,87 @@ describe('offlineQueue extended mutations', () => {
     ).toBe(false);
     expect(isSafeNetworkOfflineError(Object.assign(new Error('bad'), {code: 'BACKEND_ERROR'}))).toBe(false);
     vi.unstubAllGlobals();
+  });
+
+  it('classifies retryable, conflict, duplicate, and offline sync errors accurately', () => {
+    vi.stubGlobal('navigator', {onLine: true});
+    expect(classifySyncError(Object.assign(new Error('timeout'), {code: 'NETWORK_TIMEOUT'})).outcome).toBe('retry_offline');
+    expect(classifySyncError(Object.assign(new Error('busy'), {code: 'GATEWAY_REQUEST_IN_PROGRESS'})).outcome).toBe('retry_backoff');
+    expect(classifySyncError(new Error('Server sibuk, coba lagi nanti')).outcome).toBe('retry_backoff');
+
+    const dup = classifySyncError(new Error('No Faktur sudah diposting sebelumnya'));
+    expect(dup.outcome).toBe('conflict');
+    expect(dup.conflictType).toBe('duplicate');
+
+    const stock = classifySyncError(new Error('Stok tidak cukup pada batch A01'));
+    expect(stock.outcome).toBe('conflict');
+    expect(stock.conflictType).toBe('stock_batch');
+
+    expect(classifySyncError(new Error('Payload tidak dikenali')).outcome).toBe('failed');
+    vi.unstubAllGlobals();
+  });
+
+  it('computes exponential auto-retry delays and eligibility timestamps', () => {
+    expect(getAutoRetryDelayMs(1, 0)).toBe(5_000);
+    expect(getAutoRetryDelayMs(2, 0)).toBe(15_000);
+    expect(getAutoRetryDelayMs(3, 0)).toBe(45_000);
+    expect(getAutoRetryDelayMs(4, 0)).toBe(120_000);
+
+    const now = Date.parse('2026-12-28T12:00:00.000Z');
+    expect(isItemEligibleForAutoSync({status: 'PENDING'}, now)).toBe(true);
+    expect(isItemEligibleForAutoSync({status: 'PENDING', nextRetryAt: '2026-12-28T11:59:59.000Z'}, now)).toBe(true);
+    expect(isItemEligibleForAutoSync({status: 'PENDING', nextRetryAt: '2026-12-28T12:00:30.000Z'}, now)).toBe(false);
+    expect(isItemEligibleForAutoSync({status: 'CONFLICT'}, now)).toBe(false);
+  });
+
+  it('detects intra-queue local duplicate conflicts across purchases and stock opname', () => {
+    const conflicts = detectLocalQueueConflicts(
+      [],
+      [
+        {
+          id: 'PB1',
+          kind: 'purchase',
+          method: 'savePurchase',
+          label: 'Faktur Pembelian',
+          summary: 'INV-100',
+          status: 'PENDING',
+          createdAt: '2026-12-28T00:00:00.000Z',
+          payload: {noFaktur: 'INV-100'},
+        },
+        {
+          id: 'PB2',
+          kind: 'purchase',
+          method: 'savePurchase',
+          label: 'Faktur Pembelian',
+          summary: 'INV-100',
+          status: 'CONFLICT',
+          createdAt: '2026-12-28T00:01:00.000Z',
+          payload: {noFaktur: 'inv-100'},
+        },
+        {
+          id: 'OP1',
+          kind: 'stockOpname',
+          method: 'saveStockOpname',
+          label: 'Stok Opname',
+          summary: 'B01',
+          status: 'PENDING',
+          createdAt: '2026-12-28T00:02:00.000Z',
+          payload: {ProdukID: 'P1', NoBatch: 'B01'},
+        },
+        {
+          id: 'OP2',
+          kind: 'stockOpname',
+          method: 'saveStockOpname',
+          label: 'Stok Opname',
+          summary: 'B01',
+          status: 'SYNCED',
+          createdAt: '2026-12-28T00:03:00.000Z',
+          payload: {ProdukID: 'P1', NoBatch: 'B01'},
+        },
+      ],
+    );
+
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].keys).toEqual(['mut:PB1', 'mut:PB2']);
   });
 });

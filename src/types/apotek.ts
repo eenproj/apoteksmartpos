@@ -294,15 +294,23 @@ export interface SaleReceipt {
   dataRevision?: Record<string, string | number>;
 }
 
+export type OfflineQueueStatus = 'PENDING' | 'SYNCING' | 'SYNCED' | 'FAILED' | 'CONFLICT';
+
+export type OfflineConflictType = 'duplicate' | 'stock_batch' | 'validation' | 'server_busy';
+
 export interface OfflineSaleQueueItem {
   id: string;
-  status: 'PENDING' | 'SYNCING' | 'SYNCED' | 'FAILED';
+  status: OfflineQueueStatus;
   createdAt: string;
   error?: string;
   tenantScope?: string;
   userId?: string;
   lastAttemptAt?: string;
   attempts?: number;
+  nextRetryAt?: string;
+  maxAutoRetries?: number;
+  conflictType?: OfflineConflictType;
+  conflictReason?: string;
   payload: Record<string, unknown>;
   receipt: SaleReceipt;
 }
@@ -319,10 +327,14 @@ export interface OfflineMutationQueueItem {
   method: 'saveStockOpname' | 'saveSaleReturn' | 'savePurchase' | 'savePurchaseReturn';
   label: string;
   summary: string;
-  status: 'PENDING' | 'SYNCING' | 'SYNCED' | 'FAILED';
+  status: OfflineQueueStatus;
   createdAt: string;
   lastAttemptAt?: string;
   attempts?: number;
+  nextRetryAt?: string;
+  maxAutoRetries?: number;
+  conflictType?: OfflineConflictType;
+  conflictReason?: string;
   error?: string;
   tenantScope?: string;
   userId?: string;

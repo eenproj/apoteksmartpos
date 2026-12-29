@@ -6,9 +6,13 @@ import {
   saveDashboardSnapshot,
 } from '../services/dashboardCache';
 import {
+  classifySyncError,
+  createOfflineIdempotencyKey,
+  DEFAULT_MAX_AUTO_RETRIES,
+  getAutoRetryDelayMs,
   getOfflineTenantScope,
+  isItemEligibleForAutoSync,
   isQueueItemForCurrentTenant,
-  isSafeNetworkOfflineError,
   normalizeLoadedOfflineMutations,
   normalizeLoadedOfflineQueue,
   patchOfflineMutationItem,
@@ -108,7 +112,16 @@ interface ApotekContextValue {
   enqueueOfflineMutation: (item: OfflineMutationQueueItem) => boolean;
   removeOfflineMutationItem: (id: string) => void;
   clearSyncedOfflineMutations: () => void;
-  syncOfflineQueue: (includeFailed?: boolean) => Promise<void>;
+  retryOfflineItems: (
+    targets: Array<{source: 'sale' | 'mutation'; id: string}>,
+    regenerateIdempotencyKey?: boolean,
+  ) => Promise<void>;
+  markOfflineItemsResolved: (targets: Array<{source: 'sale' | 'mutation'; id: string}>) => void;
+  removeOfflineItemsBatch: (targets: Array<{source: 'sale' | 'mutation'; id: string}>) => void;
+  syncOfflineQueue: (
+    includeFailed?: boolean,
+    targetIds?: {saleIds?: string[]; mutationIds?: string[]},
+  ) => Promise<void>;
   isSyncingOffline: boolean;
   receiptPrefs: ReceiptPrefs;
   saveReceiptPrefs: (next: ReceiptPrefs) => void;
@@ -1347,45 +1360,69 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   );
 
   const syncOfflineQueue = useCallback(
-    async (includeFailed = false) => {
+    async (
+      includeFailed = false,
+      targetIds?: {saleIds?: string[]; mutationIds?: string[]},
+    ) => {
       if (syncingOfflineRef.current || !isOnline || !apotekApi.isAuthenticated()) return;
       const activeUser = user || apotekApi.getUser();
+      const nowMs = Date.now();
+      const saleFilterSet = targetIds?.saleIds ? new Set(targetIds.saleIds) : null;
+      const mutFilterSet = targetIds?.mutationIds ? new Set(targetIds.mutationIds) : null;
+
       const saleTargetIds = offlineQueueRef.current
-        .filter(
-          (x) =>
-            (x.status === 'PENDING' || (includeFailed && x.status === 'FAILED')) &&
-            isQueueItemForCurrentTenant(x, activeUser),
-        )
+        .filter((x) => {
+          if (saleFilterSet && !saleFilterSet.has(x.id)) return false;
+          if (!isQueueItemForCurrentTenant(x, activeUser)) return false;
+          if (includeFailed) {
+            return x.status === 'PENDING' || x.status === 'FAILED' || x.status === 'CONFLICT';
+          }
+          return isItemEligibleForAutoSync(x, nowMs);
+        })
         .map((x) => x.id);
+
       const mutTargetIds = offlineMutationQueueRef.current
-        .filter(
-          (x) =>
-            (x.status === 'PENDING' || (includeFailed && x.status === 'FAILED')) &&
-            isQueueItemForCurrentTenant(x, activeUser),
-        )
+        .filter((x) => {
+          if (mutFilterSet && !mutFilterSet.has(x.id)) return false;
+          if (!isQueueItemForCurrentTenant(x, activeUser)) return false;
+          if (includeFailed) {
+            return x.status === 'PENDING' || x.status === 'FAILED' || x.status === 'CONFLICT';
+          }
+          return isItemEligibleForAutoSync(x, nowMs);
+        })
         .map((x) => x.id);
+
       if (!saleTargetIds.length && !mutTargetIds.length) return;
 
       syncingOfflineRef.current = true;
       setIsSyncingOffline(true);
       let successCount = 0;
       let failCount = 0;
+      let conflictCount = 0;
+      let retryScheduledCount = 0;
       let connectivityLost = false;
 
       try {
         for (const id of saleTargetIds) {
           const item = offlineQueueRef.current.find((x) => x.id === id);
           if (!item) continue;
-          if (item.status !== 'PENDING' && !(includeFailed && item.status === 'FAILED')) {
+          if (
+            item.status !== 'PENDING' &&
+            !(includeFailed && (item.status === 'FAILED' || item.status === 'CONFLICT'))
+          ) {
             continue;
           }
           if (!isQueueItemForCurrentTenant(item, activeUser)) continue;
 
           const nowIso = new Date().toISOString();
           const nextAttempts = Number(item.attempts || 0) + 1;
+          const maxAuto = Number(item.maxAutoRetries || DEFAULT_MAX_AUTO_RETRIES);
           const syncingState = patchOfflineQueueItem(offlineQueueRef.current, id, {
             status: 'SYNCING',
             error: '',
+            conflictType: undefined,
+            conflictReason: undefined,
+            nextRetryAt: undefined,
             lastAttemptAt: nowIso,
             attempts: nextAttempts,
           });
@@ -1397,29 +1434,61 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             const afterSuccess = patchOfflineQueueItem(offlineQueueRef.current, id, {
               status: 'SYNCED',
               error: '',
+              conflictType: undefined,
+              conflictReason: undefined,
+              nextRetryAt: undefined,
               lastAttemptAt: new Date().toISOString(),
               attempts: nextAttempts,
             });
             persistOfflineQueue(afterSuccess);
             successCount += 1;
           } catch (err) {
-            const offlineLost = isSafeNetworkOfflineError(err);
-            const afterError = patchOfflineQueueItem(offlineQueueRef.current, id, {
-              status: offlineLost ? 'PENDING' : 'FAILED',
-              error: offlineLost
-                ? 'Menunggu koneksi kembali stabil.'
-                : err instanceof Error
-                  ? err.message
-                  : 'Gagal sinkronisasi.',
-              lastAttemptAt: new Date().toISOString(),
-              attempts: nextAttempts,
-            });
-            persistOfflineQueue(afterError);
-            if (!offlineLost) {
-              failCount += 1;
-            } else {
+            const classified = classifySyncError(err);
+            if (classified.outcome === 'retry_offline') {
+              const afterErr = patchOfflineQueueItem(offlineQueueRef.current, id, {
+                status: 'PENDING',
+                error: classified.message,
+                nextRetryAt: undefined,
+                lastAttemptAt: new Date().toISOString(),
+                attempts: nextAttempts,
+              });
+              persistOfflineQueue(afterErr);
               connectivityLost = true;
               break;
+            }
+            if (classified.outcome === 'retry_backoff' && nextAttempts < maxAuto) {
+              const delayMs = getAutoRetryDelayMs(nextAttempts);
+              const afterErr = patchOfflineQueueItem(offlineQueueRef.current, id, {
+                status: 'PENDING',
+                error: `${classified.message} (Coba ulang otomatis ${nextAttempts}/${maxAuto})`,
+                nextRetryAt: new Date(Date.now() + delayMs).toISOString(),
+                lastAttemptAt: new Date().toISOString(),
+                attempts: nextAttempts,
+              });
+              persistOfflineQueue(afterErr);
+              retryScheduledCount += 1;
+            } else if (classified.outcome === 'conflict') {
+              const afterErr = patchOfflineQueueItem(offlineQueueRef.current, id, {
+                status: 'CONFLICT',
+                conflictType: classified.conflictType,
+                conflictReason: classified.conflictReason,
+                error: classified.message,
+                nextRetryAt: undefined,
+                lastAttemptAt: new Date().toISOString(),
+                attempts: nextAttempts,
+              });
+              persistOfflineQueue(afterErr);
+              conflictCount += 1;
+            } else {
+              const afterErr = patchOfflineQueueItem(offlineQueueRef.current, id, {
+                status: 'FAILED',
+                error: classified.message,
+                nextRetryAt: undefined,
+                lastAttemptAt: new Date().toISOString(),
+                attempts: nextAttempts,
+              });
+              persistOfflineQueue(afterErr);
+              failCount += 1;
             }
           }
         }
@@ -1428,16 +1497,23 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
           for (const id of mutTargetIds) {
             const item = offlineMutationQueueRef.current.find((x) => x.id === id);
             if (!item) continue;
-            if (item.status !== 'PENDING' && !(includeFailed && item.status === 'FAILED')) {
+            if (
+              item.status !== 'PENDING' &&
+              !(includeFailed && (item.status === 'FAILED' || item.status === 'CONFLICT'))
+            ) {
               continue;
             }
             if (!isQueueItemForCurrentTenant(item, activeUser)) continue;
 
             const nowIso = new Date().toISOString();
             const nextAttempts = Number(item.attempts || 0) + 1;
+            const maxAuto = Number(item.maxAutoRetries || DEFAULT_MAX_AUTO_RETRIES);
             const syncingState = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
               status: 'SYNCING',
               error: '',
+              conflictType: undefined,
+              conflictReason: undefined,
+              nextRetryAt: undefined,
               lastAttemptAt: nowIso,
               attempts: nextAttempts,
             });
@@ -1449,28 +1525,60 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
               const afterSuccess = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
                 status: 'SYNCED',
                 error: '',
+                conflictType: undefined,
+                conflictReason: undefined,
+                nextRetryAt: undefined,
                 lastAttemptAt: new Date().toISOString(),
                 attempts: nextAttempts,
               });
               persistOfflineMutations(afterSuccess);
               successCount += 1;
             } catch (err) {
-              const offlineLost = isSafeNetworkOfflineError(err);
-              const afterError = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
-                status: offlineLost ? 'PENDING' : 'FAILED',
-                error: offlineLost
-                  ? 'Menunggu koneksi kembali stabil.'
-                  : err instanceof Error
-                    ? err.message
-                    : 'Gagal sinkronisasi.',
-                lastAttemptAt: new Date().toISOString(),
-                attempts: nextAttempts,
-              });
-              persistOfflineMutations(afterError);
-              if (!offlineLost) {
-                failCount += 1;
-              } else {
+              const classified = classifySyncError(err);
+              if (classified.outcome === 'retry_offline') {
+                const afterErr = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
+                  status: 'PENDING',
+                  error: classified.message,
+                  nextRetryAt: undefined,
+                  lastAttemptAt: new Date().toISOString(),
+                  attempts: nextAttempts,
+                });
+                persistOfflineMutations(afterErr);
                 break;
+              }
+              if (classified.outcome === 'retry_backoff' && nextAttempts < maxAuto) {
+                const delayMs = getAutoRetryDelayMs(nextAttempts);
+                const afterErr = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
+                  status: 'PENDING',
+                  error: `${classified.message} (Coba ulang otomatis ${nextAttempts}/${maxAuto})`,
+                  nextRetryAt: new Date(Date.now() + delayMs).toISOString(),
+                  lastAttemptAt: new Date().toISOString(),
+                  attempts: nextAttempts,
+                });
+                persistOfflineMutations(afterErr);
+                retryScheduledCount += 1;
+              } else if (classified.outcome === 'conflict') {
+                const afterErr = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
+                  status: 'CONFLICT',
+                  conflictType: classified.conflictType,
+                  conflictReason: classified.conflictReason,
+                  error: classified.message,
+                  nextRetryAt: undefined,
+                  lastAttemptAt: new Date().toISOString(),
+                  attempts: nextAttempts,
+                });
+                persistOfflineMutations(afterErr);
+                conflictCount += 1;
+              } else {
+                const afterErr = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
+                  status: 'FAILED',
+                  error: classified.message,
+                  nextRetryAt: undefined,
+                  lastAttemptAt: new Date().toISOString(),
+                  attempts: nextAttempts,
+                });
+                persistOfflineMutations(afterErr);
+                failCount += 1;
               }
             }
           }
@@ -1480,10 +1588,14 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
           await refreshBootstrap({silent: true, skipStatic: true});
           void refreshSidebarCounts();
         }
-        if (successCount > 0 || failCount > 0) {
+        if (successCount > 0 || failCount > 0 || conflictCount > 0) {
+          const parts = [`${successCount} berhasil`];
+          if (conflictCount) parts.push(`${conflictCount} konflik`);
+          if (failCount) parts.push(`${failCount} gagal`);
+          if (retryScheduledCount) parts.push(`${retryScheduledCount} dijadwalkan ulang`);
           showToast(
-            `Sinkronisasi offline selesai: ${successCount} berhasil${failCount ? `, ${failCount} gagal` : ''}.`,
-            failCount > 0 ? 'warning' : 'success',
+            `Sinkronisasi offline selesai: ${parts.join(', ')}.`,
+            conflictCount > 0 || failCount > 0 ? 'warning' : 'success',
           );
         }
       } finally {
@@ -1502,19 +1614,168 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     ],
   );
 
+  const retryOfflineItems = useCallback(
+    async (
+      targets: Array<{source: 'sale' | 'mutation'; id: string}>,
+      regenerateIdempotencyKey = false,
+    ) => {
+      if (!targets.length) return;
+      const saleIds = new Set(targets.filter((t) => t.source === 'sale').map((t) => t.id));
+      const mutIds = new Set(targets.filter((t) => t.source === 'mutation').map((t) => t.id));
+
+      if (saleIds.size > 0) {
+        const nextSales = offlineQueueRef.current.map((item) => {
+          if (!saleIds.has(item.id)) return item;
+          const nextPayload = regenerateIdempotencyKey
+            ? {...item.payload, idempotencyKey: createOfflineIdempotencyKey('KSR', item.id.slice(0, 8))}
+            : item.payload;
+          return {
+            ...item,
+            status: 'PENDING' as const,
+            error: '',
+            conflictType: undefined,
+            conflictReason: undefined,
+            nextRetryAt: undefined,
+            attempts: regenerateIdempotencyKey ? 0 : item.attempts,
+            payload: nextPayload,
+          };
+        });
+        persistOfflineQueue(nextSales);
+      }
+
+      if (mutIds.size > 0) {
+        const nextMuts = offlineMutationQueueRef.current.map((item) => {
+          if (!mutIds.has(item.id)) return item;
+          const prefix =
+            item.kind === 'stockOpname'
+              ? 'OPN'
+              : item.kind === 'saleReturn'
+                ? 'RJ'
+                : item.kind === 'purchase'
+                  ? 'PB'
+                  : 'RB';
+          const nextPayload = regenerateIdempotencyKey
+            ? {...item.payload, idempotencyKey: createOfflineIdempotencyKey(prefix, item.id.slice(0, 8))}
+            : item.payload;
+          return {
+            ...item,
+            status: 'PENDING' as const,
+            error: '',
+            conflictType: undefined,
+            conflictReason: undefined,
+            nextRetryAt: undefined,
+            attempts: regenerateIdempotencyKey ? 0 : item.attempts,
+            payload: nextPayload,
+          };
+        });
+        persistOfflineMutations(nextMuts);
+      }
+
+      if (isOnline && apotekApi.isAuthenticated()) {
+        await syncOfflineQueue(true, {
+          saleIds: Array.from(saleIds),
+          mutationIds: Array.from(mutIds),
+        });
+      } else {
+        showToast(
+          `${targets.length} item dijadwalkan untuk dikirim saat perangkat kembali online.`,
+          'info',
+        );
+      }
+    },
+    [isOnline, persistOfflineMutations, persistOfflineQueue, showToast, syncOfflineQueue],
+  );
+
+  const markOfflineItemsResolved = useCallback(
+    (targets: Array<{source: 'sale' | 'mutation'; id: string}>) => {
+      if (!targets.length) return;
+      const saleIds = new Set(targets.filter((t) => t.source === 'sale').map((t) => t.id));
+      const mutIds = new Set(targets.filter((t) => t.source === 'mutation').map((t) => t.id));
+      const nowIso = new Date().toISOString();
+
+      if (saleIds.size > 0) {
+        persistOfflineQueue(
+          offlineQueueRef.current.map((item) =>
+            saleIds.has(item.id)
+              ? {
+                  ...item,
+                  status: 'SYNCED',
+                  error: 'Ditandai selesai (sudah tercatat di server).',
+                  conflictType: undefined,
+                  conflictReason: undefined,
+                  nextRetryAt: undefined,
+                  lastAttemptAt: nowIso,
+                }
+              : item,
+          ),
+        );
+      }
+      if (mutIds.size > 0) {
+        persistOfflineMutations(
+          offlineMutationQueueRef.current.map((item) =>
+            mutIds.has(item.id)
+              ? {
+                  ...item,
+                  status: 'SYNCED',
+                  error: 'Ditandai selesai (sudah tercatat di server).',
+                  conflictType: undefined,
+                  conflictReason: undefined,
+                  nextRetryAt: undefined,
+                  lastAttemptAt: nowIso,
+                }
+              : item,
+          ),
+        );
+      }
+      showToast(`${targets.length} item ditandai selesai.`, 'success');
+    },
+    [persistOfflineMutations, persistOfflineQueue, showToast],
+  );
+
+  const removeOfflineItemsBatch = useCallback(
+    (targets: Array<{source: 'sale' | 'mutation'; id: string}>) => {
+      if (!targets.length) return;
+      const saleIds = new Set(targets.filter((t) => t.source === 'sale').map((t) => t.id));
+      const mutIds = new Set(targets.filter((t) => t.source === 'mutation').map((t) => t.id));
+      if (saleIds.size > 0) {
+        persistOfflineQueue(offlineQueueRef.current.filter((item) => !saleIds.has(item.id)));
+      }
+      if (mutIds.size > 0) {
+        persistOfflineMutations(offlineMutationQueueRef.current.filter((item) => !mutIds.has(item.id)));
+      }
+      showToast(`${targets.length} item dihapus dari antrean offline.`, 'info');
+    },
+    [persistOfflineMutations, persistOfflineQueue, showToast],
+  );
+
   useEffect(() => {
     if (!isOnline || !isAuthenticated) return;
     const activeUser = user || apotekApi.getUser();
-    const hasSyncablePending =
-      offlineQueue.some(
+    const nowMs = Date.now();
+    const allPending = [
+      ...offlineQueue.filter((x) => x.status === 'PENDING' && isQueueItemForCurrentTenant(x, activeUser)),
+      ...offlineMutationQueue.filter(
         (x) => x.status === 'PENDING' && isQueueItemForCurrentTenant(x, activeUser),
-      ) ||
-      offlineMutationQueue.some(
-        (x) => x.status === 'PENDING' && isQueueItemForCurrentTenant(x, activeUser),
-      );
-    if (hasSyncablePending) {
+      ),
+    ];
+    if (!allPending.length) return;
+
+    if (allPending.some((x) => isItemEligibleForAutoSync(x, nowMs))) {
       void syncOfflineQueue(false);
+      return;
     }
+
+    const nextTimestamp = allPending
+      .map((x) => (x.nextRetryAt ? Date.parse(x.nextRetryAt) : Number.POSITIVE_INFINITY))
+      .filter((t) => Number.isFinite(t) && t > nowMs)
+      .sort((a, b) => a - b)[0];
+
+    if (!nextTimestamp) return;
+    const waitMs = Math.max(500, Math.min(nextTimestamp - nowMs + 100, 180_000));
+    const timer = window.setTimeout(() => {
+      void syncOfflineQueue(false);
+    }, waitMs);
+    return () => window.clearTimeout(timer);
   }, [isOnline, isAuthenticated, offlineQueue, offlineMutationQueue, syncOfflineQueue, user]);
 
   useEffect(() => {
@@ -1890,6 +2151,9 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         enqueueOfflineMutation,
         removeOfflineMutationItem,
         clearSyncedOfflineMutations,
+        retryOfflineItems,
+        markOfflineItemsResolved,
+        removeOfflineItemsBatch,
         syncOfflineQueue,
         isSyncingOffline,
         receiptPrefs,
