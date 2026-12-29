@@ -249,6 +249,34 @@ export function loadReadSnapshot<T = unknown>(
   }
 }
 
+export interface ReadSnapshotStats {
+  count: number;
+  totalBytes: number;
+  entries: Array<{
+    key: string;
+    method: string;
+    scope: string;
+    savedAt: number;
+    sizeBytes: number;
+  }>;
+}
+
+export function getReadSnapshotStats(scope?: string): ReadSnapshotStats {
+  const storage = getStorage();
+  if (!storage) return {count: 0, totalBytes: 0, entries: []};
+  const targetScope = scope ? String(scope).trim().toUpperCase() : '';
+  const index = readIndex(storage).filter((item) => !targetScope || item.scope === targetScope);
+  const validEntries = index
+    .filter((item) => storage.getItem(`${SNAPSHOT_ITEM_PREFIX}${item.key}`) !== null)
+    .sort((a, b) => b.savedAt - a.savedAt);
+  const totalBytes = validEntries.reduce((sum, item) => sum + Math.max(0, Number(item.sizeBytes || 0)), 0);
+  return {
+    count: validEntries.length,
+    totalBytes,
+    entries: validEntries,
+  };
+}
+
 export function clearReadSnapshots(scope?: string): void {
   const storage = getStorage();
   if (!storage) return;

@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   clearReadSnapshots,
   getReadRetryDelayMs,
+  getReadSnapshotStats,
   isRetryableReadNetworkError,
   loadReadSnapshot,
   saveReadSnapshot,
@@ -94,9 +95,16 @@ describe('readSnapshotCache', () => {
     expect(loadReadSnapshot('TENANT_A', 'getStockCardPage', [39], 60_000, 2000)).not.toBeNull();
 
     saveReadSnapshot('TENANT_B', 'getNotifications', [], {count: 1}, 2000);
+    const statsAll = getReadSnapshotStats();
+    expect(statsAll.count).toBeGreaterThan(0);
+    expect(statsAll.totalBytes).toBeGreaterThan(0);
+    expect(statsAll.entries[0].savedAt).toBeGreaterThanOrEqual(statsAll.entries[statsAll.entries.length - 1].savedAt);
+    expect(getReadSnapshotStats('TENANT_B').count).toBe(1);
+
     clearReadSnapshots('TENANT_A');
     expect(loadReadSnapshot('TENANT_A', 'getStockCardPage', [39], 60_000, 2500)).toBeNull();
     expect(loadReadSnapshot('TENANT_B', 'getNotifications', [], 60_000, 2500)).not.toBeNull();
+    expect(getReadSnapshotStats('TENANT_A').count).toBe(0);
   });
 
   it('classifies retryable read errors and computes staged backoff delays', () => {

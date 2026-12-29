@@ -4050,6 +4050,14 @@ function getKasirRecentTransactions(token,limit){
   const session=requireSession_(token);
   requireFeatureAccess_(session,['kasir','kasirRecent','kasirRecentActions'],'Akses Kartu Transaksi Terbaru tidak diberikan oleh Admin.');
   const maxReceipts=Math.max(1,Math.min(20,Math.trunc(Number(limit)||10)));
+  let cache=null,cKey='';
+  try{
+    cache=tenantCache_();
+    const revKey=[cacheDomainRevision_('sales'),cacheDomainRevision_('stock'),productCacheRevision_(),maxReceipts].join('_');
+    cKey=cacheKey_('sales','KASIR_REC_V1_'+revKey);
+    const hit=cache&&cache.get(cKey);
+    if(hit){return JSON.parse(hit);}
+  }catch(_){}
   const sourceNames=[APP.SHEETS.PENJUALAN],archiveName=archiveSheetForSource_(APP.SHEETS.PENJUALAN);
   if(archiveName)sourceNames.push(archiveName);
   const groups=new Map();let scanned=0;
@@ -4073,10 +4081,15 @@ function getKasirRecentTransactions(token,limit){
   }
   // Urutan grup tetap terbaru dahulu, sesuai tampilan Kartu Transaksi Terbaru.
   const result=Array.from(groups.values()).flat();
-  if(!result.length)return result;
+  if(!result.length){
+    if(cache&&cKey){try{cache.put(cKey,'[]',120);}catch(_){}}
+    return result;
+  }
   const neededKeys=new Set(result.map(r=>String(r.ProdukID)+'|'+String(r.NoBatch||'')));
   const batchMap=transactionBatchLookup_(neededKeys);
-  return result.map(r=>{const b=batchMap.get(String(r.ProdukID)+'|'+String(r.NoBatch||''))||{};return {...r,Expired:r.Expired||b.Expired||'',LokasiDetail:r.LokasiDetail||b.LokasiDetail||''};});
+  const out=result.map(r=>{const b=batchMap.get(String(r.ProdukID)+'|'+String(r.NoBatch||''))||{};return {...r,Expired:r.Expired||b.Expired||'',LokasiDetail:r.LokasiDetail||b.LokasiDetail||''};});
+  if(cache&&cKey){try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,120);}catch(_){}}
+  return out;
 }
 
 /* ========================= SHIFT KASIR & REKONSILIASI LACI ========================= */
@@ -4698,9 +4711,27 @@ function getTransactionsPage(token,type,page,pageSize,filters){
   }[type];
   requireFeatureAccess_(session,txFeatures,'Anda tidak memiliki hak akses riwayat transaksi ini.');
 
-  const index=getTransactionGroupIndex_(sn,type),f=filters||{};
+  const f=filters||{};
   const from=String(f.from||''),to=String(f.to||''),status=String(f.status||'').toLowerCase();
   const kind=String(f.jenisTransaksi||'').toLowerCase(),q=String(f.q||'').trim().toLowerCase();
+  const size=Math.max(1,Math.min(100,Number(pageSize)||25));
+  const pg=Math.max(1,Math.trunc(Number(page)||1));
+
+  let txCache=null,txCacheKey='';
+  try{
+    txCache=tenantCache_();
+    const tRev=typeof cacheDomainRevision_==='function'?cacheDomainRevision_(type):'0';
+    const sRev=type==='sales'&&typeof cacheDomainRevision_==='function'?cacheDomainRevision_('stock'):'0';
+    const aRev=typeof cacheDomainRevision_==='function'?cacheDomainRevision_('archive'):'0';
+    const pRev=typeof productCacheRevision_==='function'?productCacheRevision_():'0';
+    const rawKey=[type,tRev,sRev,aRev,pRev,pg,size,from,to,status,kind,q].join('|');
+    const digest=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,rawKey)).replace(/=+$/,'').slice(0,32);
+    txCacheKey=cacheKey_(type,'TX_PG_V1_'+digest);
+    const hit=txCache&&txCache.get(txCacheKey);
+    if(hit){return JSON.parse(hit);}
+  }catch(_){}
+
+  const index=getTransactionGroupIndex_(sn,type);
   const matched=[];
   // Satu lintasan terhadap indeks; tidak membuat array filterRows per grup.
   index.groups.forEach(g=>{
@@ -4715,8 +4746,7 @@ function getTransactionsPage(token,type,page,pageSize,filters){
     if(ok)matched.push(g);
   });
 
-  const size=Math.max(1,Math.min(100,Number(pageSize)||25));
-  const pg=Math.max(1,Math.trunc(Number(page)||1)),total=matched.length;
+  const total=matched.length;
   const totalPages=Math.max(1,Math.ceil(total/size));
   const selected=matched.slice((pg-1)*size,pg*size),allRows=[];
   if(selected.length){
@@ -4751,8 +4781,12 @@ function getTransactionsPage(token,type,page,pageSize,filters){
       r.LokasiDetail=r.LokasiDetail||b.LokasiDetail||'';
     });
   }
-  return {rows:allRows,page:pg,pageSize:size,totalRecords:total,totalPages,
+  const result={rows:allRows,page:pg,pageSize:size,totalRecords:total,totalPages,
     hasPrevious:pg>1,hasNext:pg<totalPages,summary};
+  if(txCache&&txCacheKey){
+    try{const json=JSON.stringify(result);if(json.length<95000)txCache.put(txCacheKey,json,300);}catch(_){}
+  }
+  return result;
 }
 
 
@@ -4899,7 +4933,7 @@ function dashboardChartPayload_(mode, offset) {
   };
   try {
     const packed = JSON.stringify(payload);
-    if (packed.length < 95000) cache.put(chartCacheKey, packed, 300);
+    if (packed.length < 95000) cache.put(chartCacheKey, packed, 600);
   } catch (e) {}
   return payload;
 }
@@ -7693,6 +7727,19 @@ function getAuditLogs(token, limit) {
   const max=Math.max(1,Math.min(5000,Number(limit)||1000));
   const start=Math.max(2,last-max+1);
   const numCols=Math.min(10,Math.max(7,sh.getLastColumn()||7));
+  const isMaster=isLicenseOwner_(s);
+
+  let auditCache=null,auditCacheKey='';
+  try{
+    auditCache=tenantCache_();
+    const lastId=String(sh.getRange(last,1).getDisplayValue()||'').trim();
+    const rawKey=[last,numCols,max,isMaster?'M':'A',lastId].join('|');
+    const digest=Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,rawKey)).replace(/=+$/,'').slice(0,28);
+    auditCacheKey=cacheKey_('global','AUDIT_V1_'+digest);
+    const hit=auditCache&&auditCache.get(auditCacheKey);
+    if(hit){return JSON.parse(hit);}
+  }catch(_){}
+
   const values=sh.getRange(start,1,last-start+1,numCols).getDisplayValues();
 
   // Resolusi akun Pemilik Skrip dilakukan di server; aktivitas Master tidak
@@ -7706,7 +7753,6 @@ function getAuditLogs(token, limit) {
       }
     });
   }
-  const isMaster=isLicenseOwner_(s);
   const allRows=values.map(r=>({
     ID:r[0],Waktu:r[1],Username:r[2],Nama:r[3],Aksi:r[4],Modul:r[5],Detail:r[6],
     Perangkat:r[7]||'',TerminalID:r[8]||'',AlamatIP:r[9]||'',
@@ -7714,7 +7760,11 @@ function getAuditLogs(token, limit) {
   }));
   const visibleRows=isMaster?allRows:allRows.filter(r=>!r.IsMaster);
   const rows=visibleRows.reverse();
-  return {rows:rows,total:visibleRows.length,returned:rows.length};
+  const out={rows:rows,total:visibleRows.length,returned:rows.length};
+  if(auditCache&&auditCacheKey){
+    try{const json=JSON.stringify(out);if(json.length<95000)auditCache.put(auditCacheKey,json,120);}catch(_){}
+  }
+  return out;
 }
 
 
@@ -8017,8 +8067,9 @@ function getFefoAllocation(token,productId,qty){
 }
 function getNotificationsPayload_(){
   const cache=tenantCache_();
-  const revKey=[productCacheRevision_(),cacheDomainRevision_('stock'),cacheDomainRevision_('masterRack'),cacheDomainRevision_('masterUnit')].join('_');
-  const cKey=cacheKey_('stock','NOTIF_V1_'+revKey);
+  const todayStr=typeof today_==='function'?today_():'';
+  const revKey=[todayStr,productCacheRevision_(),cacheDomainRevision_('stock'),cacheDomainRevision_('masterRack'),cacheDomainRevision_('masterUnit')].join('_');
+  const cKey=cacheKey_('stock','NOTIF_V2_'+revKey);
   const hit=cache.get(cKey);
   if(hit){try{return JSON.parse(hit);}catch(e){}}
 
@@ -8043,7 +8094,7 @@ function getNotificationsPayload_(){
     if(days<0)expired.push(x);else if(days<=90)expiring.push(x);
   });
   const out={lowStock:lowStock.slice(0,50),lowStockCount:lowStock.length,expiring:expiring.slice(0,50),expired:expired.slice(0,50)};
-  try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,300);}catch(e){}
+  try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,600);}catch(e){}
   return out;
 }
 function getNotifications(token){
@@ -8711,14 +8762,27 @@ function getStockMutationSummary(token, periodMode, refDate, pid) {
 /* ===================== V4 PEMBELIAN LINK ===================== */
 function getPurchasePlanOptions(token){
   const s=requireSession_(token); requireFeatureAccess_(s,['rencana','pesanan'],'Anda tidak memiliki hak akses Rencana Pembelian.');
+  let cache=null,cKey='';
+  try{
+    cache=tenantCache_();
+    const revKey=[cacheDomainRevision_('plan'),cacheDomainRevision_('stock'),productCacheRevision_(),cacheDomainRevision_('masterSupplier')].join('_');
+    cKey=cacheKey_('plan','PLAN_OPTS_V1_'+revKey);
+    const hit=cache&&cache.get(cKey);
+    if(hit){return JSON.parse(hit);}
+  }catch(_){}
   const plans=rows_(APP.SHEETS.RENCANA).filter(r=>String(r.Status||'RENCANA').toUpperCase()==='RENCANA');
-  const products=rows_(APP.SHEETS.PRODUK), suppliers=rows_(APP.SHEETS.SUPPLIER);
-  return plans.map(r=>{
-    const p=products.find(x=>String(x.ID)===String(r.ProdukID));
-    const s=suppliers.find(x=>String(x.ID)===String(r.SupplierID));
-    if(!p||!s)return null;
-    return {planID:r.ID,Tanggal:dateStr_(r.Tanggal),ProdukID:r.ProdukID,KodeProduk:p.KodeProduk||'',NamaProduk:p.NamaProduk||'',Barcode:p.Barcode||'',SupplierID:r.SupplierID,SupplierNama:s.Nama||r.SupplierID,SatuanID:r.SatuanID||p.SatuanID||'',QtyRencana:num_(r.Qty),SisaStok:stockProduct_(r.ProdukID),HargaBeli:num_(r.HargaBeli)};
+  const productById=productIndex_().byId||Object.create(null);
+  const supplierById=Object.create(null);
+  masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{if(x&&x.ID)supplierById[String(x.ID)]=x;});
+  const stockByProduct=bootstrapStockSnapshot_().stockByProduct;
+  const out=plans.map(r=>{
+    const pid=String(r.ProdukID||''),sid=String(r.SupplierID||'');
+    const p=productById[pid],sup=supplierById[sid];
+    if(!p||!sup)return null;
+    return {planID:r.ID,Tanggal:dateStr_(r.Tanggal),ProdukID:r.ProdukID,KodeProduk:p.KodeProduk||'',NamaProduk:p.NamaProduk||'',Barcode:p.Barcode||'',SupplierID:r.SupplierID,SupplierNama:sup.Nama||r.SupplierID,SatuanID:r.SatuanID||p.SatuanID||'',QtyRencana:num_(r.Qty),SisaStok:num_(stockByProduct[pid]||0),HargaBeli:num_(r.HargaBeli)};
   }).filter(Boolean);
+  if(cache&&cKey){try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,300);}catch(_){}}
+  return out;
 }
 function updatePurchasePlanQty(token, planID, qty) {
   const s=requireSession_(token); requireFeatureAccess_(s,'rencana','Anda tidak memiliki hak akses Rencana Pembelian.');
@@ -8759,17 +8823,27 @@ function deletePurchasePlan(token, planID) {
 function getPurchaseInvoicePlanOptions(token){
   const s=requireSession_(token);
   requireFeatureAccess_(s,['pembelian','pesanan','rencana'],'Anda tidak memiliki hak akses data rencana/pesanan pembelian.');
+  let cache=null,cKey='';
+  try{
+    cache=tenantCache_();
+    const revKey=[cacheDomainRevision_('plan'),cacheDomainRevision_('stock'),productCacheRevision_(),cacheDomainRevision_('masterSupplier')].join('_');
+    cKey=cacheKey_('plan','INV_PLAN_OPTS_V1_'+revKey);
+    const hit=cache&&cache.get(cKey);
+    if(hit){return JSON.parse(hit);}
+  }catch(_){}
   const plans=rows_(APP.SHEETS.RENCANA).filter(r=>['RENCANA','DIPESAN'].includes(String(r.Status||'RENCANA').toUpperCase()));
   const productById=productIndex_().byId||Object.create(null);
   const supplierById=Object.create(null);
   masterRows_(APP.SHEETS.SUPPLIER).forEach(x=>{if(x&&x.ID)supplierById[String(x.ID)]=x;});
   const stockByProduct=bootstrapStockSnapshot_().stockByProduct;
-  return plans.map(r=>{
+  const out=plans.map(r=>{
     const pid=String(r.ProdukID||''),sid=String(r.SupplierID||'');
-    const p=productById[pid],s=supplierById[sid];
-    if(!p||!s)return null;
-    return {planID:r.ID,Tanggal:dateStr_(r.Tanggal),ProdukID:r.ProdukID,KodeProduk:p.KodeProduk||'',NamaProduk:p.NamaProduk||'',Barcode:p.Barcode||'',SupplierID:r.SupplierID,SupplierNama:s.Nama||r.SupplierID,SatuanID:r.SatuanID||p.SatuanID||'',QtyRencana:num_(r.Qty),SisaStok:num_(stockByProduct[pid]||0),HargaBeli:num_(r.HargaBeli),Status:r.Status||'RENCANA'};
+    const p=productById[pid],sup=supplierById[sid];
+    if(!p||!sup)return null;
+    return {planID:r.ID,Tanggal:dateStr_(r.Tanggal),ProdukID:r.ProdukID,KodeProduk:p.KodeProduk||'',NamaProduk:p.NamaProduk||'',Barcode:p.Barcode||'',SupplierID:r.SupplierID,SupplierNama:sup.Nama||r.SupplierID,SatuanID:r.SatuanID||p.SatuanID||'',QtyRencana:num_(r.Qty),SisaStok:num_(stockByProduct[pid]||0),HargaBeli:num_(r.HargaBeli),Status:r.Status||'RENCANA'};
   }).filter(Boolean);
+  if(cache&&cKey){try{const json=JSON.stringify(out);if(json.length<95000)cache.put(cKey,json,300);}catch(_){}}
+  return out;
 }
 
 /**
@@ -11524,7 +11598,7 @@ function getReportPreview(token,type,from,to,productId,page,pageSize){
       returnSalesProducts:result.returnSalesProducts};
     const pagePayload={rows:result.rows,page:result.page,pageSize:result.pageSize};
     const mj=JSON.stringify(meta),pj=JSON.stringify(pagePayload);
-    if(mj.length<90000&&pj.length<90000){cache.put(metaKey,mj,90);cache.put(pageKey,pj,90);}
+    if(mj.length<90000&&pj.length<90000){cache.put(metaKey,mj,300);cache.put(pageKey,pj,300);}
   }catch(e){}
   return result;
 }

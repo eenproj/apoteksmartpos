@@ -38,6 +38,40 @@ import {
   extractIpFromAuditRow,
   filterAuditRows,
 } from '../services/deviceInfo';
+import {
+  clearReadSnapshots,
+  getReadSnapshotStats,
+  type ReadSnapshotStats,
+} from '../services/readSnapshotCache';
+import type {OfflineMutationKind, OfflineMutationQueueItem, OfflineSaleQueueItem} from '../types/apotek';
+
+type UnifiedQueueFilter = 'all' | 'sale' | OfflineMutationKind;
+
+interface UnifiedQueueEntry {
+  key: string;
+  id: string;
+  source: 'sale' | 'mutation';
+  kind: 'sale' | OfflineMutationKind;
+  label: string;
+  subtitle: string;
+  itemCountLabel: string;
+  amountLabel: string;
+  status: 'PENDING' | 'SYNCING' | 'SYNCED' | 'FAILED';
+  error: string;
+  attempts: number;
+  createdAt: string;
+  rawSale?: OfflineSaleQueueItem;
+  rawMutation?: OfflineMutationQueueItem;
+}
+
+const QUEUE_FILTER_OPTIONS: Array<{id: UnifiedQueueFilter; label: string}> = [
+  {id: 'all', label: 'Semua'},
+  {id: 'sale', label: 'Kasir'},
+  {id: 'stockOpname', label: 'Opname'},
+  {id: 'saleReturn', label: 'Retur Jual'},
+  {id: 'purchase', label: 'Pembelian'},
+  {id: 'purchaseReturn', label: 'Retur Beli'},
+];
 
 interface PwaSyncAndLogsPanelProps {
   mode: 'pwaOfflineSync' | 'realtimeLogs';
@@ -126,9 +160,12 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
   const {
     isOnline,
     offlineQueue,
+    offlineMutationQueue,
     syncOfflineQueue,
     removeOfflineQueueItem,
     clearSyncedOfflineQueue,
+    removeOfflineMutationItem,
+    clearSyncedOfflineMutations,
     isSyncingOffline,
     hasFeature,
     setActivePage,
@@ -161,15 +198,16 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
   const [cacheStats, setCacheStats] = useState<CacheTelemetryStats>(() =>
     apotekApi.getCacheTelemetryStats(),
   );
-  const [selectedQueueItem, setSelectedQueueItem] = useState<(typeof offlineQueue)[number] | null>(
-    null,
-  );
+  const [selectedQueueItem, setSelectedQueueItem] = useState<UnifiedQueueEntry | null>(null);
+  const [queueFilter, setQueueFilter] = useState<UnifiedQueueFilter>('all');
+  const [snapshotStats, setSnapshotStats] = useState<ReadSnapshotStats>(() => getReadSnapshotStats());
   const [selectedStreamLog, setSelectedStreamLog] = useState<ApiDiagnosticLogEntry | null>(null);
   const [selectedAuditRow, setSelectedAuditRow] = useState<Record<string, unknown> | null>(null);
   const [storageKeys, setStorageKeys] = useState<LocalStorageEntryInfo[]>([]);
 
   const collectStorageAndSwInfo = useCallback(async () => {
     setCacheStats(apotekApi.getCacheTelemetryStats());
+    setSnapshotStats(getReadSnapshotStats());
 
     const collectedKeys: LocalStorageEntryInfo[] = [];
     try {
@@ -254,7 +292,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
     if (mode === 'pwaOfflineSync') {
       void collectStorageAndSwInfo();
     }
-  }, [mode, collectStorageAndSwInfo, offlineQueue.length]);
+  }, [mode, collectStorageAndSwInfo, offlineQueue.length, offlineMutationQueue.length]);
 
   const handlePingGateway = async () => {
     setPingBusy(true);
@@ -299,17 +337,110 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
     showToast('Cache baca memori API disegarkan.');
   };
 
+  const handleClearLocalSnapshots = async () => {
+    clearReadSnapshots();
+    apotekApi.dismissCachedFallback();
+    await collectStorageAndSwInfo();
+    showToast('Cache data tersimpan (snapshot lokal) berhasil dibersihkan.');
+  };
+
+  const unifiedQueue = useMemo<UnifiedQueueEntry[]>(() => {
+    const salesEntries: UnifiedQueueEntry[] = offlineQueue.map((item) => {
+      const payload = (item.payload || {}) as {
+        total?: number;
+        customer?: string;
+        metodePembayaran?: string;
+        items?: Array<{harga?: number; qty?: number}>;
+      };
+      const payloadItems = Array.isArray(payload.items)
+        ? payload.items
+        : Array.isArray(item.receipt?.items)
+          ? item.receipt.items
+          : [];
+      const total = Number(
+        item.receipt?.total ??
+          payload.total ??
+          payloadItems.reduce((s, it) => s + Number(it.harga || 0) * Number(it.qty || 0), 0),
+      );
+      const customerLabel = String(item.receipt?.customer || payload.customer || 'Umum');
+      const paymentLabel = String(
+        item.receipt?.metodePembayaran || payload.metodePembayaran || 'TUNAI',
+      );
+      return {
+        key: `sale:${item.id}`,
+        id: item.id,
+        source: 'sale',
+        kind: 'sale',
+        label: customerLabel,
+        subtitle: `Kasir · ${paymentLabel}`,
+        itemCountLabel: `${payloadItems.length} item`,
+        amountLabel: `Rp ${total.toLocaleString('id-ID')}`,
+        status: item.status,
+        error: item.error || '',
+        attempts: Number(item.attempts || 0),
+        createdAt: item.createdAt,
+        rawSale: item,
+      };
+    });
+
+    const mutationEntries: UnifiedQueueEntry[] = offlineMutationQueue.map((item) => {
+      const itemsArr = Array.isArray(item.payload?.items) ? item.payload.items : [];
+      return {
+        key: `mut:${item.id}`,
+        id: item.id,
+        source: 'mutation',
+        kind: item.kind,
+        label: item.label,
+        subtitle: item.summary,
+        itemCountLabel: itemsArr.length > 0 ? `${itemsArr.length} item` : '1 data',
+        amountLabel: item.method,
+        status: item.status,
+        error: item.error || '',
+        attempts: Number(item.attempts || 0),
+        createdAt: item.createdAt,
+        rawMutation: item,
+      };
+    });
+
+    return [...salesEntries, ...mutationEntries].sort((a, b) =>
+      a.createdAt < b.createdAt ? 1 : -1,
+    );
+  }, [offlineMutationQueue, offlineQueue]);
+
+  const queueFilterCounts = useMemo(() => {
+    const counts: Record<UnifiedQueueFilter, number> = {
+      all: unifiedQueue.length,
+      sale: 0,
+      stockOpname: 0,
+      saleReturn: 0,
+      purchase: 0,
+      purchaseReturn: 0,
+    };
+    unifiedQueue.forEach((entry) => {
+      counts[entry.kind] = (counts[entry.kind] || 0) + 1;
+    });
+    return counts;
+  }, [unifiedQueue]);
+
+  const filteredQueue = useMemo(
+    () =>
+      queueFilter === 'all'
+        ? unifiedQueue
+        : unifiedQueue.filter((entry) => entry.kind === queueFilter),
+    [queueFilter, unifiedQueue],
+  );
+
   const offlineCounts = useMemo(() => {
     let pending = 0;
     let failed = 0;
     let synced = 0;
-    offlineQueue.forEach((x) => {
-      if (x.status === 'PENDING') pending += 1;
+    unifiedQueue.forEach((x) => {
+      if (x.status === 'PENDING' || x.status === 'SYNCING') pending += 1;
       else if (x.status === 'FAILED') failed += 1;
       else synced += 1;
     });
-    return {pending, failed, synced, total: offlineQueue.length};
-  }, [offlineQueue]);
+    return {pending, failed, synced, total: unifiedQueue.length};
+  }, [unifiedQueue]);
 
   const totalStorageBytes = useMemo(
     () => storageKeys.reduce((acc, item) => acc + item.bytes, 0),
@@ -555,21 +686,24 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
           </div>
         </section>
 
-        {/* Antrean Transaksi Offline */}
+        {/* Antrean Transaksi Offline Terpadu */}
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <h3 className="break-words text-sm font-bold text-slate-900 dark:text-white">
-                Antrean Penjualan Offline ({offlineCounts.total})
+                Antrean Sinkronisasi Offline ({offlineCounts.total})
               </h3>
               <p className="break-words text-xs text-slate-500 dark:text-slate-400">
-                Transaksi kasir yang disimpan sementara saat koneksi terputus akan disinkronkan otomatis saat perangkat kembali online.
+                Mencakup transaksi Kasir, Stok Opname cepat, Retur Penjualan, Faktur Pembelian, dan Retur Pembelian yang disimpan saat offline atau sinyal lemah.
               </p>
             </div>
             {canPwaQueueActions && offlineCounts.synced > 0 && (
               <button
                 type="button"
-                onClick={clearSyncedOfflineQueue}
+                onClick={() => {
+                  clearSyncedOfflineQueue();
+                  clearSyncedOfflineMutations();
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -578,53 +712,63 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             )}
           </div>
 
+          <div className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            {QUEUE_FILTER_OPTIONS.map((opt) => {
+              const active = queueFilter === opt.id;
+              const count = queueFilterCounts[opt.id] || 0;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setQueueFilter(opt.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                    active
+                      ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  <span
+                    className={`font-mono text-[10px] tabular-nums ${
+                      active ? 'text-cyan-100' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           {/* Mobile Cards: Antrean Offline PWA */}
-          <div className="mt-4 space-y-2 md:hidden">
-            {offlineQueue.length === 0 ? (
+          <div className="mt-3 space-y-2 md:hidden">
+            {filteredQueue.length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                Tidak ada transaksi di antrean offline. Seluruh transaksi sudah tersinkron dengan server.
+                {queueFilter === 'all'
+                  ? 'Tidak ada data di antrean offline. Seluruh transaksi sudah tersinkron dengan server.'
+                  : 'Tidak ada item antrean pada kategori ini.'}
               </div>
             ) : (
-              offlineQueue.map((item) => {
-                const payload = (item.payload || {}) as {
-                  total?: number;
-                  customer?: string;
-                  metodePembayaran?: string;
-                  items?: Array<{harga?: number; qty?: number}>;
-                };
-                const payloadItems = Array.isArray(payload.items)
-                  ? payload.items
-                  : Array.isArray(item.receipt?.items)
-                    ? item.receipt.items
-                    : [];
-                const total = Number(
-                  item.receipt?.total ??
-                    payload.total ??
-                    payloadItems.reduce(
-                      (s, it) => s + Number(it.harga || 0) * Number(it.qty || 0),
-                      0,
-                    ),
-                );
-                const customerLabel = String(item.receipt?.customer || payload.customer || 'Umum');
-                const paymentLabel = String(
-                  item.receipt?.metodePembayaran || payload.metodePembayaran || 'TUNAI',
-                );
+              filteredQueue.map((item) => {
                 const isFailed = item.status === 'FAILED';
                 const isSynced = item.status === 'SYNCED';
                 const isSyncingItem = item.status === 'SYNCING';
                 return (
                   <div
-                    key={`m-oq-${item.id}`}
+                    key={`m-${item.key}`}
                     onClick={() => setSelectedQueueItem(item)}
                     className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/40"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-slate-900 dark:text-white">
-                          {customerLabel}
+                          {item.label}
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          {formatDateTimeFull(item.createdAt)} · {paymentLabel}
+                        <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          {item.subtitle}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                          {formatDateTimeFull(item.createdAt)}
                         </div>
                       </div>
                       <span
@@ -643,14 +787,15 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     </div>
                     <div className="mt-2 flex items-center justify-between border-t border-slate-200/70 pt-2 dark:border-slate-700/70">
                       <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                        {payloadItems.length} item · Rp {total.toLocaleString('id-ID')}
+                        {item.itemCountLabel} · {item.amountLabel}
                       </span>
                       {canPwaQueueActions && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            removeOfflineQueueItem(item.id);
+                            if (item.source === 'sale') removeOfflineQueueItem(item.id);
+                            else removeOfflineMutationItem(item.id);
                           }}
                           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
                         >
@@ -665,73 +810,56 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             )}
           </div>
 
-          <div className="mt-4 hidden overflow-x-auto rounded-lg border border-slate-200 md:block dark:border-slate-800">
+          <div className="mt-3 hidden overflow-x-auto rounded-lg border border-slate-200 md:block dark:border-slate-800">
             <table className="w-full min-w-[680px] text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 dark:bg-slate-800/70 dark:text-slate-300">
                 <tr>
                   <th className="px-4 py-2.5 font-semibold">Waktu Simpan</th>
-                  <th className="px-4 py-2.5 font-semibold">Pelanggan / Pembayaran</th>
+                  <th className="px-4 py-2.5 font-semibold">Jenis / Ringkasan</th>
                   <th className="px-4 py-2.5 font-semibold text-right">Item</th>
-                  <th className="px-4 py-2.5 font-semibold text-right">Total</th>
+                  <th className="px-4 py-2.5 font-semibold text-right">Nilai / Metode</th>
                   <th className="px-4 py-2.5 font-semibold">Status</th>
                   <th className="px-4 py-2.5 font-semibold">Keterangan</th>
                   <th className="px-4 py-2.5 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {offlineQueue.length === 0 ? (
+                {filteredQueue.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
-                      Tidak ada transaksi di antrean offline. Seluruh transaksi sudah tersinkron dengan server.
+                      {queueFilter === 'all'
+                        ? 'Tidak ada data di antrean offline. Seluruh transaksi sudah tersinkron dengan server.'
+                        : 'Tidak ada item antrean pada kategori ini.'}
                     </td>
                   </tr>
                 ) : (
-                  offlineQueue.map((item) => {
-                    const payload = (item.payload || {}) as {
-                      total?: number;
-                      customer?: string;
-                      metodePembayaran?: string;
-                      items?: Array<{harga?: number; qty?: number}>;
-                    };
-                    const payloadItems = Array.isArray(payload.items)
-                      ? payload.items
-                      : Array.isArray(item.receipt?.items)
-                        ? item.receipt.items
-                        : [];
-                    const total = Number(
-                      item.receipt?.total ??
-                        payload.total ??
-                        payloadItems.reduce(
-                          (s, it) => s + Number(it.harga || 0) * Number(it.qty || 0),
-                          0,
-                        ),
-                    );
-                    const customerLabel = String(item.receipt?.customer || payload.customer || 'Umum');
-                    const paymentLabel = String(
-                      item.receipt?.metodePembayaran || payload.metodePembayaran || 'TUNAI',
-                    );
+                  filteredQueue.map((item) => {
                     const isFailed = item.status === 'FAILED';
                     const isSynced = item.status === 'SYNCED';
                     const isSyncingItem = item.status === 'SYNCING';
                     return (
-                      <tr key={item.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-2.5 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                      <tr
+                        key={item.key}
+                        onClick={() => setSelectedQueueItem(item)}
+                        className="cursor-pointer hover:bg-slate-50/60 dark:hover:bg-slate-800/40"
+                      >
+                        <td className="px-4 py-2.5 font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
                           {formatDateTimeFull(item.createdAt)}
                         </td>
                         <td className="px-4 py-2.5">
                           <div className="font-semibold text-slate-900 dark:text-white">
-                            {customerLabel}
+                            {item.label}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {paymentLabel}
+                            {item.subtitle}
                             {item.attempts ? ` · ${item.attempts}x coba` : ''}
                           </div>
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                          {payloadItems.length}
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          {item.itemCountLabel}
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums">
-                          Rp {total.toLocaleString('id-ID')}
+                        <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
+                          {item.amountLabel}
                         </td>
                         <td className="px-4 py-2.5">
                           <span
@@ -767,7 +895,11 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                           {canPwaQueueActions ? (
                             <button
                               type="button"
-                              onClick={() => removeOfflineQueueItem(item.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (item.source === 'sale') removeOfflineQueueItem(item.id);
+                                else removeOfflineMutationItem(item.id);
+                              }}
                               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -897,6 +1029,61 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
           </section>
         </div>
+
+        {/* Cache Data Tersimpan (Snapshot Lokal untuk Offline/Sinyal Lemah) */}
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+                <h3 className="min-w-0 break-words text-sm font-bold text-slate-900 dark:text-white">
+                  Cache Data Tersimpan ({snapshotStats.count} snapshot · {formatBytes(snapshotStats.totalBytes)})
+                </h3>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Salinan lokal data baca terakhir yang otomatis ditampilkan berlabel Data tersimpan saat perangkat offline atau jaringan sangat lemah.
+              </p>
+            </div>
+            {canPwaDiagnostics && (
+              <button
+                type="button"
+                disabled={snapshotStats.count === 0}
+                onClick={() => void handleClearLocalSnapshots()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 whitespace-nowrap hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950/40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Hapus Snapshot</span>
+              </button>
+            )}
+          </div>
+
+          {snapshotStats.entries.length === 0 ? (
+            <div className="mt-3 rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+              Belum ada snapshot baca yang tersimpan di perangkat ini.
+            </div>
+          ) : (
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {snapshotStats.entries.slice(0, 12).map((snap) => (
+                <div
+                  key={snap.key}
+                  className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-mono font-semibold text-slate-900 dark:text-white">
+                      {snap.method}
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      {formatDateTimeFull(snap.savedAt)}
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                    {formatBytes(snap.sizeBytes)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         {/* Token Revisi Sinkronisasi Data */}
         {Object.keys(cacheStats.revisionDomains).length > 0 && (() => {
@@ -1442,16 +1629,6 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
       {/* Detail Bottom Sheets */}
       <AnimatedDataSheet data={selectedQueueItem}>
         {(item, anim) => {
-          const payload = (item.payload || {}) as {
-            total?: number;
-            customer?: string;
-            metodePembayaran?: string;
-          };
-          const customerLabel = String(item.receipt?.customer || payload.customer || 'Umum');
-          const paymentLabel = String(
-            item.receipt?.metodePembayaran || payload.metodePembayaran || 'TUNAI',
-          );
-          const total = Number(item.receipt?.total ?? payload.total ?? 0);
           return (
             <div
               onClick={() => setSelectedQueueItem(null)}
@@ -1471,7 +1648,7 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                       Antrean Offline · {item.status}
                     </div>
                     <h3 className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
-                      {customerLabel}
+                      {item.label}
                     </h3>
                   </div>
                   <button
@@ -1488,18 +1665,22 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     <dd className="font-mono text-slate-900 dark:text-white">{formatDateTimeFull(item.createdAt)}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Pembayaran</dt>
-                    <dd className="font-semibold text-slate-900 dark:text-white">{paymentLabel}</dd>
+                    <dt className="text-slate-500">Ringkasan</dt>
+                    <dd className="text-right font-semibold text-slate-900 dark:text-white">{item.subtitle}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Total</dt>
+                    <dt className="text-slate-500">Jumlah Item</dt>
+                    <dd className="font-mono text-slate-900 dark:text-white">{item.itemCountLabel}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">{item.source === 'sale' ? 'Total' : 'Metode API'}</dt>
                     <dd className="font-mono font-bold text-slate-900 dark:text-white">
-                      Rp {total.toLocaleString('id-ID')}
+                      {item.amountLabel}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Percobaan</dt>
-                    <dd className="font-mono text-slate-900 dark:text-white">{item.attempts ?? 0}x</dd>
+                    <dd className="font-mono text-slate-900 dark:text-white">{item.attempts}x</dd>
                   </div>
                 </dl>
                 {item.error && (
@@ -1512,7 +1693,8 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     <button
                       type="button"
                       onClick={() => {
-                        removeOfflineQueueItem(item.id);
+                        if (item.source === 'sale') removeOfflineQueueItem(item.id);
+                        else removeOfflineMutationItem(item.id);
                         setSelectedQueueItem(null);
                       }}
                       className="min-h-[40px] flex-1 rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 dark:border-rose-900 dark:text-rose-400"
