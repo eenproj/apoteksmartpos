@@ -22,6 +22,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
+import {
+  clearInventorySwrCaches,
+  SW_RUNTIME_CACHE_RULES_SUMMARY,
+} from '../constants/swRuntimeCache';
 import {AnimatedDataSheet} from './AnimatedSheet';
 import {OfflineConflictCompareModal} from './OfflineConflictCompareModal';
 import {
@@ -478,8 +482,13 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
 
   const handleClearApiReadCache = async () => {
     apotekApi.invalidateCache();
+    const removedBuckets = await clearInventorySwrCaches();
     await collectStorageAndSwInfo();
-    showToast('Cache baca memori API disegarkan.');
+    showToast(
+      removedBuckets > 0
+        ? `Cache baca API dan ${removedBuckets} bucket SWR katalog berhasil disegarkan.`
+        : 'Cache baca memori API disegarkan.',
+    );
   };
 
   const handleClearLocalSnapshots = async () => {
@@ -1936,6 +1945,32 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     : 'Belum ada bucket cache statis'}
                 </span>
               </div>
+            </div>
+
+            <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
+              <div className="text-[11px] font-bold tracking-wide text-slate-600 uppercase dark:text-slate-300">
+                Strategi Runtime Katalog (Stale-While-Revalidate)
+              </div>
+              <ul className="mt-2 space-y-2 text-[11px]">
+                {SW_RUNTIME_CACHE_RULES_SUMMARY.map((rule) => (
+                  <li
+                    key={rule.id}
+                    className="rounded-lg border border-slate-100 bg-slate-50 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-800/50"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {rule.label}
+                      </span>
+                      <span className="font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-400">
+                        SWR · {rule.maxAgeMinutes} mnt · maks {rule.maxEntries}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 break-all font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      {rule.cacheName} · {rule.matchHint}
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </div>
 
           </section>

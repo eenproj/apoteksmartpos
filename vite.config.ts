@@ -5,6 +5,17 @@ import path from 'path';
 import {visualizer} from 'rollup-plugin-visualizer';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {
+  CATALOG_JSON_SWR_CACHE,
+  CATALOG_JSON_SWR_MAX_AGE_SECONDS,
+  CATALOG_JSON_SWR_MAX_ENTRIES,
+  INVENTORY_CATALOG_SWR_CACHE,
+  INVENTORY_CATALOG_SWR_MAX_AGE_SECONDS,
+  INVENTORY_CATALOG_SWR_MAX_ENTRIES,
+  INVENTORY_GAS_CATALOG_SWR_CACHE,
+  INVENTORY_GAS_CATALOG_SWR_MAX_AGE_SECONDS,
+  INVENTORY_GAS_CATALOG_SWR_MAX_ENTRIES,
+} from './src/constants/swRuntimeCache';
 
 export default defineConfig(() => {
   const analyzeBundle = process.env.ANALYZE === 'true';
@@ -79,7 +90,104 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2,wasm}'],
           globIgnores: ['**/assets/aistudio/**', '**/gas-modular/**'],
           navigateFallback: 'index.html',
+          cleanupOutdatedCaches: true,
           runtimeCaching: [
+            {
+              // High-frequency REST inventory catalog endpoints (GET only, excludes auth tokens)
+              urlPattern: ({url, request}: {url: URL; request: Request}) => {
+                if (request.method !== 'GET') return false;
+                if (
+                  url.searchParams.has('token') ||
+                  url.searchParams.has('accessToken') ||
+                  url.searchParams.has('refreshToken') ||
+                  Boolean(request.headers.get('authorization'))
+                ) {
+                  return false;
+                }
+                return /\/api\/(inventory|products|catalog|batches|stock|master|kategori|satuan|rak|supplier)(\/|\?|$)/i.test(
+                  url.pathname,
+                );
+              },
+              method: 'GET',
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: INVENTORY_CATALOG_SWR_CACHE,
+                expiration: {
+                  maxEntries: INVENTORY_CATALOG_SWR_MAX_ENTRIES,
+                  maxAgeSeconds: INVENTORY_CATALOG_SWR_MAX_AGE_SECONDS,
+                  purgeOnQuotaError: true,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
+              // Read-only GAS / gateway inventory catalog GET queries (excludes tokenized/auth requests)
+              urlPattern: ({url, request}: {url: URL; request: Request}) => {
+                if (request.method !== 'GET') return false;
+                if (
+                  url.searchParams.has('token') ||
+                  url.searchParams.has('accessToken') ||
+                  url.searchParams.has('refreshToken') ||
+                  Boolean(request.headers.get('authorization'))
+                ) {
+                  return false;
+                }
+                const action = (
+                  url.searchParams.get('action') ||
+                  url.searchParams.get('method') ||
+                  ''
+                ).trim();
+                if (!action) return false;
+                return /^(getInventory|getInventoryPage|getInventoryControlAnalysis|getBootstrapProducts|getBootstrapProductsPage|getBootstrapMaster|getMasterHydrationBundle|getProductSearch|getProductDetail|getProductBatches|getBarcodeProductFast|getStockCard|getStockCardPage|getStockMutationSummary|getStockHistory|getSoldProductIds)$/i.test(
+                  action,
+                );
+              },
+              method: 'GET',
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: INVENTORY_GAS_CATALOG_SWR_CACHE,
+                expiration: {
+                  maxEntries: INVENTORY_GAS_CATALOG_SWR_MAX_ENTRIES,
+                  maxAgeSeconds: INVENTORY_GAS_CATALOG_SWR_MAX_AGE_SECONDS,
+                  purgeOnQuotaError: true,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
+              // Static inventory/master catalog JSON feeds
+              urlPattern: ({url, request}: {url: URL; request: Request}) => {
+                if (request.method !== 'GET') return false;
+                if (
+                  url.searchParams.has('token') ||
+                  url.searchParams.has('accessToken') ||
+                  url.searchParams.has('refreshToken') ||
+                  Boolean(request.headers.get('authorization'))
+                ) {
+                  return false;
+                }
+                return /\/(catalog|inventory|products|master)[^/]*\.json(\?.*)?$/i.test(
+                  `${url.pathname}${url.search}`,
+                );
+              },
+              method: 'GET',
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: CATALOG_JSON_SWR_CACHE,
+                expiration: {
+                  maxEntries: CATALOG_JSON_SWR_MAX_ENTRIES,
+                  maxAgeSeconds: CATALOG_JSON_SWR_MAX_AGE_SECONDS,
+                  purgeOnQuotaError: true,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
             {
               urlPattern: /\/gas-modular\/.*/i,
               handler: 'CacheFirst',

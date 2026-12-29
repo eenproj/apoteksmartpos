@@ -1,14 +1,28 @@
 /* APOTEK · SMART POS Service Worker
- * Strategi Caching: CACHE FIRST untuk aset statis agar shell aplikasi terbuka instan & tetap
- * tersedia saat offline, dengan pembaruan cache otomatis di latar belakang saat online serta
- * fallback ke offline.html untuk permintaan navigasi yang gagal di jaringan.
+ * Strategi Caching:
+ * - Aset statis shell (CSS, JS, Ikon, Manifest, Font lokal): CACHE FIRST agar shell aplikasi
+ *   terbuka instan & tersedia saat offline.
+ * - Endpoint katalog inventori frekuensi tinggi (GET read-only tanpa token/Authorization):
+ *   STALE-WHILE-REVALIDATE (apotek-inventory-catalog-swr-v1) dengan batas jumlah & masa berlaku
+ *   agar daftar produk/stok tampil instan sekaligus diperbarui otomatis di latar belakang.
+ * - Navigasi dokumen: Cache First + background update dengan fallback ke offline.html.
  *
- * Keamanan Data: Permintaan API backend Google Apps Script (/exec, /api, ?token=) dan metode
- * non-GET (POST mutasi/login/transaksi) SELALU dilewatkan langsung ke jaringan (Network-Only)
- * dan tidak pernah disimpan di Cache Storage.
+ * Keamanan Data: Permintaan non-GET (POST mutasi/login/transaksi), permintaan bertoken
+ * (?token=, ?accessToken=, ?refreshToken=, header Authorization), dan endpoint API selain
+ * katalog read-only yang diizinkan SELALU dilewatkan langsung ke jaringan (Network-Only).
  */
-const CACHE_VERSION = 'apotek-static-v1.5.0';
+const CACHE_VERSION = 'apotek-static-v1.6.0';
 const STATIC_CACHE = CACHE_VERSION;
+const INVENTORY_CATALOG_CACHE = 'apotek-inventory-catalog-swr-v1';
+const INVENTORY_CATALOG_MAX_ENTRIES = 60;
+const INVENTORY_CATALOG_MAX_AGE_MS = 15 * 60 * 1000; // 15 menit
+const SW_CACHED_AT_HEADER = 'x-apotek-sw-cached-at';
+
+const INVENTORY_REST_PATH_RE =
+  /\/api\/(inventory|products|catalog|batches|stock|master|kategori|satuan|rak|supplier)(\/|\?|$)/i;
+const INVENTORY_GAS_ACTION_RE =
+  /^(getInventory|getInventoryPage|getInventoryControlAnalysis|getBootstrapProducts|getBootstrapProductsPage|getBootstrapMaster|getMasterHydrationBundle|getProductSearch|getProductDetail|getProductBatches|getBarcodeProductFast|getStockCard|getStockCardPage|getStockMutationSummary|getStockHistory|getSoldProductIds)$/i;
+const CATALOG_JSON_PATH_RE = /\/(catalog|inventory|products|master)[^/]*\.json(\?.*)?$/i;
 
 const STATIC_ASSETS = [
   './',
@@ -24,6 +38,8 @@ const STATIC_ASSETS = [
   './pwa-512x512.png',
   './pwa-maskable-512x512.png'
 ];
+
+const ACTIVE_CACHES = new Set([STATIC_CACHE, INVENTORY_CATALOG_CACHE]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -50,31 +66,134 @@ self.addEventListener('activate', (event) => {
     const keys = await caches.keys();
     await Promise.all(
       keys
-        .filter((key) => key.startsWith('apotek-') && key !== STATIC_CACHE)
+        .filter((key) => key.startsWith('apotek-') && !ACTIVE_CACHES.has(key))
         .map((key) => caches.delete(key))
     );
     await self.clients.claim();
   })());
 });
 
-function isBypassRequest(request, url) {
-  if (request.method !== 'GET') return true;
-  if (url.origin !== self.location.origin) return true;
+function hasSensitiveAuth(request, url) {
   if (
-    url.pathname.endsWith('/api') ||
-    url.pathname.endsWith('/exec') ||
-    url.searchParams.has('token')
+    url.searchParams.has('token') ||
+    url.searchParams.has('accessToken') ||
+    url.searchParams.has('refreshToken')
   ) {
     return true;
   }
+  if (request.headers && request.headers.get('authorization')) {
+    return true;
+  }
   return false;
+}
+
+function isInventoryCatalogRequest(request, url) {
+  if (request.method !== 'GET') return false;
+  if (url.origin !== self.location.origin) return false;
+  if (hasSensitiveAuth(request, url)) return false;
+
+  if (INVENTORY_REST_PATH_RE.test(url.pathname)) {
+    return true;
+  }
+  if (CATALOG_JSON_PATH_RE.test(url.pathname + url.search)) {
+    return true;
+  }
+  const action = (url.searchParams.get('action') || url.searchParams.get('method') || '').trim();
+  if (action && INVENTORY_GAS_ACTION_RE.test(action)) {
+    return true;
+  }
+  return false;
+}
+
+function isBypassRequest(request, url) {
+  if (request.method !== 'GET') return true;
+  if (url.origin !== self.location.origin) return true;
+  if (hasSensitiveAuth(request, url)) return true;
+  if (url.pathname.endsWith('/api') || url.pathname.endsWith('/exec')) {
+    return true;
+  }
+  return false;
+}
+
+function isCatalogResponseFresh(cachedResponse) {
+  if (!cachedResponse) return false;
+  const cachedAtRaw = cachedResponse.headers.get(SW_CACHED_AT_HEADER);
+  if (!cachedAtRaw) return true;
+  const cachedAt = Number(cachedAtRaw);
+  if (!Number.isFinite(cachedAt) || cachedAt <= 0) return true;
+  return Date.now() - cachedAt <= INVENTORY_CATALOG_MAX_AGE_MS;
+}
+
+async function stampResponseForCache(response) {
+  try {
+    const headers = new Headers(response.headers);
+    headers.set(SW_CACHED_AT_HEADER, String(Date.now()));
+    const body = await response.clone().arrayBuffer();
+    return new Response(body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  } catch (_) {
+    return response.clone();
+  }
+}
+
+async function trimCatalogCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= INVENTORY_CATALOG_MAX_ENTRIES) return;
+    const overflow = keys.length - INVENTORY_CATALOG_MAX_ENTRIES;
+    for (let i = 0; i < overflow; i += 1) {
+      await cache.delete(keys[i]);
+    }
+  } catch (_) {
+    // Abaikan kegagalan pembersihan cache opsional
+  }
+}
+
+async function staleWhileRevalidateCatalog(event, request) {
+  const cache = await caches.open(INVENTORY_CATALOG_CACHE);
+  const cached = await cache.match(request);
+
+  const networkPromise = fetch(request)
+    .then(async (networkRes) => {
+      if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+        const stamped = await stampResponseForCache(networkRes);
+        await cache.put(request, stamped);
+        await trimCatalogCache(cache);
+      }
+      return networkRes;
+    })
+    .catch(() => null);
+
+  if (cached && isCatalogResponseFresh(cached)) {
+    event.waitUntil(networkPromise);
+    return cached;
+  }
+
+  const fresh = await networkPromise;
+  if (fresh) {
+    return fresh;
+  }
+  if (cached) {
+    // Fallback ke salinan cache terakhir saat jaringan mati / lemah
+    return cached;
+  }
+  return Response.error();
 }
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Bypass API / cross-origin / mutasi non-GET
+  // Katalog inventori frekuensi tinggi: Strategi STALE-WHILE-REVALIDATE (aman, read-only, tanpa token)
+  if (isInventoryCatalogRequest(request, url)) {
+    event.respondWith(staleWhileRevalidateCatalog(event, request));
+    return;
+  }
+
+  // Bypass API / cross-origin / bertoken / mutasi non-GET
   if (isBypassRequest(request, url)) return;
 
   // Navigasi dokumen: Cache First dengan fallback offline.html & update background
