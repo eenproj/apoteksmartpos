@@ -644,35 +644,62 @@ const StockAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({ale
             Tidak ada peringatan stok minimal.
           </div>
         ) : (
-          visibleRows.map((row, idx) => (
-            <div
-              key={`m-sa-${row.KodeProduk || row.NamaProduk}-${idx}`}
-              onClick={() => setSelectedRow(row)}
-              className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/40 px-3 py-2.5 text-xs active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-semibold text-slate-900 dark:text-slate-100">
-                  {row.NamaProduk}
+          visibleRows.map((row, idx) => {
+            const statusUpper = String(row.StatusStok || 'MENIPIS').toUpperCase();
+            const isCritical =
+              Number(row.Stok ?? 0) <= 0 ||
+              statusUpper.includes('HABIS') ||
+              statusUpper.includes('KRITIS') ||
+              statusUpper.includes('NEGATIF');
+            return (
+              <div
+                key={`m-sa-${row.KodeProduk || row.NamaProduk}-${idx}`}
+                onClick={() => setSelectedRow(row)}
+                className={`flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-slate-200 border-l-4 px-3 py-3 text-xs transition active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/40 ${
+                  isCritical
+                    ? 'border-l-rose-600 bg-rose-50/40 dark:border-l-rose-500 dark:bg-rose-950/20'
+                    : 'border-l-amber-500 bg-amber-50/35 dark:border-l-amber-400 dark:bg-amber-950/15'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 text-[13px] font-bold leading-snug text-slate-900 dark:text-slate-100">
+                      {row.NamaProduk}
+                    </div>
+                    <span
+                      className={`shrink-0 text-[10px] font-extrabold uppercase tracking-wide ${
+                        isCritical
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {row.StatusStok || 'MENIPIS'}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                    <span>
+                      Stok <strong className="text-slate-900 dark:text-white">{row.Stok ?? 0}</strong> / min {row.StokMinimal ?? 0} {row.Satuan || ''}
+                    </span>
+                    {row.Lokasi && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-sans text-slate-500 dark:text-slate-400">
+                          {row.Lokasi}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                  <span>
-                    Stok: {row.Stok ?? 0} {row.Satuan || ''}
-                  </span>
-                  <span>·</span>
-                  <span className="font-sans font-semibold text-rose-600 dark:text-rose-400">
-                    {row.StatusStok || 'MENIPIS'}
-                  </span>
-                </div>
+                <TableRowActionButton
+                  label={`Detail stok ${row.NamaProduk}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedRow(row);
+                  }}
+                />
               </div>
-              <TableRowActionButton
-                label={`Detail stok ${row.NamaProduk}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedRow(row);
-                }}
-              />
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -830,33 +857,65 @@ const ExpiryAlertsCard: React.FC<{alerts: NotificationItem[]}> = React.memo(({al
             Tidak ada batch mendekati kedaluwarsa.
           </div>
         ) : (
-          visibleRows.map((row, idx) => (
-            <div
-              key={`m-ea-${row.NoBatch || row.NamaProduk}-${idx}`}
-              onClick={() => setSelectedRow(row)}
-              className="flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/40 px-3 py-2.5 text-xs active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-semibold text-slate-900 dark:text-slate-100">
-                  {row.NamaProduk}
+          visibleRows.map((row, idx) => {
+            const daysLeft =
+              typeof row.HariTersisa === 'number' ? row.HariTersisa : null;
+            const isUrgent = daysLeft !== null ? daysLeft <= 30 : true;
+            return (
+              <div
+                key={`m-ea-${row.NoBatch || row.NamaProduk}-${idx}`}
+                onClick={() => setSelectedRow(row)}
+                className={`flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-slate-200 border-l-4 px-3 py-3 text-xs transition active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/40 ${
+                  isUrgent
+                    ? 'border-l-rose-600 bg-rose-50/40 dark:border-l-rose-500 dark:bg-rose-950/20'
+                    : 'border-l-amber-500 bg-amber-50/35 dark:border-l-amber-400 dark:bg-amber-950/15'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 text-[13px] font-bold leading-snug text-slate-900 dark:text-slate-100">
+                      {row.NamaProduk}
+                    </div>
+                    <span
+                      className={`shrink-0 font-mono text-[10px] font-extrabold tabular-nums ${
+                        isUrgent
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {daysLeft !== null
+                        ? daysLeft <= 0
+                          ? 'ED'
+                          : `${daysLeft}h lagi`
+                        : row.Expired || '-'}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-300">
+                    <span>Batch {row.NoBatch || '-'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Qty {row.Qty ?? 0}</span>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={`font-semibold ${
+                        isUrgent
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      Exp {row.Expired || '-'}
+                    </span>
+                  </div>
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                  <span>Qty: {row.Qty ?? 0}</span>
-                  <span>·</span>
-                  <span className="font-semibold text-rose-600 dark:text-rose-400">
-                    Exp {row.Expired || '-'}
-                  </span>
-                </div>
+                <TableRowActionButton
+                  label={`Detail batch ${row.NoBatch || row.NamaProduk}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedRow(row);
+                  }}
+                />
               </div>
-              <TableRowActionButton
-                label={`Detail batch ${row.NoBatch || row.NamaProduk}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedRow(row);
-                }}
-              />
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 

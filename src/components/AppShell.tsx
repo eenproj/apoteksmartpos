@@ -249,6 +249,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'expired' | 'expiring' | 'lowStock'>('all');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [oldPwd, setOldPwd] = useState('');
@@ -692,87 +693,229 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                 </button>
 
                 {notifOpen && (
-                  <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-2.5 dark:border-slate-800">
-                      <span className="text-sm font-bold text-slate-900 dark:text-white">
-                        Peringatan Persediaan ({alertCount})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotifOpen(false);
-                          openStockWithPreset({expiry: 'all', status: 'all'});
-                        }}
-                        className="text-xs font-semibold text-cyan-700 hover:underline dark:text-cyan-400"
-                      >
-                        Lihat Semua
-                      </button>
-                    </div>
-                    <div className="mt-2.5 max-h-72 space-y-2 overflow-y-auto">
-                      {alertCount === 0 ? (
-                        <p className="py-4 text-center text-xs text-slate-500">
-                          Semua stok dan masa kedaluwarsa dalam kondisi aman.
-                        </p>
-                      ) : (
-                        <>
-                          {notifications.expired.slice(0, 4).map((item, idx) => (
-                            <button
-                              key={`exp-${idx}`}
-                              type="button"
-                              onClick={() => {
-                                setNotifOpen(false);
-                                openStockWithPreset({expiry: 'expired', search: item.NamaProduk});
-                              }}
-                              className="w-full rounded-xl border border-rose-200 bg-rose-50/70 p-2.5 text-left text-xs transition hover:bg-rose-50 dark:border-rose-900/60 dark:bg-rose-950/30"
-                            >
-                              <div className="font-bold text-rose-800 dark:text-rose-300">
-                                Kedaluwarsa · {item.NamaProduk}
-                              </div>
-                              <div className="mt-0.5 text-rose-700/80 dark:text-rose-400">
-                                Batch {item.NoBatch || '-'} · Exp {item.Expired || '-'}
-                              </div>
-                            </button>
-                          ))}
-                          {notifications.expiring.slice(0, 4).map((item, idx) => (
-                            <button
-                              key={`near-${idx}`}
-                              type="button"
-                              onClick={() => {
-                                setNotifOpen(false);
-                                openStockWithPreset({expiry: '90d', search: item.NamaProduk});
-                              }}
-                              className="w-full rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-left text-xs transition hover:bg-amber-50 dark:border-amber-900/60 dark:bg-amber-950/30"
-                            >
-                              <div className="font-bold text-amber-800 dark:text-amber-300">
-                                Dekat Kedaluwarsa · {item.NamaProduk}
-                              </div>
-                              <div className="mt-0.5 text-amber-700/80 dark:text-amber-400">
-                                {item.HariTersisa ?? '?'} hari lagi · Batch {item.NoBatch || '-'}
-                              </div>
-                            </button>
-                          ))}
-                          {notifications.lowStock.slice(0, 4).map((item, idx) => (
-                            <button
-                              key={`low-${idx}`}
-                              type="button"
-                              onClick={() => {
-                                setNotifOpen(false);
-                                openStockWithPreset({lowStock: true, search: item.NamaProduk});
-                              }}
-                              className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-left text-xs transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/60"
-                            >
-                              <div className="font-bold text-slate-900 dark:text-slate-100">
-                                Stok Menipis · {item.NamaProduk}
-                              </div>
-                              <div className="mt-0.5 text-slate-600 dark:text-slate-400">
-                                Sisa {item.Stok ?? 0} {item.Satuan || 'unit'} (min {item.StokMinimal ?? 0})
-                              </div>
-                            </button>
-                          ))}
-                        </>
+                  <>
+                    {/* Mobile dimmed backdrop */}
+                    <button
+                      type="button"
+                      aria-label="Tutup peringatan persediaan"
+                      onClick={() => setNotifOpen(false)}
+                      className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-[1px] sm:hidden"
+                    />
+                    <div
+                      role="dialog"
+                      aria-label="Peringatan Persediaan"
+                      className="fixed inset-x-0 bottom-0 z-50 flex max-h-[84dvh] flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:bottom-auto sm:mt-2 sm:max-h-[75vh] sm:w-[25rem] sm:rounded-2xl sm:pb-0 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      {/* Drag handle (mobile) */}
+                      <div className="mx-auto mt-2.5 h-1.5 w-11 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
+
+                      {/* Header */}
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 dark:border-slate-800">
+                        <div className="min-w-0">
+                          <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                            Peringatan Persediaan ({alertCount})
+                          </h2>
+                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {notifications.expired.length} kedaluwarsa · {notifications.expiring.length} dekat ED · {notifications.lowStock.length} menipis
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setNotifOpen(false)}
+                          aria-label="Tutup panel peringatan"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      {/* Category filter tabs */}
+                      {alertCount > 0 && (
+                        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-100 px-4 py-2.5 dark:border-slate-800">
+                          {(
+                            [
+                              {id: 'all', label: 'Semua', count: alertCount},
+                              {id: 'expired', label: 'Kedaluwarsa', count: notifications.expired.length},
+                              {id: 'expiring', label: 'Dekat ED', count: notifications.expiring.length},
+                              {id: 'lowStock', label: 'Menipis', count: notifications.lowStock.length},
+                            ] as const
+                          ).map((tab) => {
+                            const active = notifFilter === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setNotifFilter(tab.id)}
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition sm:py-1 ${
+                                  active
+                                    ? 'border-cyan-700 bg-cyan-700 text-white dark:border-cyan-500 dark:bg-cyan-600'
+                                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                                }`}
+                              >
+                                <span>{tab.label}</span>
+                                <span
+                                  className={`font-mono text-[10px] tabular-nums ${
+                                    active ? 'text-cyan-100' : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {tab.count}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
+
+                      {/* Scrollable alerts list */}
+                      <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3">
+                        {alertCount === 0 ? (
+                          <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                            Semua stok dan masa kedaluwarsa dalam kondisi aman.
+                          </p>
+                        ) : (
+                          <>
+                            {(notifFilter === 'all' || notifFilter === 'expired') &&
+                              notifications.expired
+                                .slice(0, notifFilter === 'expired' ? 25 : 6)
+                                .map((item, idx) => (
+                                  <button
+                                    key={`exp-${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setNotifOpen(false);
+                                      openStockWithPreset({expiry: 'expired', search: item.NamaProduk});
+                                    }}
+                                    className="w-full rounded-xl border border-rose-200 border-l-4 border-l-rose-600 bg-rose-50/80 p-3 text-left transition active:scale-[0.99] hover:bg-rose-50 dark:border-rose-900/60 dark:border-l-rose-500 dark:bg-rose-950/35"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0 text-[13px] font-bold leading-snug text-rose-900 sm:text-xs dark:text-rose-200">
+                                        {item.NamaProduk}
+                                      </div>
+                                      <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-wide text-rose-700 dark:text-rose-300">
+                                        ED
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-rose-800/90 tabular-nums dark:text-rose-300">
+                                      <span>Batch {item.NoBatch || '-'}</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>Exp {item.Expired || '-'}</span>
+                                      {item.Lokasi && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="font-sans">{item.Lokasi}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </button>
+                                ))}
+                            {(notifFilter === 'all' || notifFilter === 'expiring') &&
+                              notifications.expiring
+                                .slice(0, notifFilter === 'expiring' ? 25 : 6)
+                                .map((item, idx) => (
+                                  <button
+                                    key={`near-${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setNotifOpen(false);
+                                      openStockWithPreset({expiry: '90d', search: item.NamaProduk});
+                                    }}
+                                    className="w-full rounded-xl border border-amber-200 border-l-4 border-l-amber-500 bg-amber-50/80 p-3 text-left transition active:scale-[0.99] hover:bg-amber-50 dark:border-amber-900/60 dark:border-l-amber-400 dark:bg-amber-950/35"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0 text-[13px] font-bold leading-snug text-amber-950 sm:text-xs dark:text-amber-200">
+                                        {item.NamaProduk}
+                                      </div>
+                                      <span className="shrink-0 font-mono text-[10px] font-extrabold text-amber-800 tabular-nums dark:text-amber-300">
+                                        {item.HariTersisa ?? '?'}h lagi
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-amber-900/85 tabular-nums dark:text-amber-300">
+                                      <span>Batch {item.NoBatch || '-'}</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>Exp {item.Expired || '-'}</span>
+                                      {item.Lokasi && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="font-sans">{item.Lokasi}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </button>
+                                ))}
+                            {(notifFilter === 'all' || notifFilter === 'lowStock') &&
+                              notifications.lowStock
+                                .slice(0, notifFilter === 'lowStock' ? 25 : 6)
+                                .map((item, idx) => (
+                                  <button
+                                    key={`low-${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setNotifOpen(false);
+                                      openStockWithPreset({lowStock: true, search: item.NamaProduk});
+                                    }}
+                                    className="w-full rounded-xl border border-slate-200 border-l-4 border-l-cyan-600 bg-slate-50 p-3 text-left transition active:scale-[0.99] hover:bg-slate-100 dark:border-slate-800 dark:border-l-cyan-500 dark:bg-slate-800/70"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0 text-[13px] font-bold leading-snug text-slate-900 sm:text-xs dark:text-slate-100">
+                                        {item.NamaProduk}
+                                      </div>
+                                      <span className="shrink-0 text-[10px] font-extrabold uppercase tracking-wide text-rose-600 dark:text-rose-400">
+                                        {item.StatusStok || 'MENIPIS'}
+                                      </span>
+                                    </div>
+                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-600 tabular-nums dark:text-slate-300">
+                                      <span>
+                                        Sisa <strong className="text-slate-900 dark:text-white">{item.Stok ?? 0}</strong> / min {item.StokMinimal ?? 0} {item.Satuan || 'unit'}
+                                      </span>
+                                      {item.Lokasi && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="font-sans">{item.Lokasi}</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </button>
+                                ))}
+                            {((notifFilter === 'expired' && notifications.expired.length === 0) ||
+                              (notifFilter === 'expiring' && notifications.expiring.length === 0) ||
+                              (notifFilter === 'lowStock' && notifications.lowStock.length === 0)) && (
+                              <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                                Tidak ada peringatan pada kategori ini.
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      {/* Footer CTA */}
+                      <div className="border-t border-slate-100 px-4 py-3 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotifOpen(false);
+                            if (notifFilter === 'expired') {
+                              openStockWithPreset({expiry: 'expired'});
+                            } else if (notifFilter === 'expiring') {
+                              openStockWithPreset({expiry: '90d'});
+                            } else if (notifFilter === 'lowStock') {
+                              openStockWithPreset({lowStock: true});
+                            } else {
+                              openStockWithPreset({expiry: 'all', status: 'all'});
+                            }
+                          }}
+                          className="min-h-[42px] w-full rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-cyan-800 sm:min-h-[36px]"
+                        >
+                          {notifFilter === 'expired'
+                            ? 'Lihat Semua Batch Kedaluwarsa'
+                            : notifFilter === 'expiring'
+                              ? 'Lihat Semua Batch Dekat ED'
+                              : notifFilter === 'lowStock'
+                                ? 'Lihat Semua Stok Menipis'
+                                : 'Buka Semua Peringatan Persediaan'}
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  </>
                 )}
               </div>
 

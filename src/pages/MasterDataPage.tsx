@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import type {LabelPrintSeed} from '../components/BatchLabelPrintModal';
 import {AnimatedDataSheet, AnimatedSheet} from '../components/AnimatedSheet';
+import {TableRowActionButton, TableRowActionSheet} from '../components/TableRowActionSheet';
 
 const BatchLabelPrintModal = lazy(() =>
   import('../components/BatchLabelPrintModal').then((m) => ({default: m.BatchLabelPrintModal})),
@@ -329,6 +330,8 @@ export const MasterDataPage: React.FC<{
   const [supPurchaseRows, setSupPurchaseRows] = useState<Array<Record<string, unknown>>>([]);
   const [supDetailLoading, setSupDetailLoading] = useState(false);
   const [supDetailError, setSupDetailError] = useState('');
+  const [actionProduct, setActionProduct] = useState<Product | null>(null);
+  const [actionSupplier, setActionSupplier] = useState<Supplier | null>(null);
 
   // Users + RBAC + Non-owner License state
   const [users, setUsers] = useState<ManagedUser[]>([]);
@@ -1420,10 +1423,13 @@ export const MasterDataPage: React.FC<{
               products.map((p) => {
                 const active = String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF';
                 const isSelected = Boolean(selectedProducts[String(p.ID)]);
+                const unitLabel = unitMap[String(p.SatuanID)] || p.Satuan || '-';
+                const catLabel = p.KategoriNama || catMap[String(p.KategoriID)] || '-';
                 return (
                   <div
                     key={String(p.ID)}
-                    className={`rounded-xl border p-3 text-xs transition ${
+                    onClick={() => setActionProduct(p)}
+                    className={`cursor-pointer rounded-xl border p-3 text-xs transition active:bg-slate-50 dark:active:bg-slate-800/60 ${
                       isSelected
                         ? 'border-cyan-500 bg-cyan-50/40 dark:border-cyan-700 dark:bg-cyan-950/20'
                         : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
@@ -1434,6 +1440,7 @@ export const MasterDataPage: React.FC<{
                         type="checkbox"
                         aria-label={`Pilih ${p.NamaProduk}`}
                         checked={isSelected}
+                        onClick={(e) => e.stopPropagation()}
                         onChange={(e) => {
                           const checked = e.target.checked;
                           const key = String(p.ID);
@@ -1448,12 +1455,14 @@ export const MasterDataPage: React.FC<{
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 font-bold text-slate-900 break-words dark:text-slate-100">
+                          <div className="min-w-0 text-[13px] font-bold leading-snug text-slate-900 break-words dark:text-slate-100">
                             {p.NamaProduk}
                           </div>
                           <span
-                            className={`shrink-0 text-[10px] font-bold ${
-                              active ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                            className={`shrink-0 text-[10px] font-extrabold uppercase tracking-wide ${
+                              active
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
                             }`}
                           >
                             {active ? 'AKTIF' : 'NONAKTIF'}
@@ -1463,70 +1472,27 @@ export const MasterDataPage: React.FC<{
                           <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
                             {p.KodeProduk}
                           </span>
-                          {p.Barcode && <span className="font-mono">· {p.Barcode}</span>}
-                          <span>· {p.JenisObat || 'Bebas'}</span>
-                          <span>· {unitMap[String(p.SatuanID)] || '-'}</span>
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          {p.KategoriNama || catMap[String(p.KategoriID)] || '-'} ·{' '}
-                          {p.RakNama || rackMap[String(p.RakID)] || '-'}
+                          <span aria-hidden="true">·</span>
+                          <span>{unitLabel}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{catLabel}</span>
                         </div>
                         <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
                           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums">
-                            <span className="text-slate-500 dark:text-slate-400">
-                              Beli{' '}
-                              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                                {formatRupiah(p.HargaBeli)}
-                              </span>
+                            <span className="font-bold text-cyan-700 dark:text-cyan-400">
+                              {formatRupiah(p.HargaJual)}
                             </span>
-                            <span className="text-slate-500 dark:text-slate-400">
-                              Jual{' '}
-                              <span className="font-bold text-cyan-700 dark:text-cyan-400">
-                                {formatRupiah(p.HargaJual)}
-                              </span>
+                            <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                              Beli {formatRupiah(p.HargaBeli)}
                             </span>
                           </div>
-                          <div className="inline-flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={loadingLabelForProdId === String(p.ID)}
-                              onClick={() => void openProductLabelPrint(p)}
-                              title="Cetak Label QR Code & Barcode FEFO"
-                              aria-label={`Label ${p.NamaProduk}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-cyan-700 hover:bg-cyan-50 disabled:opacity-50 dark:border-slate-700 dark:text-cyan-400"
-                            >
-                              {loadingLabelForProdId === String(p.ID) ? (
-                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <QrCode className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setProdModal({
-                                  ...p,
-                                  AlasanPerubahan: '',
-                                  _origHargaBeli: Number(p.HargaBeli || 0),
-                                  _origHargaJual: Number(p.HargaJual || 0),
-                                })
-                              }
-                              title="Edit produk"
-                              aria-label={`Edit ${p.NamaProduk}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void toggleProductStatus(p)}
-                              title="Ubah status aktif produk"
-                              aria-label={`Ubah status ${p.NamaProduk}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
-                            >
-                              <Power className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          <TableRowActionButton
+                            label={`Detail & aksi ${p.NamaProduk}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActionProduct(p);
+                            }}
+                          />
                         </div>
                       </div>
                     </div>
@@ -1729,6 +1695,118 @@ export const MasterDataPage: React.FC<{
             </div>
           </div>
         </section>
+
+        <TableRowActionSheet
+          data={actionProduct}
+          onClose={() => setActionProduct(null)}
+          eyebrow="Detail Master Produk"
+          title={(p) => p.NamaProduk}
+          subtitle={(p) => `Kode: ${p.KodeProduk} · Barcode: ${p.Barcode || '-'}`}
+          metrics={(p) => {
+            const active = String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF';
+            const unitLabel = unitMap[String(p.SatuanID)] || p.Satuan || '-';
+            const beli = Number(p.HargaBeli || 0);
+            const jual = Number(p.HargaJual || 0);
+            const margin = jual - beli;
+            const marginPct = beli > 0 ? Math.round((margin / beli) * 100) : 0;
+            return [
+              {
+                label: 'Status',
+                value: active ? 'AKTIF' : 'NONAKTIF',
+                toneClass: active
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400',
+              },
+              {
+                label: 'Jenis / Satuan',
+                value: `${p.JenisObat || 'Bebas'} · ${unitLabel}`,
+                align: 'right',
+              },
+              {
+                label: 'Kategori',
+                value: p.KategoriNama || catMap[String(p.KategoriID)] || '-',
+              },
+              {
+                label: 'Rak / Lokasi',
+                value: p.RakNama || rackMap[String(p.RakID)] || '-',
+                align: 'right',
+              },
+              {
+                label: 'Harga Beli',
+                value: formatRupiah(beli),
+                mono: true,
+              },
+              {
+                label: 'Harga Jual',
+                value: formatRupiah(jual),
+                align: 'right',
+                mono: true,
+                toneClass: 'text-cyan-700 dark:text-cyan-400',
+              },
+              {
+                label: 'Margin Estimasi',
+                value: `${formatRupiah(margin)}${beli > 0 ? ` (${marginPct}%)` : ''}`,
+                mono: true,
+                toneClass:
+                  margin < 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-emerald-700 dark:text-emerald-400',
+              },
+              {
+                label: 'Stok Minimal',
+                value: `${p.StokMinimal ?? 0} ${unitLabel}`,
+                align: 'right',
+                mono: true,
+              },
+            ];
+          }}
+          actions={(p) => {
+            const active = String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF';
+            const busyLabel = loadingLabelForProdId === String(p.ID);
+            return [
+              {
+                key: 'edit-prod',
+                label: 'Edit Produk',
+                icon: <Edit3 className="h-4 w-4" />,
+                variant: 'primary',
+                onClick: () => {
+                  setActionProduct(null);
+                  setProdModal({
+                    ...p,
+                    AlasanPerubahan: '',
+                    _origHargaBeli: Number(p.HargaBeli || 0),
+                    _origHargaJual: Number(p.HargaJual || 0),
+                  });
+                },
+              },
+              {
+                key: 'print-label',
+                label: busyLabel ? 'Memuat Label...' : 'Cetak Label QR / FEFO',
+                icon: busyLabel ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                ) : (
+                  <QrCode className="h-4 w-4" />
+                ),
+                variant: 'secondary',
+                disabled: busyLabel,
+                onClick: () => {
+                  setActionProduct(null);
+                  void openProductLabelPrint(p);
+                },
+              },
+              {
+                key: 'toggle-status',
+                label: active ? 'Nonaktifkan Produk' : 'Aktifkan Produk',
+                icon: <Power className="h-4 w-4" />,
+                variant: active ? 'danger' : 'secondary',
+                onClick: () => {
+                  setActionProduct(null);
+                  void toggleProductStatus(p);
+                },
+              },
+            ];
+          }}
+        />
 
         <AnimatedDataSheet data={prodModal}>
           {(prodModal, anim) => (
@@ -3211,7 +3289,7 @@ export const MasterDataPage: React.FC<{
         </div>
 
         {/* Mobile & Tablet Card View (< lg) */}
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:hidden">
+        <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:mt-4 sm:grid-cols-2 sm:gap-3 lg:hidden">
           {suppliers.length === 0 ? (
             <div className="col-span-full rounded-xl border border-slate-200 py-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
               Tidak ada data supplier yang cocok.
@@ -3219,36 +3297,59 @@ export const MasterDataPage: React.FC<{
           ) : (
             suppliers.map((s) => {
               const isInactive = String(s.Status || 'AKTIF').toUpperCase() === 'NONAKTIF';
+              const contactLine = [s.Kontak, s.Telepon].filter(Boolean).join(' · ') || 'Belum ada kontak';
               return (
                 <div
                   key={String(s.ID)}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-slate-900"
+                  onClick={() => setActionSupplier(s)}
+                  className="flex cursor-pointer flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 text-xs transition active:bg-slate-50 sm:p-4 dark:border-slate-800 dark:bg-slate-900 dark:active:bg-slate-800/60"
                 >
                   <div>
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">
-                      {s.Nama}
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      <span className="font-mono">{s.IDSupplier || s.ID}</span>
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={`font-semibold ${
-                          isInactive
-                            ? 'text-rose-600 dark:text-rose-400'
-                            : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
-                      >
-                        {s.Status || 'AKTIF'}
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-bold leading-snug text-slate-900 sm:text-sm dark:text-white">
+                          {s.Nama}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                            {s.IDSupplier || s.ID}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={`font-extrabold uppercase tracking-wide text-[10px] ${
+                              isInactive
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {s.Status || 'AKTIF'}
+                          </span>
+                        </div>
+                      </div>
+                      {/* Compact action button for smartphone */}
+                      <TableRowActionButton
+                        label={`Detail & aksi ${s.Nama}`}
+                        className="sm:hidden"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActionSupplier(s);
+                        }}
+                      />
                     </div>
 
-                    <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                    {/* Compact contact line on smartphone */}
+                    <div className="mt-2 truncate text-[11px] text-slate-600 sm:hidden dark:text-slate-300">
+                      {contactLine}
+                    </div>
+
+                    {/* Expanded metadata on tablet (>= sm) */}
+                    <div className="mt-3 hidden space-y-1.5 border-t border-slate-100 pt-3 text-xs sm:block dark:border-slate-800">
                       <div className="flex items-start justify-between gap-2">
                         <span className="shrink-0 text-slate-500 dark:text-slate-400">
                           Kontak / Telp
                         </span>
                         <span className="text-right font-medium text-slate-800 dark:text-slate-200">
-                          {[s.Kontak, s.Telepon].filter(Boolean).join(' · ') || '-'}
+                          {contactLine}
                         </span>
                       </div>
                       {s.Email && (
@@ -3272,10 +3373,14 @@ export const MasterDataPage: React.FC<{
                     </div>
                   </div>
 
-                  <div className="mt-3.5 flex items-center justify-end gap-1.5 border-t border-slate-100 pt-3 dark:border-slate-800">
+                  {/* Tablet inline action row (>= sm) */}
+                  <div className="mt-3.5 hidden items-center justify-end gap-1.5 border-t border-slate-100 pt-3 sm:flex dark:border-slate-800">
                     <button
                       type="button"
-                      onClick={() => openSupplierDetail(s)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openSupplierDetail(s);
+                      }}
                       title="Detail Produk & Total Pembelian"
                       aria-label={`Detail ${s.Nama}`}
                       className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-cyan-200 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-cyan-700 transition-colors hover:bg-cyan-50 dark:border-cyan-800 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
@@ -3285,7 +3390,10 @@ export const MasterDataPage: React.FC<{
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSupModal({...s})}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSupModal({...s});
+                      }}
                       title="Edit Supplier"
                       aria-label={`Edit ${s.Nama}`}
                       className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -3295,7 +3403,10 @@ export const MasterDataPage: React.FC<{
                     </button>
                     <button
                       type="button"
-                      onClick={() => void toggleSimpleStatus('supplier', s.ID, s.Nama, s.Status)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleSimpleStatus('supplier', s.ID, s.Nama, s.Status);
+                      }}
                       title={s.Status === 'NONAKTIF' ? 'Aktifkan Supplier' : 'Nonaktifkan Supplier'}
                       aria-label={`Ubah status ${s.Nama}`}
                       className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -3377,6 +3488,86 @@ export const MasterDataPage: React.FC<{
             </tbody>
           </table>
         </div>
+
+        <TableRowActionSheet
+          data={actionSupplier}
+          onClose={() => setActionSupplier(null)}
+          eyebrow="Detail Supplier"
+          title={(s) => s.Nama}
+          subtitle={(s) => `Kode: ${s.IDSupplier || s.ID}`}
+          metrics={(s) => {
+            const isInactive = String(s.Status || 'AKTIF').toUpperCase() === 'NONAKTIF';
+            return [
+              {
+                label: 'Status',
+                value: s.Status || 'AKTIF',
+                toneClass: isInactive
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-emerald-700 dark:text-emerald-400',
+              },
+              {
+                label: 'Kontak Person',
+                value: s.Kontak || '-',
+                align: 'right',
+              },
+              {
+                label: 'Telepon',
+                value: s.Telepon || '-',
+                mono: true,
+              },
+              {
+                label: 'Email',
+                value: s.Email ? <span className="break-all">{s.Email}</span> : '-',
+                align: 'right',
+              },
+            ];
+          }}
+          note={(s) =>
+            s.Alamat ? (
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Alamat
+                </div>
+                <div className="mt-0.5 text-slate-700 dark:text-slate-300">{s.Alamat}</div>
+              </div>
+            ) : null
+          }
+          actions={(s) => {
+            const isInactive = String(s.Status || 'AKTIF').toUpperCase() === 'NONAKTIF';
+            return [
+              {
+                key: 'detail-sup',
+                label: 'Produk & Riwayat Pembelian',
+                icon: <Eye className="h-4 w-4" />,
+                variant: 'primary',
+                onClick: () => {
+                  setActionSupplier(null);
+                  openSupplierDetail(s);
+                },
+              },
+              {
+                key: 'edit-sup',
+                label: 'Edit Supplier',
+                icon: <Edit3 className="h-4 w-4" />,
+                variant: 'secondary',
+                onClick: () => {
+                  setActionSupplier(null);
+                  setSupModal({...s});
+                },
+              },
+              {
+                key: 'toggle-sup',
+                label: isInactive ? 'Aktifkan Supplier' : 'Nonaktifkan Supplier',
+                icon: <Power className="h-4 w-4" />,
+                variant: isInactive ? 'secondary' : 'danger',
+                onClick: () => {
+                  setActionSupplier(null);
+                  void toggleSimpleStatus('supplier', s.ID, s.Nama, s.Status);
+                },
+              },
+            ];
+          }}
+        />
 
         <AnimatedDataSheet data={supModal}>
           {(supModal, anim) => (
