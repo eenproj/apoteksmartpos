@@ -8,15 +8,24 @@ import {
   saveReadSnapshot,
 } from '../src/services/readSnapshotCache';
 import {
+  buildMergedPayload,
+  buildQueueItemSummary,
   classifySyncError,
   createOfflineIdempotencyKey,
+  DEFAULT_OFFLINE_RETRY_POLICY,
   detectLocalQueueConflicts,
+  diffQueuePayloads,
+  formatDurationCompactId,
   getAutoRetryDelayMs,
   isItemEligibleForAutoSync,
   isQueueItemForCurrentTenant,
   isSafeNetworkOfflineError,
+  loadRetryPolicy,
   normalizeLoadedOfflineMutations,
+  normalizeRetryPolicy,
   patchOfflineMutationItem,
+  previewRetrySchedule,
+  saveRetryPolicy,
   upsertOfflineMutationItem,
 } from '../src/services/offlineQueue';
 import type {OfflineMutationQueueItem, UserSession} from '../src/types/apotek';
@@ -294,4 +303,82 @@ describe('offlineQueue extended mutations', () => {
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0].keys).toEqual(['mut:PB1', 'mut:PB2']);
   });
+
+  it('normalizes, persists, and computes custom exponential backoff retry policies', () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+
+    expect(loadRetryPolicy()).toEqual(DEFAULT_OFFLINE_RETRY_POLICY);
+
+    const clamped = normalizeRetryPolicy({
+      baseDelayMs: 100,
+      backoffMultiplier: 99,
+      maxDelayMs: 200,
+      jitterRatio: 0.9,
+      maxAutoRetries: 50,
+      autoRetryEnabled: false,
+    });
+    expect(clamped).toEqual({
+      baseDelayMs: 1_000,
+      backoffMultiplier: 6,
+      maxDelayMs: 1_000,
+      jitterRatio: 0.5,
+      maxAutoRetries: 12,
+      autoRetryEnabled: false,
+    });
+
+    const saved = saveRetryPolicy({
+      baseDelayMs: 4_000,
+      backoffMultiplier: 2,
+      maxDelayMs: 25_000,
+      jitterRatio: 0,
+      maxAutoRetries: 5,
+      autoRetryEnabled: true,
+    });
+    expect(loadRetryPolicy()).toEqual(saved);
+    expect(previewRetrySchedule(saved)).toEqual([4_000, 8_000, 16_000, 25_000, 25_000]);
+    expect(getAutoRetryDelayMs(3, saved)).toBe(16_000);
+    expect(formatDurationCompactId(65_000)).toBe('1m 5d');
+    expect(formatDurationCompactId(120_000)).toBe('2 mnt');
+
+    vi.unstubAllGlobals();
+  });
+
+  it('diffs, merges, and summarizes conflicting queue payloads accurately', () => {
+    const left = {
+      idempotencyKey: 'PB_A',
+      noFaktur: 'INV-100',
+      supplier: 'PT Sehat',
+      total: 100000,
+      items: [{ProdukID: 'P1', NoBatch: 'B01', qty: 10}],
+      noteOnlyLeft: 'urgent',
+    };
+    const right = {
+      idempotencyKey: 'PB_B',
+      noFaktur: 'INV-100',
+      supplier: 'PT Sehat',
+      total: 125000,
+      items: [{ProdukID: 'P1', NoBatch: 'B01', qty: 12}],
+      noteOnlyRight: 'revisi',
+    };
+
+    const diff = diffQueuePayloads(left, right);
+    expect(diff.counts.same).toBe(2);
+    expect(diff.counts.changed).toBe(3);
+    expect(diff.counts.onlyLeft).toBe(1);
+    expect(diff.counts.onlyRight).toBe(1);
+    expect(diff.counts.totalDiffs).toBe(5);
+
+    const merged = buildMergedPayload(left, right, {
+      total: 'right',
+      items: 'right',
+      noteOnlyLeft: 'left',
+      noteOnlyRight: 'right',
+    });
+    expect(merged.idempotencyKey).toBe('PB_A');
+    expect(merged.total).toBe(125000);
+    expect(merged.noteOnlyLeft).toBe('urgent');
+    expect(merged.noteOnlyRight).toBe('revisi');
+    expect(buildQueueItemSummary('purchase', merged)).toBe('INV-100 · 1 item');
+  });
 });
+

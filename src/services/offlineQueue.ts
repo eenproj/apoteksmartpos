@@ -3,11 +3,85 @@ import type {
   OfflineMutationKind,
   OfflineMutationQueueItem,
   OfflineQueueStatus,
+  OfflineRetryPolicy,
   OfflineSaleQueueItem,
   UserSession,
 } from '../types/apotek';
 
 export const DEFAULT_MAX_AUTO_RETRIES = 4;
+
+export const OFFLINE_RETRY_POLICY_KEY = 'apotek_offline_retry_policy_v1';
+
+export const DEFAULT_OFFLINE_RETRY_POLICY: OfflineRetryPolicy = {
+  baseDelayMs: 5_000,
+  backoffMultiplier: 3,
+  maxDelayMs: 120_000,
+  jitterRatio: 0.15,
+  maxAutoRetries: DEFAULT_MAX_AUTO_RETRIES,
+  autoRetryEnabled: true,
+};
+
+export function normalizeRetryPolicy(raw: unknown): OfflineRetryPolicy {
+  const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<OfflineRetryPolicy>;
+  const rawBase = Number(input.baseDelayMs);
+  const baseDelayMs = Number.isFinite(rawBase)
+    ? Math.min(120_000, Math.max(1_000, Math.round(rawBase)))
+    : DEFAULT_OFFLINE_RETRY_POLICY.baseDelayMs;
+
+  const rawMult = Number(input.backoffMultiplier);
+  const backoffMultiplier = Number.isFinite(rawMult)
+    ? Math.min(6, Math.max(1, Math.round(rawMult * 10) / 10))
+    : DEFAULT_OFFLINE_RETRY_POLICY.backoffMultiplier;
+
+  const rawMaxDelay = Number(input.maxDelayMs);
+  const maxDelayMs = Number.isFinite(rawMaxDelay)
+    ? Math.min(600_000, Math.max(baseDelayMs, Math.round(rawMaxDelay)))
+    : Math.max(baseDelayMs, DEFAULT_OFFLINE_RETRY_POLICY.maxDelayMs);
+
+  const rawJitter = Number(input.jitterRatio);
+  const jitterRatio = Number.isFinite(rawJitter)
+    ? Math.min(0.5, Math.max(0, Math.round(rawJitter * 100) / 100))
+    : DEFAULT_OFFLINE_RETRY_POLICY.jitterRatio;
+
+  const rawRetries = Number(input.maxAutoRetries);
+  const maxAutoRetries = Number.isFinite(rawRetries)
+    ? Math.min(12, Math.max(1, Math.round(rawRetries)))
+    : DEFAULT_OFFLINE_RETRY_POLICY.maxAutoRetries;
+
+  const autoRetryEnabled =
+    typeof input.autoRetryEnabled === 'boolean'
+      ? input.autoRetryEnabled
+      : DEFAULT_OFFLINE_RETRY_POLICY.autoRetryEnabled;
+
+  return {
+    baseDelayMs,
+    backoffMultiplier,
+    maxDelayMs,
+    jitterRatio,
+    maxAutoRetries,
+    autoRetryEnabled,
+  };
+}
+
+export function loadRetryPolicy(): OfflineRetryPolicy {
+  try {
+    const raw = localStorage.getItem(OFFLINE_RETRY_POLICY_KEY);
+    if (!raw) return {...DEFAULT_OFFLINE_RETRY_POLICY};
+    return normalizeRetryPolicy(JSON.parse(raw));
+  } catch {
+    return {...DEFAULT_OFFLINE_RETRY_POLICY};
+  }
+}
+
+export function saveRetryPolicy(policy: OfflineRetryPolicy): OfflineRetryPolicy {
+  const normalized = normalizeRetryPolicy(policy);
+  try {
+    localStorage.setItem(OFFLINE_RETRY_POLICY_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage quota failure; caller keeps state in memory
+  }
+  return normalized;
+}
 
 export const OFFLINE_MUTATION_LABELS: Record<OfflineMutationKind, string> = {
   stockOpname: 'Stok Opname',
@@ -245,12 +319,47 @@ export function isSafeNetworkOfflineError(err: unknown): boolean {
   );
 }
 
-export function getAutoRetryDelayMs(attempts: number, jitterRatio = 0.15): number {
+export function computeBaseRetryDelayMs(
+  attempts: number,
+  policy?: Partial<OfflineRetryPolicy>,
+): number {
+  const normalized = normalizeRetryPolicy(policy);
   const safeAttempt = Math.max(1, Math.floor(attempts || 1));
-  const base =
-    safeAttempt === 1 ? 5_000 : safeAttempt === 2 ? 15_000 : safeAttempt === 3 ? 45_000 : 120_000;
-  const jitter = Math.round(base * jitterRatio * Math.random());
+  const scaled = normalized.baseDelayMs * Math.pow(normalized.backoffMultiplier, safeAttempt - 1);
+  return Math.min(normalized.maxDelayMs, Math.round(scaled));
+}
+
+export function getAutoRetryDelayMs(
+  attempts: number,
+  jitterOrPolicy: number | Partial<OfflineRetryPolicy> = DEFAULT_OFFLINE_RETRY_POLICY.jitterRatio,
+): number {
+  const policy =
+    typeof jitterOrPolicy === 'number'
+      ? normalizeRetryPolicy({...DEFAULT_OFFLINE_RETRY_POLICY, jitterRatio: jitterOrPolicy})
+      : normalizeRetryPolicy(jitterOrPolicy);
+  const base = computeBaseRetryDelayMs(attempts, policy);
+  if (policy.jitterRatio <= 0) return base;
+  const jitter = Math.round(base * policy.jitterRatio * Math.random());
   return base + jitter;
+}
+
+export function previewRetrySchedule(policy?: Partial<OfflineRetryPolicy>): number[] {
+  const normalized = normalizeRetryPolicy(policy);
+  const steps: number[] = [];
+  for (let i = 1; i <= normalized.maxAutoRetries; i += 1) {
+    steps.push(computeBaseRetryDelayMs(i, normalized));
+  }
+  return steps;
+}
+
+export function formatDurationCompactId(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0 dtk';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const totalSec = Math.round(ms / 1000);
+  if (totalSec < 60) return `${totalSec} dtk`;
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return sec > 0 ? `${min}m ${sec}d` : `${min} mnt`;
 }
 
 export function isItemEligibleForAutoSync(
@@ -440,3 +549,176 @@ export function detectLocalQueueConflicts(
     .filter(([, g]) => g.keys.length > 1)
     .map(([groupKey, g]) => ({groupKey, ...g}));
 }
+
+export type PayloadDiffStatus = 'same' | 'changed' | 'only_left' | 'only_right';
+
+export interface PayloadDiffRow {
+  path: string;
+  label: string;
+  leftValue: unknown;
+  rightValue: unknown;
+  status: PayloadDiffStatus;
+}
+
+export interface PayloadDiffResult {
+  rows: PayloadDiffRow[];
+  counts: {
+    same: number;
+    changed: number;
+    onlyLeft: number;
+    onlyRight: number;
+    totalDiffs: number;
+  };
+}
+
+const PAYLOAD_FIELD_LABELS: Record<string, string> = {
+  idempotencyKey: 'Kunci Idempotensi',
+  noFaktur: 'No. Faktur',
+  noRetur: 'No. Retur',
+  noStruk: 'No. Struk',
+  noPesanan: 'No. Pesanan PO',
+  noResep: 'No. Resep',
+  tanggal: 'Tanggal',
+  customer: 'Pelanggan',
+  supplier: 'Supplier',
+  supplierId: 'ID Supplier',
+  supplierNama: 'Nama Supplier',
+  metodePembayaran: 'Metode Bayar',
+  jenisTransaksi: 'Jenis Transaksi',
+  total: 'Total',
+  subtotal: 'Subtotal',
+  gross: 'Gross',
+  discount: 'Diskon',
+  discountPercent: 'Diskon (%)',
+  tax: 'Pajak',
+  taxPercent: 'Pajak (%)',
+  uangDiterima: 'Uang Diterima',
+  kembalian: 'Kembalian',
+  ProdukID: 'ID Produk',
+  NamaProduk: 'Nama Produk',
+  NoBatch: 'No. Batch',
+  Qty: 'Qty',
+  QtyFisik: 'Qty Fisik',
+  QtySistem: 'Qty Sistem',
+  HargaBeli: 'Harga Beli',
+  Expired: 'Expired',
+  alasan: 'Alasan',
+  catatan: 'Catatan',
+  items: 'Daftar Item',
+};
+
+function stableStringify(val: unknown): string {
+  if (val === undefined) return 'undefined';
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map(stableStringify).join(',')}]`;
+  const obj = val as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
+}
+
+export function diffQueuePayloads(
+  leftPayload: Record<string, unknown> | null | undefined,
+  rightPayload: Record<string, unknown> | null | undefined,
+): PayloadDiffResult {
+  const left = leftPayload && typeof leftPayload === 'object' ? leftPayload : {};
+  const right = rightPayload && typeof rightPayload === 'object' ? rightPayload : {};
+  const keys = Array.from(new Set([...Object.keys(left), ...Object.keys(right)])).sort((a, b) => {
+    if (a === 'idempotencyKey') return -1;
+    if (b === 'idempotencyKey') return 1;
+    if (a === 'items') return 1;
+    if (b === 'items') return -1;
+    return a.localeCompare(b);
+  });
+
+  const rows: PayloadDiffRow[] = [];
+  let same = 0;
+  let changed = 0;
+  let onlyLeft = 0;
+  let onlyRight = 0;
+
+  for (const key of keys) {
+    const hasLeft = Object.prototype.hasOwnProperty.call(left, key) && left[key] !== undefined;
+    const hasRight = Object.prototype.hasOwnProperty.call(right, key) && right[key] !== undefined;
+    const lv = hasLeft ? left[key] : undefined;
+    const rv = hasRight ? right[key] : undefined;
+    let status: PayloadDiffStatus;
+    if (hasLeft && !hasRight) {
+      status = 'only_left';
+      onlyLeft += 1;
+    } else if (!hasLeft && hasRight) {
+      status = 'only_right';
+      onlyRight += 1;
+    } else if (stableStringify(lv) === stableStringify(rv)) {
+      status = 'same';
+      same += 1;
+    } else {
+      status = 'changed';
+      changed += 1;
+    }
+    rows.push({
+      path: key,
+      label: PAYLOAD_FIELD_LABELS[key] || key,
+      leftValue: lv,
+      rightValue: rv,
+      status,
+    });
+  }
+
+  return {
+    rows,
+    counts: {
+      same,
+      changed,
+      onlyLeft,
+      onlyRight,
+      totalDiffs: changed + onlyLeft + onlyRight,
+    },
+  };
+}
+
+export function buildMergedPayload(
+  leftPayload: Record<string, unknown>,
+  rightPayload: Record<string, unknown>,
+  choices: Record<string, 'left' | 'right'>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {};
+  const keys = new Set([...Object.keys(leftPayload || {}), ...Object.keys(rightPayload || {})]);
+  for (const key of keys) {
+    const side = choices[key] || 'left';
+    const src = side === 'right' ? rightPayload : leftPayload;
+    if (src && Object.prototype.hasOwnProperty.call(src, key) && src[key] !== undefined) {
+      merged[key] = src[key];
+    }
+  }
+  return merged;
+}
+
+export function buildQueueItemSummary(
+  kind: 'sale' | OfflineMutationKind,
+  payload: Record<string, unknown>,
+): string {
+  if (kind === 'sale') {
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const cust = String(payload.customer || 'Umum');
+    return `${cust} · ${items.length} item`;
+  }
+  if (kind === 'purchase') {
+    const inv = String(payload.noFaktur || 'Tanpa No. Faktur');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    return `${inv} · ${items.length} item`;
+  }
+  if (kind === 'purchaseReturn') {
+    const ref = String(payload.noRetur || payload.noFaktur || 'Retur Beli');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    return `${ref} · ${items.length} item`;
+  }
+  if (kind === 'saleReturn') {
+    const ref = String(payload.noStruk || 'Retur Jual');
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    return `${ref} · ${items.length} item`;
+  }
+  const batch = String(payload.NoBatch || '-');
+  const qty = payload.QtyFisik !== undefined ? `Fisik ${String(payload.QtyFisik)}` : '';
+  return [`Batch ${batch}`, qty].filter(Boolean).join(' · ');
+}
+

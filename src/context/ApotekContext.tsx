@@ -6,17 +6,20 @@ import {
   saveDashboardSnapshot,
 } from '../services/dashboardCache';
 import {
+  buildQueueItemSummary,
   classifySyncError,
   createOfflineIdempotencyKey,
-  DEFAULT_MAX_AUTO_RETRIES,
+  DEFAULT_OFFLINE_RETRY_POLICY,
   getAutoRetryDelayMs,
   getOfflineTenantScope,
   isItemEligibleForAutoSync,
   isQueueItemForCurrentTenant,
+  loadRetryPolicy,
   normalizeLoadedOfflineMutations,
   normalizeLoadedOfflineQueue,
   patchOfflineMutationItem,
   patchOfflineQueueItem,
+  saveRetryPolicy,
   upsertOfflineMutationItem,
   upsertOfflineQueueItem,
 } from '../services/offlineQueue';
@@ -31,6 +34,7 @@ import type {
   MyFeatureAccessResponse,
   NotificationSummary,
   OfflineMutationQueueItem,
+  OfflineRetryPolicy,
   OfflineSaleQueueItem,
   Product,
   ReceiptPrefs,
@@ -116,8 +120,23 @@ interface ApotekContextValue {
     targets: Array<{source: 'sale' | 'mutation'; id: string}>,
     regenerateIdempotencyKey?: boolean,
   ) => Promise<void>;
+  updateOfflineItemPayload: (
+    target: {source: 'sale' | 'mutation'; id: string},
+    nextPayload: Record<string, unknown>,
+    options?: {regenerateIdempotencyKey?: boolean; retryNow?: boolean},
+  ) => Promise<void>;
+  resolveOfflineConflictPair: (options: {
+    keepTarget: {source: 'sale' | 'mutation'; id: string};
+    removeTargets: Array<{source: 'sale' | 'mutation'; id: string}>;
+    mergedPayload?: Record<string, unknown>;
+    regenerateIdempotencyKey?: boolean;
+    retryNow?: boolean;
+  }) => Promise<void>;
   markOfflineItemsResolved: (targets: Array<{source: 'sale' | 'mutation'; id: string}>) => void;
   removeOfflineItemsBatch: (targets: Array<{source: 'sale' | 'mutation'; id: string}>) => void;
+  retryPolicy: OfflineRetryPolicy;
+  updateRetryPolicy: (patch: Partial<OfflineRetryPolicy>) => void;
+  resetRetryPolicy: () => void;
   syncOfflineQueue: (
     includeFailed?: boolean,
     targetIds?: {saleIds?: string[]; mutationIds?: string[]},
@@ -410,6 +429,10 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   offlineMutationQueueRef.current = offlineMutationQueue;
   const syncingOfflineRef = useRef<boolean>(false);
 
+  const [retryPolicy, setRetryPolicy] = useState<OfflineRetryPolicy>(() => loadRetryPolicy());
+  const retryPolicyRef = useRef<OfflineRetryPolicy>(retryPolicy);
+  retryPolicyRef.current = retryPolicy;
+
   const [receiptPrefs, setReceiptPrefs] = useState<ReceiptPrefs>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(RECEIPT_PREFS_KEY) || '{}');
@@ -667,6 +690,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         tenantScope: item.tenantScope || getOfflineTenantScope(user),
         userId: item.userId || String(user?.userId || user?.id || user?.username || ''),
         attempts: Number.isFinite(Number(item.attempts)) ? Number(item.attempts) : 0,
+        maxAutoRetries: retryPolicyRef.current.maxAutoRetries,
       };
       const next = upsertOfflineQueueItem(offlineQueueRef.current, enriched);
       const saved = persistOfflineQueue(next);
@@ -720,6 +744,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         tenantScope: item.tenantScope || getOfflineTenantScope(user),
         userId: item.userId || String(user?.userId || user?.id || user?.username || ''),
         attempts: Number.isFinite(Number(item.attempts)) ? Number(item.attempts) : 0,
+        maxAutoRetries: retryPolicyRef.current.maxAutoRetries,
       };
       const next = upsertOfflineMutationItem(offlineMutationQueueRef.current, enriched);
       const saved = persistOfflineMutations(next);
@@ -1415,8 +1440,9 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
           if (!isQueueItemForCurrentTenant(item, activeUser)) continue;
 
           const nowIso = new Date().toISOString();
+          const activePolicy = retryPolicyRef.current;
           const nextAttempts = Number(item.attempts || 0) + 1;
-          const maxAuto = Number(item.maxAutoRetries || DEFAULT_MAX_AUTO_RETRIES);
+          const maxAuto = activePolicy.maxAutoRetries;
           const syncingState = patchOfflineQueueItem(offlineQueueRef.current, id, {
             status: 'SYNCING',
             error: '',
@@ -1425,6 +1451,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             nextRetryAt: undefined,
             lastAttemptAt: nowIso,
             attempts: nextAttempts,
+            maxAutoRetries: maxAuto,
           });
           offlineQueueRef.current = syncingState;
           setOfflineQueue(syncingState);
@@ -1456,8 +1483,12 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
               connectivityLost = true;
               break;
             }
-            if (classified.outcome === 'retry_backoff' && nextAttempts < maxAuto) {
-              const delayMs = getAutoRetryDelayMs(nextAttempts);
+            if (
+              classified.outcome === 'retry_backoff' &&
+              activePolicy.autoRetryEnabled &&
+              nextAttempts < maxAuto
+            ) {
+              const delayMs = getAutoRetryDelayMs(nextAttempts, activePolicy);
               const afterErr = patchOfflineQueueItem(offlineQueueRef.current, id, {
                 status: 'PENDING',
                 error: `${classified.message} (Coba ulang otomatis ${nextAttempts}/${maxAuto})`,
@@ -1506,8 +1537,9 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             if (!isQueueItemForCurrentTenant(item, activeUser)) continue;
 
             const nowIso = new Date().toISOString();
+            const activePolicy = retryPolicyRef.current;
             const nextAttempts = Number(item.attempts || 0) + 1;
-            const maxAuto = Number(item.maxAutoRetries || DEFAULT_MAX_AUTO_RETRIES);
+            const maxAuto = activePolicy.maxAutoRetries;
             const syncingState = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
               status: 'SYNCING',
               error: '',
@@ -1516,6 +1548,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
               nextRetryAt: undefined,
               lastAttemptAt: nowIso,
               attempts: nextAttempts,
+              maxAutoRetries: maxAuto,
             });
             offlineMutationQueueRef.current = syncingState;
             setOfflineMutationQueue(syncingState);
@@ -1546,8 +1579,12 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
                 persistOfflineMutations(afterErr);
                 break;
               }
-              if (classified.outcome === 'retry_backoff' && nextAttempts < maxAuto) {
-                const delayMs = getAutoRetryDelayMs(nextAttempts);
+              if (
+                classified.outcome === 'retry_backoff' &&
+                activePolicy.autoRetryEnabled &&
+                nextAttempts < maxAuto
+              ) {
+                const delayMs = getAutoRetryDelayMs(nextAttempts, activePolicy);
                 const afterErr = patchOfflineMutationItem(offlineMutationQueueRef.current, id, {
                   status: 'PENDING',
                   error: `${classified.message} (Coba ulang otomatis ${nextAttempts}/${maxAuto})`,
@@ -1748,8 +1785,193 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     [persistOfflineMutations, persistOfflineQueue, showToast],
   );
 
+  const updateRetryPolicy = useCallback(
+    (patch: Partial<OfflineRetryPolicy>) => {
+      const saved = saveRetryPolicy({...retryPolicyRef.current, ...patch});
+      retryPolicyRef.current = saved;
+      setRetryPolicy(saved);
+      // Sync maxAutoRetries display on pending items so queue reflects updated policy immediately
+      const nextSales = offlineQueueRef.current.map((item) =>
+        item.status === 'PENDING' || item.status === 'FAILED' || item.status === 'CONFLICT'
+          ? {...item, maxAutoRetries: saved.maxAutoRetries}
+          : item,
+      );
+      if (nextSales.length > 0) persistOfflineQueue(nextSales);
+      const nextMuts = offlineMutationQueueRef.current.map((item) =>
+        item.status === 'PENDING' || item.status === 'FAILED' || item.status === 'CONFLICT'
+          ? {...item, maxAutoRetries: saved.maxAutoRetries}
+          : item,
+      );
+      if (nextMuts.length > 0) persistOfflineMutations(nextMuts);
+      showToast('Kebijakan retry & backoff berhasil diperbarui.', 'success');
+    },
+    [persistOfflineMutations, persistOfflineQueue, showToast],
+  );
+
+  const resetRetryPolicy = useCallback(() => {
+    const saved = saveRetryPolicy(DEFAULT_OFFLINE_RETRY_POLICY);
+    retryPolicyRef.current = saved;
+    setRetryPolicy(saved);
+    showToast('Kebijakan retry dikembalikan ke pengaturan default.', 'info');
+  }, [showToast]);
+
+  const updateOfflineItemPayload = useCallback(
+    async (
+      target: {source: 'sale' | 'mutation'; id: string},
+      nextPayload: Record<string, unknown>,
+      options?: {regenerateIdempotencyKey?: boolean; retryNow?: boolean},
+    ) => {
+      const regen = Boolean(options?.regenerateIdempotencyKey);
+      const maxAuto = retryPolicyRef.current.maxAutoRetries;
+      if (target.source === 'sale') {
+        const nextSales = offlineQueueRef.current.map((item) => {
+          if (item.id !== target.id) return item;
+          const patchedPayload = regen
+            ? {...nextPayload, idempotencyKey: createOfflineIdempotencyKey('KSR', item.id.slice(0, 8))}
+            : nextPayload;
+          return {
+            ...item,
+            payload: patchedPayload,
+            status: 'PENDING' as const,
+            error: '',
+            conflictType: undefined,
+            conflictReason: undefined,
+            nextRetryAt: undefined,
+            attempts: regen ? 0 : item.attempts,
+            maxAutoRetries: maxAuto,
+          };
+        });
+        persistOfflineQueue(nextSales);
+      } else {
+        const nextMuts = offlineMutationQueueRef.current.map((item) => {
+          if (item.id !== target.id) return item;
+          const prefix =
+            item.kind === 'stockOpname'
+              ? 'OPN'
+              : item.kind === 'saleReturn'
+                ? 'RJ'
+                : item.kind === 'purchase'
+                  ? 'PB'
+                  : 'RB';
+          const patchedPayload = regen
+            ? {...nextPayload, idempotencyKey: createOfflineIdempotencyKey(prefix, item.id.slice(0, 8))}
+            : nextPayload;
+          return {
+            ...item,
+            payload: patchedPayload,
+            summary: buildQueueItemSummary(item.kind, patchedPayload),
+            status: 'PENDING' as const,
+            error: '',
+            conflictType: undefined,
+            conflictReason: undefined,
+            nextRetryAt: undefined,
+            attempts: regen ? 0 : item.attempts,
+            maxAutoRetries: maxAuto,
+          };
+        });
+        persistOfflineMutations(nextMuts);
+      }
+
+      if (options?.retryNow && isOnline && apotekApi.isAuthenticated()) {
+        await syncOfflineQueue(true, {
+          saleIds: target.source === 'sale' ? [target.id] : [],
+          mutationIds: target.source === 'mutation' ? [target.id] : [],
+        });
+      } else {
+        showToast('Perubahan payload disimpan ke antrean offline.', 'success');
+      }
+    },
+    [isOnline, persistOfflineMutations, persistOfflineQueue, showToast, syncOfflineQueue],
+  );
+
+  const resolveOfflineConflictPair = useCallback(
+    async (options: {
+      keepTarget: {source: 'sale' | 'mutation'; id: string};
+      removeTargets: Array<{source: 'sale' | 'mutation'; id: string}>;
+      mergedPayload?: Record<string, unknown>;
+      regenerateIdempotencyKey?: boolean;
+      retryNow?: boolean;
+    }) => {
+      const {keepTarget, removeTargets, mergedPayload, regenerateIdempotencyKey, retryNow} = options;
+      const rmSales = new Set(removeTargets.filter((t) => t.source === 'sale').map((t) => t.id));
+      const rmMuts = new Set(removeTargets.filter((t) => t.source === 'mutation').map((t) => t.id));
+      // Never delete the record we chose to keep
+      if (keepTarget.source === 'sale') rmSales.delete(keepTarget.id);
+      else rmMuts.delete(keepTarget.id);
+
+      const regen = Boolean(regenerateIdempotencyKey);
+      const maxAuto = retryPolicyRef.current.maxAutoRetries;
+
+      const updatedSales = offlineQueueRef.current
+        .filter((item) => !rmSales.has(item.id))
+        .map((item) => {
+          if (keepTarget.source !== 'sale' || item.id !== keepTarget.id) return item;
+          const basePayload = mergedPayload ?? item.payload;
+          const patchedPayload = regen
+            ? {...basePayload, idempotencyKey: createOfflineIdempotencyKey('KSR', item.id.slice(0, 8))}
+            : basePayload;
+          return {
+            ...item,
+            payload: patchedPayload,
+            status: 'PENDING' as const,
+            error: '',
+            conflictType: undefined,
+            conflictReason: undefined,
+            nextRetryAt: undefined,
+            attempts: regen ? 0 : item.attempts,
+            maxAutoRetries: maxAuto,
+          };
+        });
+      persistOfflineQueue(updatedSales);
+
+      const updatedMuts = offlineMutationQueueRef.current
+        .filter((item) => !rmMuts.has(item.id))
+        .map((item) => {
+          if (keepTarget.source !== 'mutation' || item.id !== keepTarget.id) return item;
+          const basePayload = mergedPayload ?? item.payload;
+          const prefix =
+            item.kind === 'stockOpname'
+              ? 'OPN'
+              : item.kind === 'saleReturn'
+                ? 'RJ'
+                : item.kind === 'purchase'
+                  ? 'PB'
+                  : 'RB';
+          const patchedPayload = regen
+            ? {...basePayload, idempotencyKey: createOfflineIdempotencyKey(prefix, item.id.slice(0, 8))}
+            : basePayload;
+          return {
+            ...item,
+            payload: patchedPayload,
+            summary: buildQueueItemSummary(item.kind, patchedPayload),
+            status: 'PENDING' as const,
+            error: '',
+            conflictType: undefined,
+            conflictReason: undefined,
+            nextRetryAt: undefined,
+            attempts: regen ? 0 : item.attempts,
+            maxAutoRetries: maxAuto,
+          };
+        });
+      persistOfflineMutations(updatedMuts);
+
+      if (retryNow && isOnline && apotekApi.isAuthenticated()) {
+        await syncOfflineQueue(true, {
+          saleIds: keepTarget.source === 'sale' ? [keepTarget.id] : [],
+          mutationIds: keepTarget.source === 'mutation' ? [keepTarget.id] : [],
+        });
+      } else {
+        showToast(
+          `Konflik selesai: data terpilih dipertahankan${rmSales.size + rmMuts.size > 0 ? ` dan ${rmSales.size + rmMuts.size} duplikat dihapus` : ''}.`,
+          'success',
+        );
+      }
+    },
+    [isOnline, persistOfflineMutations, persistOfflineQueue, showToast, syncOfflineQueue],
+  );
+
   useEffect(() => {
-    if (!isOnline || !isAuthenticated) return;
+    if (!isOnline || !isAuthenticated || !retryPolicy.autoRetryEnabled) return;
     const activeUser = user || apotekApi.getUser();
     const nowMs = Date.now();
     const allPending = [
@@ -1771,12 +1993,22 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       .sort((a, b) => a - b)[0];
 
     if (!nextTimestamp) return;
-    const waitMs = Math.max(500, Math.min(nextTimestamp - nowMs + 100, 180_000));
+    const maxCap = Math.max(180_000, retryPolicy.maxDelayMs + 10_000);
+    const waitMs = Math.max(500, Math.min(nextTimestamp - nowMs + 100, maxCap));
     const timer = window.setTimeout(() => {
       void syncOfflineQueue(false);
     }, waitMs);
     return () => window.clearTimeout(timer);
-  }, [isOnline, isAuthenticated, offlineQueue, offlineMutationQueue, syncOfflineQueue, user]);
+  }, [
+    isOnline,
+    isAuthenticated,
+    offlineQueue,
+    offlineMutationQueue,
+    retryPolicy.autoRetryEnabled,
+    retryPolicy.maxDelayMs,
+    syncOfflineQueue,
+    user,
+  ]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -2152,8 +2384,13 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         removeOfflineMutationItem,
         clearSyncedOfflineMutations,
         retryOfflineItems,
+        updateOfflineItemPayload,
+        resolveOfflineConflictPair,
         markOfflineItemsResolved,
         removeOfflineItemsBatch,
+        retryPolicy,
+        updateRetryPolicy,
+        resetRetryPolicy,
         syncOfflineQueue,
         isSyncingOffline,
         receiptPrefs,

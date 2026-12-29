@@ -4,14 +4,17 @@ import {
   CheckCircle2,
   Database,
   Download,
+  GitMerge,
   Globe,
   HardDrive,
   MonitorSmartphone,
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2,
   Wifi,
   WifiOff,
@@ -20,6 +23,7 @@ import {
 } from 'lucide-react';
 import {useApotek} from '../context/ApotekContext';
 import {AnimatedDataSheet} from './AnimatedSheet';
+import {OfflineConflictCompareModal} from './OfflineConflictCompareModal';
 import {
   AuditDateRangeBar,
   AuditDeviceBadge,
@@ -45,13 +49,18 @@ import {
 } from '../services/readSnapshotCache';
 import {
   DEFAULT_MAX_AUTO_RETRIES,
+  DEFAULT_OFFLINE_RETRY_POLICY,
   detectLocalQueueConflicts,
+  formatDurationCompactId,
+  normalizeRetryPolicy,
+  previewRetrySchedule,
 } from '../services/offlineQueue';
 import type {
   OfflineConflictType,
   OfflineMutationKind,
   OfflineMutationQueueItem,
   OfflineQueueStatus,
+  OfflineRetryPolicy,
   OfflineSaleQueueItem,
 } from '../types/apotek';
 
@@ -195,8 +204,13 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
     removeOfflineMutationItem,
     clearSyncedOfflineMutations,
     retryOfflineItems,
+    updateOfflineItemPayload,
+    resolveOfflineConflictPair,
     markOfflineItemsResolved,
     removeOfflineItemsBatch,
+    retryPolicy,
+    updateRetryPolicy,
+    resetRetryPolicy,
     askConfirm,
     isSyncingOffline,
     hasFeature,
@@ -234,10 +248,39 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
   const [queueFilter, setQueueFilter] = useState<UnifiedQueueFilter>('all');
   const [selectedQueueKeys, setSelectedQueueKeys] = useState<string[]>([]);
   const [retryNowMs, setRetryNowMs] = useState<number>(() => Date.now());
+  const [retryPanelOpen, setRetryPanelOpen] = useState(false);
+  const [retryDraft, setRetryDraft] = useState<OfflineRetryPolicy>(retryPolicy);
+  const [compareState, setCompareState] = useState<{
+    open: boolean;
+    leftKey: string | null;
+    rightKey: string | null;
+  }>({open: false, leftKey: null, rightKey: null});
   const [snapshotStats, setSnapshotStats] = useState<ReadSnapshotStats>(() => getReadSnapshotStats());
   const [selectedStreamLog, setSelectedStreamLog] = useState<ApiDiagnosticLogEntry | null>(null);
   const [selectedAuditRow, setSelectedAuditRow] = useState<Record<string, unknown> | null>(null);
   const [storageKeys, setStorageKeys] = useState<LocalStorageEntryInfo[]>([]);
+
+  useEffect(() => {
+    setRetryDraft(retryPolicy);
+  }, [retryPolicy]);
+
+  const normalizedDraftPolicy = useMemo(() => normalizeRetryPolicy(retryDraft), [retryDraft]);
+  const draftRetrySchedule = useMemo(
+    () => previewRetrySchedule(normalizedDraftPolicy),
+    [normalizedDraftPolicy],
+  );
+  const retryPolicyDirty = useMemo(
+    () => JSON.stringify(normalizedDraftPolicy) !== JSON.stringify(retryPolicy),
+    [normalizedDraftPolicy, retryPolicy],
+  );
+  const isDefaultRetryPolicy = useMemo(
+    () => JSON.stringify(retryPolicy) === JSON.stringify(DEFAULT_OFFLINE_RETRY_POLICY),
+    [retryPolicy],
+  );
+
+  const openCompareForKeys = useCallback((leftKey: string, rightKey?: string | null) => {
+    setCompareState({open: true, leftKey, rightKey: rightKey || null});
+  }, []);
 
   const collectStorageAndSwInfo = useCallback(async () => {
     setCacheStats(apotekApi.getCacheTelemetryStats());
@@ -812,6 +855,276 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
           </div>
         </section>
 
+        {/* Pengaturan Interval Retry & Exponential Backoff */}
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={() => setRetryPanelOpen((prev) => !prev)}
+            className="flex w-full flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-left transition hover:bg-slate-50/70 sm:px-5 dark:hover:bg-slate-800/40"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <SlidersHorizontal className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-400" />
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  Kebijakan Retry &amp; Exponential Backoff
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {retryPolicy.autoRetryEnabled ? (
+                    <>
+                      Aktif · Awal{' '}
+                      <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                        {formatDurationCompactId(retryPolicy.baseDelayMs)}
+                      </span>{' '}
+                      × {retryPolicy.backoffMultiplier} · Maks{' '}
+                      <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                        {formatDurationCompactId(retryPolicy.maxDelayMs)}
+                      </span>{' '}
+                      · {retryPolicy.maxAutoRetries}x percobaan · Jitter{' '}
+                      {Math.round(retryPolicy.jitterRatio * 100)}%
+                    </>
+                  ) : (
+                    'Retry otomatis dijeda (sinkronisasi hanya manual)'
+                  )}
+                </div>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200">
+              {retryPanelOpen ? 'Tutup' : 'Atur'}
+            </span>
+          </button>
+
+          {retryPanelOpen && (
+            <div className="border-t border-slate-200 p-3.5 sm:p-5 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
+                <label className="inline-flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!canPwaQueueActions}
+                    checked={retryDraft.autoRetryEnabled}
+                    onChange={(e) =>
+                      setRetryDraft((prev) => ({...prev, autoRetryEnabled: e.target.checked}))
+                    }
+                    className="h-4 w-4 rounded border-slate-300 text-cyan-700 focus:ring-cyan-600"
+                  />
+                  <span>Aktifkan retry otomatis saat server sibuk atau timeout</span>
+                </label>
+                {!canPwaQueueActions && (
+                  <span className="text-[11px] text-slate-500">Mode lihat saja</span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    Interval Awal (detik)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    step={1}
+                    disabled={!canPwaQueueActions}
+                    value={Math.round(retryDraft.baseDelayMs / 1000)}
+                    onChange={(e) => {
+                      const sec = Number(e.target.value);
+                      if (Number.isFinite(sec)) {
+                        setRetryDraft((prev) => ({...prev, baseDelayMs: sec * 1000}));
+                      }
+                    }}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-900 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {[3, 5, 10, 15].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        disabled={!canPwaQueueActions}
+                        onClick={() =>
+                          setRetryDraft((prev) => ({...prev, baseDelayMs: sec * 1000}))
+                        }
+                        className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          Math.round(retryDraft.baseDelayMs / 1000) === sec
+                            ? 'border-cyan-700 bg-cyan-700 text-white'
+                            : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        {sec}d
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Faktor Backoff (×)
+                    </label>
+                    <span className="font-mono text-xs font-bold text-cyan-700 dark:text-cyan-400">
+                      {retryDraft.backoffMultiplier.toFixed(1)}×
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={6}
+                    step={0.5}
+                    disabled={!canPwaQueueActions}
+                    value={retryDraft.backoffMultiplier}
+                    onChange={(e) =>
+                      setRetryDraft((prev) => ({
+                        ...prev,
+                        backoffMultiplier: Number(e.target.value),
+                      }))
+                    }
+                    className="mt-2.5 w-full accent-cyan-700"
+                  />
+                  <div className="mt-1 flex justify-between font-mono text-[10px] text-slate-500">
+                    <span>1× (tetap)</span>
+                    <span>3×</span>
+                    <span>6× (agresif)</span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    Batas Maksimal Delay (detik)
+                  </label>
+                  <input
+                    type="number"
+                    min={Math.max(1, Math.round(retryDraft.baseDelayMs / 1000))}
+                    max={600}
+                    step={5}
+                    disabled={!canPwaQueueActions}
+                    value={Math.round(retryDraft.maxDelayMs / 1000)}
+                    onChange={(e) => {
+                      const sec = Number(e.target.value);
+                      if (Number.isFinite(sec)) {
+                        setRetryDraft((prev) => ({...prev, maxDelayMs: sec * 1000}));
+                      }
+                    }}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-900 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <p className="mt-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    Maksimal jeda antar percobaan (1–600 detik).
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Jitter Acak (%)
+                    </label>
+                    <span className="font-mono text-xs font-bold text-cyan-700 dark:text-cyan-400">
+                      +{Math.round(retryDraft.jitterRatio * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={0.5}
+                    step={0.05}
+                    disabled={!canPwaQueueActions}
+                    value={retryDraft.jitterRatio}
+                    onChange={(e) =>
+                      setRetryDraft((prev) => ({...prev, jitterRatio: Number(e.target.value)}))
+                    }
+                    className="mt-2.5 w-full accent-cyan-700"
+                  />
+                  <div className="mt-1 flex justify-between font-mono text-[10px] text-slate-500">
+                    <span>0% (eksak)</span>
+                    <span>15%</span>
+                    <span>50%</span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40 sm:col-span-2 lg:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Maksimal Percobaan Otomatis
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        step={1}
+                        disabled={!canPwaQueueActions}
+                        value={retryDraft.maxAutoRetries}
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          if (Number.isFinite(n)) {
+                            setRetryDraft((prev) => ({...prev, maxAutoRetries: n}));
+                          }
+                        }}
+                        className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-mono text-xs font-bold text-slate-900 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                      <span className="text-[11px] text-slate-500">kali</span>
+                    </div>
+                  </div>
+                  <div className="mt-2.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Simulasi Jadwal Percobaan
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {draftRetrySchedule.map((delayMs, idx) => (
+                        <React.Fragment key={`step-${idx}`}>
+                          <span className="rounded-md border border-cyan-200 bg-cyan-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/50 dark:text-cyan-300">
+                            #{idx + 1}: {formatDurationCompactId(delayMs)}
+                            {normalizedDraftPolicy.jitterRatio > 0 && (
+                              <span className="text-[10px] opacity-75">
+                                –
+                                {formatDurationCompactId(
+                                  Math.round(delayMs * (1 + normalizedDraftPolicy.jitterRatio)),
+                                )}
+                              </span>
+                            )}
+                          </span>
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {canPwaQueueActions && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                  <button
+                    type="button"
+                    disabled={isDefaultRetryPolicy && !retryPolicyDirty}
+                    onClick={() => {
+                      resetRetryPolicy();
+                      setRetryDraft({...DEFAULT_OFFLINE_RETRY_POLICY});
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset Default</span>
+                  </button>
+                  <div className="flex items-center gap-2">
+                    {retryPolicyDirty && (
+                      <button
+                        type="button"
+                        onClick={() => setRetryDraft(retryPolicy)}
+                        className="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        Batalkan
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!retryPolicyDirty}
+                      onClick={() => updateRetryPolicy(normalizedDraftPolicy)}
+                      className="rounded-lg bg-cyan-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                    >
+                      Simpan Kebijakan
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
         {/* Antrean Transaksi Offline Terpadu */}
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -900,18 +1213,35 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                   {localConflictGroups.map((g) => `${g.label} (${g.keys.length}x)`).join(' · ')}
                 </p>
               </div>
-              {canPwaQueueActions && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQueueFilter('conflict');
-                    setSelectedQueueKeys(Array.from(localDuplicateKeySet));
-                  }}
-                  className="shrink-0 rounded-lg border border-orange-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-orange-800 hover:bg-orange-100 dark:border-orange-700 dark:bg-slate-900 dark:text-orange-300"
-                >
-                  Pilih Duplikat ({localDuplicateKeySet.size})
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {canPwaQueueActions && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = localConflictGroups[0];
+                      if (first && first.keys.length >= 2) {
+                        openCompareForKeys(first.keys[0], first.keys[1]);
+                      }
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-orange-700"
+                  >
+                    <GitMerge className="h-3 w-3" />
+                    <span>Bandingkan Payload</span>
+                  </button>
+                )}
+                {canPwaQueueActions && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueueFilter('conflict');
+                      setSelectedQueueKeys(Array.from(localDuplicateKeySet));
+                    }}
+                    className="shrink-0 rounded-lg border border-orange-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-orange-800 hover:bg-orange-100 dark:border-orange-700 dark:bg-slate-900 dark:text-orange-300"
+                  >
+                    Pilih Duplikat ({localDuplicateKeySet.size})
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -921,6 +1251,16 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 {selectedTargets.length} item dipilih
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
+                {selectedQueueKeys.length === 2 && (
+                  <button
+                    type="button"
+                    onClick={() => openCompareForKeys(selectedQueueKeys[0], selectedQueueKeys[1])}
+                    className="inline-flex items-center gap-1 rounded-lg border border-orange-400 bg-orange-50 px-2.5 py-1.5 text-[11px] font-bold text-orange-800 hover:bg-orange-100 dark:border-orange-700 dark:bg-orange-950/60 dark:text-orange-300"
+                  >
+                    <GitMerge className="h-3 w-3" />
+                    <span>Bandingkan (2)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isSyncingOffline}
@@ -1069,6 +1409,21 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                       </span>
                       {canPwaQueueActions && (
                         <div className="flex items-center gap-1">
+                          {(isConflict || isDuplicateLocal) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const grp = localConflictGroups.find((g) => g.keys.includes(item.key));
+                                const other = grp?.keys.find((k) => k !== item.key) || null;
+                                openCompareForKeys(item.key, other);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-orange-700 dark:text-orange-400"
+                            >
+                              <GitMerge className="h-3 w-3" />
+                              <span>Bandingkan</span>
+                            </button>
+                          )}
                           {(isConflict || isFailed) && (
                             <button
                               type="button"
@@ -1247,6 +1602,21 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                         <td className="px-4 py-2.5 text-right whitespace-nowrap">
                           {canPwaQueueActions ? (
                             <div className="inline-flex items-center gap-1">
+                              {(isConflict || isDuplicateLocal) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const grp = localConflictGroups.find((g) => g.keys.includes(item.key));
+                                    const other = grp?.keys.find((k) => k !== item.key) || null;
+                                    openCompareForKeys(item.key, other);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-orange-700 hover:bg-orange-50 dark:text-orange-400 dark:hover:bg-orange-950/40"
+                                >
+                                  <GitMerge className="h-3.5 w-3.5" />
+                                  <span>Bandingkan</span>
+                                </button>
+                              )}
                               {(isConflict || isFailed) && (
                                 <button
                                   type="button"
@@ -1499,6 +1869,19 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </section>
           );
         })()}
+
+        <OfflineConflictCompareModal
+          open={compareState.open}
+          entries={unifiedQueue}
+          initialLeftKey={compareState.leftKey}
+          initialRightKey={compareState.rightKey}
+          canEdit={canPwaQueueActions}
+          isSyncing={isSyncingOffline}
+          onClose={() => setCompareState({open: false, leftKey: null, rightKey: null})}
+          onResolvePair={resolveOfflineConflictPair}
+          onUpdatePayload={updateOfflineItemPayload}
+          onMarkResolved={markOfflineItemsResolved}
+        />
       </div>
     );
   }
@@ -2080,42 +2463,62 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                     {item.error}
                   </div>
                 )}
-                {canPwaQueueActions && (item.status === 'CONFLICT' || item.status === 'FAILED') && (
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={isSyncingOffline}
-                      onClick={() => {
-                        void retryOfflineItems([{source: item.source, id: item.id}], false);
-                        setSelectedQueueItem(null);
-                      }}
-                      className="min-h-[38px] rounded-xl bg-cyan-700 px-3 py-2 text-xs font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
-                    >
-                      Coba Ulang
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSyncingOffline}
-                      onClick={() => {
-                        void retryOfflineItems([{source: item.source, id: item.id}], true);
-                        setSelectedQueueItem(null);
-                      }}
-                      className="min-h-[38px] rounded-xl border border-orange-300 px-3 py-2 text-xs font-semibold text-orange-700 hover:bg-orange-50 disabled:opacity-50 dark:border-orange-800 dark:text-orange-300"
-                    >
-                      Kirim ID Baru
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        markOfflineItemsResolved([{source: item.source, id: item.id}]);
-                        setSelectedQueueItem(null);
-                      }}
-                      className="col-span-2 min-h-[38px] rounded-xl border border-emerald-300 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300"
-                    >
-                      Tandai Sudah Ada di Server
-                    </button>
-                  </div>
-                )}
+                {canPwaQueueActions &&
+                  (item.status === 'CONFLICT' ||
+                    item.status === 'FAILED' ||
+                    localDuplicateKeySet.has(item.key)) && (
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const grp = localConflictGroups.find((g) => g.keys.includes(item.key));
+                          const other = grp?.keys.find((k) => k !== item.key) || null;
+                          setSelectedQueueItem(null);
+                          openCompareForKeys(item.key, other);
+                        }}
+                        className="col-span-2 inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-orange-300 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-800 hover:bg-orange-100 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300"
+                      >
+                        <GitMerge className="h-3.5 w-3.5" />
+                        <span>Bandingkan / Edit Payload</span>
+                      </button>
+                      {(item.status === 'CONFLICT' || item.status === 'FAILED') && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isSyncingOffline}
+                            onClick={() => {
+                              void retryOfflineItems([{source: item.source, id: item.id}], false);
+                              setSelectedQueueItem(null);
+                            }}
+                            className="min-h-[38px] rounded-xl bg-cyan-700 px-3 py-2 text-xs font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
+                          >
+                            Coba Ulang
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSyncingOffline}
+                            onClick={() => {
+                              void retryOfflineItems([{source: item.source, id: item.id}], true);
+                              setSelectedQueueItem(null);
+                            }}
+                            className="min-h-[38px] rounded-xl border border-orange-300 px-3 py-2 text-xs font-semibold text-orange-700 hover:bg-orange-50 disabled:opacity-50 dark:border-orange-800 dark:text-orange-300"
+                          >
+                            Kirim ID Baru
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              markOfflineItemsResolved([{source: item.source, id: item.id}]);
+                              setSelectedQueueItem(null);
+                            }}
+                            className="col-span-2 min-h-[38px] rounded-xl border border-emerald-300 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300"
+                          >
+                            Tandai Sudah Ada di Server
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 <div className="mt-3 flex gap-2">
                   {canPwaQueueActions && (
                     <button

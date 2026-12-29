@@ -298,6 +298,15 @@ export type OfflineQueueStatus = 'PENDING' | 'SYNCING' | 'SYNCED' | 'FAILED' | '
 
 export type OfflineConflictType = 'duplicate' | 'stock_batch' | 'validation' | 'server_busy';
 
+export interface OfflineRetryPolicy {
+  baseDelayMs: number;
+  backoffMultiplier: number;
+  maxDelayMs: number;
+  jitterRatio: number;
+  maxAutoRetries: number;
+  autoRetryEnabled: boolean;
+}
+
 export interface OfflineSaleQueueItem {
   id: string;
   status: OfflineQueueStatus;
