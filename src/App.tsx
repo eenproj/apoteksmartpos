@@ -39,6 +39,9 @@ const MasterDataPage = lazy(() =>
 const LaporanConfigPage = lazy(() =>
   pageImporters.laporanConfig().then((m) => ({default: m.LaporanConfigPage})),
 );
+const PrinterSettingsPage = lazy(() =>
+  pageImporters.printerSettings().then((m) => ({default: m.PrinterSettingsPage})),
+);
 const BackupRestorePage = lazy(() =>
   pageImporters.backupRestore().then((m) => ({default: m.BackupRestorePage})),
 );
@@ -210,9 +213,10 @@ const ApotekWorkspace: React.FC = () => {
       case 'laporan':
       case 'profilApotek':
       case 'pengaturan':
-      case 'printerStruk':
       case 'auditLog':
         return <LaporanConfigPage mode={activePage} />;
+      case 'printerStruk':
+        return <PrinterSettingsPage />;
       case 'backupRestore':
         return <BackupRestorePage />;
       case 'licenses':

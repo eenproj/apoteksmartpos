@@ -240,16 +240,18 @@ export const ReceiptPreviewModal: React.FC<{
   receipt: SaleReceipt | null;
   onClose: () => void;
   onOpenEtiket?: () => void;
-}> = ({receipt, onClose, onOpenEtiket}) => {
+  prefsOverride?: ReceiptPrefs;
+}> = ({receipt, onClose, onOpenEtiket, prefsOverride}) => {
   const {
     user,
     profile,
-    receiptPrefs,
+    receiptPrefs: contextReceiptPrefs,
     printerState,
     connectThermalPrinter,
     printReceiptThermal,
   } = useApotek();
 
+  const receiptPrefs = prefsOverride ?? contextReceiptPrefs;
   const is58 = receiptPrefs.receiptWidth === '58';
   const pageCss = is58
     ? '@page { size: 58mm auto; margin: 2mm; }'
@@ -371,7 +373,7 @@ export const ReceiptPreviewModal: React.FC<{
                     <button
                       type="button"
                       disabled={printerState.printing}
-                      onClick={() => void printReceiptThermal(activeReceipt)}
+                      onClick={() => void printReceiptThermal(activeReceipt, receiptPrefs)}
                       className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:py-2"
                     >
                       <Printer className="h-3.5 w-3.5" />
@@ -400,7 +402,7 @@ export const ReceiptPreviewModal: React.FC<{
                                   : 'serial';
                         const ok = await connectThermalPrinter(target);
                         if (ok) {
-                          await printReceiptThermal(activeReceipt);
+                          await printReceiptThermal(activeReceipt, receiptPrefs);
                         }
                       }}
                       className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50 sm:py-2"

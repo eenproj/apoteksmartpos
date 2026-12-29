@@ -1,9 +1,6 @@
 import React, {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Archive,
-  Bluetooth,
-  Cable,
-  CheckCircle2,
   ChevronRight,
   Download,
   FileDown,
@@ -13,20 +10,16 @@ import {
   ImagePlus,
   Info,
   MonitorSmartphone,
-  Printer,
   RefreshCw,
-  RotateCcw,
   Save,
   ShieldCheck,
   Trash2,
-  Unplug,
   Upload,
-  Usb,
   X,
 } from 'lucide-react';
-const ThermalReceiptSheet = lazy(() =>
-  import('../components/ReceiptPreviewModal').then((m) => ({
-    default: m.ThermalReceiptSheet,
+const PrinterSettingsPage = lazy(() =>
+  import('./PrinterSettingsPage').then((m) => ({
+    default: m.PrinterSettingsPage,
   })),
 );
 import {AnimatedDataSheet, AnimatedSheet} from '../components/AnimatedSheet';
@@ -52,7 +45,7 @@ import {
   formatRupiah,
   sanitizeImageSrc,
 } from '../services/security';
-import type {ApotekProfile, ReportPreviewResponse, SaleReceipt} from '../types/apotek';
+import type {ApotekProfile, ReportPreviewResponse} from '../types/apotek';
 
 interface AuditBackupFileRow {
   id: string;
@@ -82,13 +75,6 @@ export const LaporanConfigPage: React.FC<{
     askConfirm,
     refreshBootstrap,
     refreshProfileStatus,
-    receiptPrefs,
-    saveReceiptPrefs,
-    resetReceiptPrefs,
-    printerState,
-    connectThermalPrinter,
-    disconnectThermalPrinter,
-    testPrintThermal,
   } = useApotek();
 
   const isOwner = Boolean(user?.isLicenseOwner);
@@ -136,9 +122,6 @@ export const LaporanConfigPage: React.FC<{
   const [discPercent, setDiscPercent] = useState(0);
   const [cfgSaving, setCfgSaving] = useState(false);
 
-  // Receipt prefs draft
-  const [rcptDraft, setRcptDraft] = useState(receiptPrefs);
-
   // Reusable mobile-friendly confirmation bottom sheet
   const [confirmSheet, setConfirmSheet] = useState<{
     title: string;
@@ -149,23 +132,6 @@ export const LaporanConfigPage: React.FC<{
     onConfirm: () => void | Promise<void>;
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
-
-  useEffect(() => {
-    setRcptDraft(receiptPrefs);
-  }, [receiptPrefs]);
-
-  const [sampleReceipt, setSampleReceipt] = useState<SaleReceipt | null>(null);
-  useEffect(() => {
-    if (mode !== 'printerStruk') return;
-    let active = true;
-    const cashier = user?.nama || user?.username || 'Kasir Apotek';
-    void import('../services/thermalPrinter').then((m) => {
-      if (active) setSampleReceipt(m.buildSampleReceipt(cashier));
-    });
-    return () => {
-      active = false;
-    };
-  }, [mode, user?.nama, user?.username]);
 
   // Audit Log state
   const [auditTab, setAuditTab] = useState<'logs' | 'retention'>('logs');
@@ -1497,508 +1463,10 @@ export const LaporanConfigPage: React.FC<{
   }
 
   if (mode === 'printerStruk') {
-    const selectedTransport =
-      rcptDraft.preferredTransport === 'usb' || rcptDraft.preferredTransport === 'serial'
-        ? rcptDraft.preferredTransport
-        : 'bluetooth';
-    const anyHardwareSupported =
-      printerState.supported.bluetooth ||
-      printerState.supported.usb ||
-      printerState.supported.serial;
-
     return (
-      <>
-      <div className="grid min-w-0 max-w-full grid-cols-1 gap-3.5 sm:gap-6 xl:grid-cols-12">
-        <div className="space-y-3.5 sm:space-y-5 xl:col-span-7">
-          {/* Koneksi Printer Thermal */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Koneksi Printer Thermal (Bluetooth / USB)
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Cetak struk penjualan ESC/POS langsung ke printer thermal 58 mm atau 80 mm.
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold sm:bg-transparent sm:p-0 dark:bg-slate-800/50 sm:dark:bg-transparent">
-                {printerState.connected ? (
-                  <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span className="break-words">Terhubung · {printerState.deviceName}</span>
-                  </span>
-                ) : (
-                  <span className="text-slate-500 dark:text-slate-400">
-                    {rcptDraft.printerName
-                      ? `Terakhir: ${rcptDraft.printerName} (Belum aktif)`
-                      : 'Belum terhubung'}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="no-scrollbar mt-3.5 flex w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 sm:mt-4 sm:gap-2 dark:bg-slate-800/80">
-              {(
-                [
-                  {id: 'bluetooth', short: 'Bluetooth', label: 'Bluetooth (BLE)', icon: Bluetooth, ok: printerState.supported.bluetooth},
-                  {id: 'usb', short: 'USB', label: 'USB (WebUSB)', icon: Usb, ok: printerState.supported.usb},
-                  {id: 'serial', short: 'Serial', label: 'USB Serial (COM)', icon: Cable, ok: printerState.supported.serial},
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = selectedTransport === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setRcptDraft({...rcptDraft, preferredTransport: tab.id})}
-                    className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition sm:px-3 ${
-                      active
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="sm:hidden">{tab.short}</span>
-                    <span className="hidden sm:inline">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {selectedTransport === 'serial' && (
-              <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
-                <label className="font-semibold text-slate-700 dark:text-slate-300">
-                  Baud Rate Serial:
-                </label>
-                <select
-                  value={rcptDraft.serialBaudRate || 9600}
-                  onChange={(e) =>
-                    setRcptDraft({...rcptDraft, serialBaudRate: Number(e.target.value) || 9600})
-                  }
-                  className="rounded-xl border border-slate-300 px-3 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
-                >
-                  {[9600, 19200, 38400, 115200].map((rate) => (
-                    <option key={rate} value={rate}>
-                      {rate} bps
-                    </option>
-                  ))}
-                </select>
-                <span className="text-[11px] text-slate-500">
-                  Gunakan 9600 bps untuk sebagian besar printer 58 mm / 80 mm atau COM Bluetooth SPP.
-                </span>
-              </div>
-            )}
-
-            {!anyHardwareSupported && (
-              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-                Browser ini belum mendukung Web Bluetooth, WebUSB, atau Web Serial. Gunakan Chrome atau Edge pada desktop/Android (HTTPS) untuk cetak langsung, atau tetap gunakan fitur Cetak Browser.
-              </div>
-            )}
-
-            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-              <button
-                type="button"
-                disabled={
-                  printerState.connecting ||
-                  (selectedTransport === 'bluetooth' && !printerState.supported.bluetooth) ||
-                  (selectedTransport === 'usb' && !printerState.supported.usb) ||
-                  (selectedTransport === 'serial' && !printerState.supported.serial)
-                }
-                onClick={() => void connectThermalPrinter(selectedTransport)}
-                className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-40 sm:min-h-0 sm:w-auto"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                <span>
-                  {printerState.connecting
-                    ? 'Menghubungkan...'
-                    : printerState.connected
-                      ? 'Ganti / Hubungkan Ulang'
-                      : 'Hubungkan Printer'}
-                </span>
-              </button>
-
-              {printerState.connected && (
-                <div className="flex w-full gap-2 sm:w-auto">
-                  <button
-                    type="button"
-                    disabled={printerState.printing}
-                    onClick={() => void testPrintThermal(rcptDraft)}
-                    className="inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-cyan-700 px-4 py-2 text-xs font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 sm:min-h-0 sm:flex-none dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/30"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    <span>{printerState.printing ? 'Mencetak...' : 'Tes Cetak'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConfirmSheet({
-                        title: 'Putuskan Koneksi Printer',
-                        message: `Putuskan sambungan dari "${printerState.deviceName || 'printer thermal'}"? Anda dapat menghubungkannya kembali kapan saja.`,
-                        confirmLabel: 'Ya, Putuskan',
-                        danger: true,
-                        onConfirm: disconnectThermalPrinter,
-                      })
-                    }
-                    className="inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:flex-none dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                  >
-                    <Unplug className="h-3.5 w-3.5" />
-                    <span>Putuskan</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-4 text-xs sm:grid-cols-2 dark:border-slate-800">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={Boolean(rcptDraft.autoPrintThermal)}
-                  onChange={(e) =>
-                    setRcptDraft({...rcptDraft, autoPrintThermal: e.target.checked})
-                  }
-                />
-                <span>Cetak otomatis ke thermal setelah bayar di Kasir</span>
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={Boolean(rcptDraft.autoCut)}
-                  onChange={(e) => setRcptDraft({...rcptDraft, autoCut: e.target.checked})}
-                />
-                <span>Potong kertas otomatis (Auto-Cut ESC/POS)</span>
-              </label>
-            </div>
-          </section>
-
-          {/* Kustom Header & Footer Apotek */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Kustomisasi Header &amp; Footer Apotek
-            </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Sesuaikan identitas kop apotek, informasi izin, serta catatan kaki atau ketentuan retur pada struk.
-            </p>
-
-            <div className="mt-4 space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Judul Header Struk (Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    value={rcptDraft.headerTitle}
-                    onChange={(e) => setRcptDraft({...rcptDraft, headerTitle: e.target.value})}
-                    placeholder={profile.namaApotek || 'Otomatis memakai Nama Apotek'}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Sub-judul / Slogan Apotek
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={rcptDraft.headerSubtitle}
-                    onChange={(e) => setRcptDraft({...rcptDraft, headerSubtitle: e.target.value})}
-                    placeholder="Contoh: Apotek Berizin Resmi · Buka 07.00–22.00"
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Baris Info Tambahan Header (Multi-baris)
-                </label>
-                <textarea
-                  rows={2}
-                  maxLength={240}
-                  value={rcptDraft.headerExtraLines}
-                  onChange={(e) => setRcptDraft({...rcptDraft, headerExtraLines: e.target.value})}
-                  placeholder="Contoh: WhatsApp: 0812-3456-7890&#10;Instagram: @apoteksehat"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2">
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(rcptDraft.showLogo)}
-                    onChange={(e) => setRcptDraft({...rcptDraft, showLogo: e.target.checked})}
-                  />
-                  <span>Tampilkan logo apotek (jika profil memiliki logo)</span>
-                </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(rcptDraft.showAddress)}
-                    onChange={(e) => setRcptDraft({...rcptDraft, showAddress: e.target.checked})}
-                  />
-                  <span>Tampilkan alamat lengkap apotek</span>
-                </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(rcptDraft.showLicenseInfo)}
-                    onChange={(e) =>
-                      setRcptDraft({...rcptDraft, showLicenseInfo: e.target.checked})
-                    }
-                  />
-                  <span>Tampilkan No. SIA, SIPA, Apoteker &amp; Telp</span>
-                </label>
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold">Perataan Header:</span>
-                  <select
-                    value={rcptDraft.headerAlign}
-                    onChange={(e) =>
-                      setRcptDraft({
-                        ...rcptDraft,
-                        headerAlign: e.target.value as 'center' | 'left',
-                      })
-                    }
-                    className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
-                  >
-                    <option value="center">Tengah</option>
-                    <option value="left">Kiri</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(rcptDraft.showThankYou)}
-                    onChange={(e) => setRcptDraft({...rcptDraft, showThankYou: e.target.checked})}
-                  />
-                  <span>Tampilkan Footer Penutup Struk</span>
-                </label>
-
-                {rcptDraft.showThankYou && (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        Pesan Utama Footer
-                      </label>
-                      <textarea
-                        rows={2}
-                        maxLength={200}
-                        value={rcptDraft.footerText}
-                        onChange={(e) => setRcptDraft({...rcptDraft, footerText: e.target.value})}
-                        placeholder="Terima kasih telah berbelanja.&#10;Semoga lekas sehat."
-                        className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        Catatan Tambahan / Syarat Retur
-                      </label>
-                      <textarea
-                        rows={2}
-                        maxLength={240}
-                        value={rcptDraft.footerNote}
-                        onChange={(e) => setRcptDraft({...rcptDraft, footerNote: e.target.value})}
-                        placeholder="Contoh: Retur maksimal 3 hari disertai struk asli & kemasan utuh."
-                        className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
-
-          {/* Ukuran Kertas & Isi Detail Struk */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Ukuran Kertas &amp; Elemen Struk
-            </h2>
-
-            <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:mt-4 sm:grid-cols-3 sm:gap-4">
-              <div>
-                <label className="block text-[11px] font-semibold sm:text-xs">Lebar Kertas</label>
-                <select
-                  value={rcptDraft.receiptWidth}
-                  onChange={(e) => {
-                    const nextW = e.target.value as '58' | '80';
-                    setRcptDraft({
-                      ...rcptDraft,
-                      receiptWidth: nextW,
-                      charsPerLine: nextW === '58' ? 32 : 48,
-                    });
-                  }}
-                  className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:min-h-0 sm:px-3 dark:border-slate-700 dark:bg-slate-800"
-                >
-                  <option value="58">58 mm (Mini)</option>
-                  <option value="80">80 mm (Standar)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold sm:text-xs">Ukuran Huruf</label>
-                <select
-                  value={rcptDraft.fontSize}
-                  onChange={(e) => setRcptDraft({...rcptDraft, fontSize: e.target.value})}
-                  className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs sm:min-h-0 sm:px-3 dark:border-slate-700 dark:bg-slate-800"
-                >
-                  {['9', '10', '11', '12', '13'].map((sz) => (
-                    <option key={sz} value={sz}>
-                      {sz} px
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="col-span-2 sm:col-span-1">
-                <label className="block text-[11px] font-semibold sm:text-xs">
-                  Kolom Karakter ESC/POS
-                </label>
-                <select
-                  value={rcptDraft.charsPerLine || (rcptDraft.receiptWidth === '58' ? 32 : 48)}
-                  onChange={(e) =>
-                    setRcptDraft({...rcptDraft, charsPerLine: Number(e.target.value) || 32})
-                  }
-                  className="mt-1 min-h-[38px] w-full rounded-xl border border-slate-300 px-2.5 py-2 font-mono text-xs sm:min-h-0 sm:px-3 dark:border-slate-700 dark:bg-slate-800"
-                >
-                  <option value={32}>32 kolom (58 mm)</option>
-                  <option value={42}>42 kolom (80 mm rapat)</option>
-                  <option value={48}>48 kolom (80 mm standar)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-1.5 rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs sm:grid-cols-2 sm:gap-2 sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0 dark:border-slate-800 dark:bg-slate-800/40 sm:dark:bg-transparent">
-              {(
-                [
-                  ['showReceiptNo', 'Tampilkan nomor struk'],
-                  ['showCashier', 'Tampilkan nama kasir / petugas'],
-                  ['showPayment', 'Tampilkan metode pembayaran'],
-                  ['showTransactionType', 'Tampilkan jenis transaksi & no. resep'],
-                  ['showBatchInfo', 'Tampilkan nomor batch & tanggal kadaluarsa'],
-                  ['showSubtotal', 'Tampilkan subtotal'],
-                  ['showDiscount', 'Tampilkan diskon'],
-                  ['showTax', 'Tampilkan pajak'],
-                  ['showCashInfo', 'Tampilkan uang diterima & kembalian'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="flex min-h-[30px] items-center gap-2 sm:min-h-0">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(rcptDraft[key])}
-                    onChange={(e) => setRcptDraft({...rcptDraft, [key]: e.target.checked})}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-
-            <div className="mt-5 flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() =>
-                  setConfirmSheet({
-                    title: 'Reset Pengaturan Struk',
-                    message:
-                      'Kembalikan semua kustomisasi header, footer, ukuran kertas, dan elemen struk ke setelan bawaan?',
-                    confirmLabel: 'Ya, Reset Default',
-                    danger: true,
-                    onConfirm: resetReceiptPrefs,
-                  })
-                }
-                className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 hover:bg-slate-50 sm:min-h-0 sm:w-auto dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Reset Default</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setConfirmSheet({
-                    title: 'Simpan Pengaturan Struk',
-                    message: 'Terapkan pengaturan format struk berikut untuk cetak kasir dan thermal?',
-                    summary: [
-                      {label: 'Lebar Kertas', value: `${rcptDraft.receiptWidth} mm`},
-                      {
-                        label: 'Kolom Karakter',
-                        value: `${rcptDraft.charsPerLine || (rcptDraft.receiptWidth === '58' ? 32 : 48)} kolom`,
-                      },
-                      {
-                        label: 'Perataan Header',
-                        value: rcptDraft.headerAlign === 'left' ? 'Rata Kiri' : 'Rata Tengah',
-                      },
-                      {
-                        label: 'Cetak Otomatis',
-                        value: rcptDraft.autoPrintThermal ? 'Aktif' : 'Nonaktif',
-                      },
-                      {
-                        label: 'Auto-Cut ESC/POS',
-                        value: rcptDraft.autoCut ? 'Aktif' : 'Nonaktif',
-                      },
-                    ],
-                    confirmLabel: 'Ya, Simpan',
-                    onConfirm: () => saveReceiptPrefs(rcptDraft),
-                  })
-                }
-                className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-5 py-2.5 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:min-h-0 sm:w-auto"
-              >
-                <Save className="h-3.5 w-3.5" />
-                <span>Simpan Pengaturan Struk</span>
-              </button>
-            </div>
-          </section>
-        </div>
-
-        {/* Live Receipt Preview */}
-        <aside className="xl:col-span-5">
-          <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 xl:sticky xl:top-20 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Pratinjau Langsung Struk
-                </h3>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  Kertas {rcptDraft.receiptWidth} mm ·{' '}
-                  {rcptDraft.charsPerLine || (rcptDraft.receiptWidth === '58' ? 32 : 48)} kolom ·{' '}
-                  {rcptDraft.headerAlign === 'left' ? 'Rata Kiri' : 'Rata Tengah'}
-                </p>
-              </div>
-              {printerState.connected && (
-                <button
-                  type="button"
-                  disabled={printerState.printing}
-                  onClick={() => void testPrintThermal(rcptDraft)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-700 px-3 py-1.5 text-xs font-semibold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 dark:border-cyan-500 dark:text-cyan-300"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>Tes Cetak</span>
-                </button>
-              )}
-            </div>
-
-            <div className="mt-3 max-h-[70vh] overflow-y-auto rounded-xl bg-slate-100 p-2.5 sm:mt-4 sm:p-4 dark:bg-slate-950">
-              {sampleReceipt ? (
-                <Suspense
-                  fallback={<div className="skeleton-shimmer min-h-[380px] w-full rounded-xl" />}
-                >
-                  <ThermalReceiptSheet
-                    receipt={sampleReceipt}
-                    profile={profile}
-                    prefs={rcptDraft}
-                    cashierName={user?.nama || user?.username}
-                  />
-                </Suspense>
-              ) : (
-                <div className="skeleton-shimmer min-h-[380px] w-full rounded-xl" />
-              )}
-            </div>
-          </section>
-        </aside>
-      </div>
-      {renderConfirmSheet()}
-      </>
+      <Suspense fallback={<div className="skeleton-shimmer min-h-[380px] w-full rounded-2xl" />}>
+        <PrinterSettingsPage />
+      </Suspense>
     );
   }
 

@@ -54,7 +54,15 @@ import {useApotek} from '../context/ApotekContext';
 import {apotekApi} from '../services/apotekApi';
 import {isSafeNetworkOfflineError} from '../services/offlineQueue';
 import {calculateCartTotals} from '../services/kasirCalculations';
-import {createBarcodeDetector, openCameraMediaStream} from '../services/barcodeScanner';
+import {
+  createBarcodeDetector,
+  detectBarcodeFromImageFile,
+  listVideoInputDevices,
+  openCameraMediaStream,
+  type CameraDeviceOption,
+  type CameraZoomRange,
+  type UnifiedBarcodeDetector,
+} from '../services/barcodeScanner';
 import {
   buildFefoBatchMap,
   deductFefoBatchesLocally,
@@ -284,6 +292,13 @@ export const KasirPage: React.FC = () => {
   });
   const [scanPaused, setScanPaused] = useState(false);
   const [detectorSupported, setDetectorSupported] = useState(true);
+  const [scannerEngine, setScannerEngine] = useState<'native' | 'wasm' | null>(null);
+  const [cameraError, setCameraError] = useState('');
+  const [cameraDevices, setCameraDevices] = useState<CameraDeviceOption[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState('');
+  const [zoomRange, setZoomRange] = useState<CameraZoomRange | null>(null);
+  const [zoomValue, setZoomValue] = useState(1);
+  const [photoScanning, setPhotoScanning] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [modalBarcodeInput, setModalBarcodeInput] = useState('');
@@ -292,6 +307,7 @@ export const KasirPage: React.FC = () => {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const detectorRef = useRef<UnifiedBarcodeDetector | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const toolbarMenuRef = useRef<HTMLDivElement | null>(null);
   const noResepRef = useRef<HTMLInputElement | null>(null);
@@ -910,7 +926,7 @@ export const KasirPage: React.FC = () => {
   const handleBarcodeLookupRef = useRef(handleBarcodeLookup);
   handleBarcodeLookupRef.current = handleBarcodeLookup;
 
-  const stopCamera = useCallback(() => {
+  const stopCameraStreamOnly = useCallback(() => {
     if (scanRafRef.current !== null) {
       window.cancelAnimationFrame(scanRafRef.current);
       scanRafRef.current = null;
@@ -919,12 +935,21 @@ export const KasirPage: React.FC = () => {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-    scanBusyRef.current = false;
-    setScanPaused(false);
     setTorchSupported(false);
     setTorchOn(false);
-    setCameraOpen(false);
+    setZoomRange(null);
+    setZoomValue(1);
   }, []);
+
+  const stopCamera = useCallback(() => {
+    stopCameraStreamOnly();
+    scanBusyRef.current = false;
+    setScanPaused(false);
+    setCameraError('');
+    setScannerEngine(null);
+    setPhotoScanning(false);
+    setCameraOpen(false);
+  }, [stopCameraStreamOnly]);
 
   const recordScannerFeedback = useCallback((res: BarcodeLookupResult) => {
     const entry: CameraScanHistoryEntry = {
@@ -964,121 +989,214 @@ export const KasirPage: React.FC = () => {
     }
   }, [showToast, torchOn]);
 
-  const startCameraScanner = useCallback(async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      showToast('Browser tidak mendukung akses kamera.', 'error');
-      return;
-    }
-    setScanHistory([]);
-    setLastScanFeedback(null);
-    setModalBarcodeInput('');
-    setScanPaused(false);
-    setTorchOn(false);
-    setDetectorSupported(true);
-    lastScannedRef.current = {code: '', at: 0};
-    scanBusyRef.current = false;
-    setCameraOpen(true);
-
+  const handleZoomChange = useCallback(async (nextZoom: number) => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    setZoomValue(nextZoom);
+    if (!track) return;
     try {
-      const stream = await openCameraMediaStream();
-      if (!cameraOpenRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      streamRef.current = stream;
+      await track.applyConstraints({
+        advanced: [{zoom: nextZoom} as MediaTrackConstraintSet],
+      });
+    } catch {
+      // Ignore unsupported zoom constraints on specific drivers
+    }
+  }, []);
 
-      const track = stream.getVideoTracks()[0];
-      try {
-        const caps = track?.getCapabilities?.() as {torch?: boolean} | undefined;
-        setTorchSupported(Boolean(caps?.torch));
-      } catch {
-        setTorchSupported(false);
+  const startCameraScanner = useCallback(
+    async (options?: {deviceId?: string; keepHistory?: boolean}) => {
+      if (!options?.keepHistory) {
+        setScanHistory([]);
+        setLastScanFeedback(null);
+        setModalBarcodeInput('');
+        lastScannedRef.current = {code: '', at: 0};
       }
+      setScanPaused(false);
+      setCameraError('');
+      setTorchOn(false);
+      setDetectorSupported(true);
+      scanBusyRef.current = false;
+      stopCameraStreamOnly();
+      setCameraOpen(true);
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-
-      let detectorBundle: Awaited<ReturnType<typeof createBarcodeDetector>>;
-      try {
-        detectorBundle = await createBarcodeDetector([
-          'ean_13',
-          'ean_8',
-          'code_128',
-          'code_39',
-          'qr_code',
-          'upc_a',
-          'upc_e',
-        ]);
-      } catch {
-        if (!streamRef.current) return;
-        setDetectorSupported(false);
-        showToast(
-          'Kamera aktif, tetapi pemindai otomatis gagal dimuat. Gunakan input manual di modal atau scanner USB.',
-          'warning',
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError(
+          'Browser ini tidak mendukung akses kamera langsung. Gunakan tombol Scan Foto atau input barcode manual / scanner USB.',
         );
         return;
       }
 
-      if (!streamRef.current || !cameraOpenRef.current) return;
+      try {
+        const stream = await openCameraMediaStream({deviceId: options?.deviceId});
+        if (!cameraOpenRef.current) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
 
-      const {detector, engine} = detectorBundle;
-      const detectIntervalMs = engine === 'wasm' ? 140 : 60;
-      let lastDetectAttemptAt = 0;
+        const track = stream.getVideoTracks()[0];
+        const activeDeviceId = track?.getSettings?.().deviceId || options?.deviceId || '';
+        if (activeDeviceId) setSelectedCameraId(activeDeviceId);
 
-      const scanFrame = async () => {
-        if (!streamRef.current || !videoRef.current) return;
-        const video = videoRef.current;
-        const nowTick = Date.now();
-        if (
-          !scanPausedRef.current &&
-          !scanBusyRef.current &&
-          video.readyState >= 2 &&
-          video.videoWidth > 0 &&
-          nowTick - lastDetectAttemptAt >= detectIntervalMs
-        ) {
-          lastDetectAttemptAt = nowTick;
-          try {
-            const hits = await detector.detect(video);
-            if (hits.length && hits[0].rawValue) {
-              const code = hits[0].rawValue.trim();
-              const now = Date.now();
-              const isSameWithinCooldown =
-                code.toLowerCase() === lastScannedRef.current.code.toLowerCase() &&
-                now - lastScannedRef.current.at < MULTI_SCAN_COOLDOWN_MS;
-              const isAnyTooFast = now - lastScannedRef.current.at < 450;
+        void listVideoInputDevices().then((devices) => {
+          if (cameraOpenRef.current) {
+            setCameraDevices(devices);
+            if (!activeDeviceId && devices.length > 0) {
+              setSelectedCameraId(devices[0].deviceId);
+            }
+          }
+        });
 
-              if (code && !isSameWithinCooldown && !isAnyTooFast) {
-                scanBusyRef.current = true;
-                lastScannedRef.current = {code, at: now};
-                try {
-                  if (!multiScanRef.current) {
-                    stopCamera();
-                    await handleBarcodeLookupRef.current(code);
-                    return;
+        try {
+          const caps = track?.getCapabilities?.() as
+            | {torch?: boolean; zoom?: {min?: number; max?: number; step?: number}}
+            | undefined;
+          setTorchSupported(Boolean(caps?.torch));
+          if (
+            caps?.zoom &&
+            typeof caps.zoom.min === 'number' &&
+            typeof caps.zoom.max === 'number' &&
+            caps.zoom.max > caps.zoom.min
+          ) {
+            const zRange: CameraZoomRange = {
+              min: caps.zoom.min,
+              max: caps.zoom.max,
+              step: typeof caps.zoom.step === 'number' && caps.zoom.step > 0 ? caps.zoom.step : 0.1,
+            };
+            const curZoom = Number((track?.getSettings?.() as {zoom?: number})?.zoom || zRange.min);
+            setZoomRange(zRange);
+            setZoomValue(Math.min(zRange.max, Math.max(zRange.min, curZoom)));
+          } else {
+            setZoomRange(null);
+            setZoomValue(1);
+          }
+        } catch {
+          setTorchSupported(false);
+          setZoomRange(null);
+        }
+
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+
+        let detectorBundle: Awaited<ReturnType<typeof createBarcodeDetector>>;
+        try {
+          detectorBundle = await createBarcodeDetector([
+            'ean_13',
+            'ean_8',
+            'code_128',
+            'code_39',
+            'qr_code',
+            'upc_a',
+            'upc_e',
+            'itf',
+          ]);
+        } catch {
+          if (!streamRef.current) return;
+          setDetectorSupported(false);
+          setScannerEngine(null);
+          showToast(
+            'Kamera aktif, tetapi pemindai otomatis gagal dimuat. Gunakan Scan Foto, input manual, atau scanner USB.',
+            'warning',
+          );
+          return;
+        }
+
+        if (!streamRef.current || !cameraOpenRef.current) return;
+
+        const {detector, engine} = detectorBundle;
+        detectorRef.current = detector;
+        setScannerEngine(engine);
+        const detectIntervalMs = engine === 'wasm' ? 140 : 60;
+        let lastDetectAttemptAt = 0;
+
+        const scanFrame = async () => {
+          if (!streamRef.current || !videoRef.current) return;
+          const video = videoRef.current;
+          const nowTick = Date.now();
+          if (
+            !scanPausedRef.current &&
+            !scanBusyRef.current &&
+            video.readyState >= 2 &&
+            video.videoWidth > 0 &&
+            nowTick - lastDetectAttemptAt >= detectIntervalMs
+          ) {
+            lastDetectAttemptAt = nowTick;
+            try {
+              const hits = await detector.detect(video);
+              if (hits.length && hits[0].rawValue) {
+                const code = hits[0].rawValue.trim();
+                const now = Date.now();
+                const isSameWithinCooldown =
+                  code.toLowerCase() === lastScannedRef.current.code.toLowerCase() &&
+                  now - lastScannedRef.current.at < MULTI_SCAN_COOLDOWN_MS;
+                const isAnyTooFast = now - lastScannedRef.current.at < 450;
+
+                if (code && !isSameWithinCooldown && !isAnyTooFast) {
+                  scanBusyRef.current = true;
+                  lastScannedRef.current = {code, at: now};
+                  try {
+                    if (!multiScanRef.current) {
+                      stopCamera();
+                      await handleBarcodeLookupRef.current(code);
+                      return;
+                    }
+                    const res = await handleBarcodeLookupRef.current(code, {skipFocusInput: true});
+                    recordScannerFeedback(res);
+                  } finally {
+                    scanBusyRef.current = false;
                   }
-                  const res = await handleBarcodeLookupRef.current(code, {skipFocusInput: true});
-                  recordScannerFeedback(res);
-                } finally {
-                  scanBusyRef.current = false;
                 }
               }
+            } catch {
+              // Continue scanning frames
             }
-          } catch {
-            // Continue scanning frames
           }
+          if (streamRef.current) {
+            scanRafRef.current = window.requestAnimationFrame(() => void scanFrame());
+          }
+        };
+        scanRafRef.current = window.requestAnimationFrame(() => void scanFrame());
+      } catch (err) {
+        stopCameraStreamOnly();
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Izin kamera ditolak. Izinkan akses kamera di browser atau gunakan Scan Foto.';
+        setCameraError(message);
+        showToast(message, 'error');
+      }
+    },
+    [recordScannerFeedback, showToast, stopCamera, stopCameraStreamOnly],
+  );
+
+  const handleScanPhotoFile = useCallback(
+    async (file: File) => {
+      setPhotoScanning(true);
+      try {
+        const code = await detectBarcodeFromImageFile(file, detectorRef.current);
+        if (!code) {
+          const msg = 'Barcode tidak terbaca pada foto. Pastikan foto terang dan tidak blur.';
+          showToast(msg, 'warning');
+          recordScannerFeedback({ok: false, code: 'FOTO', message: msg});
+          return;
         }
-        if (streamRef.current) {
-          scanRafRef.current = window.requestAnimationFrame(() => void scanFrame());
+        if (!multiScanRef.current) {
+          stopCamera();
+          await handleBarcodeLookupRef.current(code);
+          return;
         }
-      };
-      scanRafRef.current = window.requestAnimationFrame(() => void scanFrame());
-    } catch (err) {
-      stopCamera();
-      showToast(err instanceof Error ? err.message : 'Izin kamera ditolak.', 'error');
-    }
-  }, [recordScannerFeedback, showToast, stopCamera]);
+        const res = await handleBarcodeLookupRef.current(code, {skipFocusInput: true});
+        recordScannerFeedback(res);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal membaca barcode dari foto.';
+        showToast(msg, 'error');
+      } finally {
+        setPhotoScanning(false);
+      }
+    },
+    [recordScannerFeedback, showToast, stopCamera],
+  );
 
   const handleModalManualScanSubmit = useCallback(
     async (e: React.FormEvent) => {
@@ -3439,6 +3557,13 @@ export const KasirPage: React.FC = () => {
         multiScanMode={multiScanMode}
         scanPaused={scanPaused}
         detectorSupported={detectorSupported}
+        scannerEngine={scannerEngine}
+        cameraError={cameraError}
+        cameraDevices={cameraDevices}
+        selectedCameraId={selectedCameraId}
+        zoomRange={zoomRange}
+        zoomValue={zoomValue}
+        photoScanning={photoScanning}
         torchSupported={torchSupported}
         torchOn={torchOn}
         lookupBusy={lookupBusy}
@@ -3448,6 +3573,13 @@ export const KasirPage: React.FC = () => {
         onToggleMultiScan={() => setMultiScanMode((v) => !v)}
         onTogglePause={() => setScanPaused((p) => !p)}
         onToggleTorch={() => void toggleTorch()}
+        onSelectCamera={(deviceId) => {
+          setSelectedCameraId(deviceId);
+          void startCameraScanner({deviceId, keepHistory: true});
+        }}
+        onChangeZoom={(zoom) => void handleZoomChange(zoom)}
+        onRetryCamera={() => void startCameraScanner({deviceId: selectedCameraId || undefined, keepHistory: true})}
+        onScanPhotoFile={(file) => void handleScanPhotoFile(file)}
         onResetCooldown={() => {
           lastScannedRef.current = {code: '', at: 0};
           showToast('Jeda duplikat direset, siap pindai ulang item yang sama.', 'info');
