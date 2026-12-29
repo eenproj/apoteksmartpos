@@ -23,6 +23,14 @@ import {
   upsertOfflineMutationItem,
   upsertOfflineQueueItem,
 } from '../services/offlineQueue';
+import {
+  clearOfflineSessionVault,
+  getOfflineVaultMeta,
+  saveOfflineSessionVault,
+  unlockOfflineSessionVault,
+  type OfflineVaultMeta,
+  type OfflineVaultUnlockResult,
+} from '../services/offlineSessionVault';
 import type {
   ApotekProfile,
   ApotekProfileStatus,
@@ -157,6 +165,11 @@ interface ApotekContextValue {
   askConfirm: (options: ConfirmOptions) => Promise<boolean>;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  offlineVaultMeta: OfflineVaultMeta;
+  saveOfflinePin: (pin: string, ttlDays?: number) => Promise<OfflineVaultMeta>;
+  disableOfflinePin: () => void;
+  lockSessionWithOfflinePin: () => void;
+  unlockWithOfflinePin: (pin: string) => Promise<OfflineVaultUnlockResult>;
   changeMyPassword: (oldPassword: string, newPassword: string) => Promise<void>;
   refreshBootstrap: (options?: {silent?: boolean; skipStatic?: boolean}) => Promise<void>;
   applyLocalSaleUpdate: (
@@ -322,6 +335,9 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const initialSnapshot = initialTab?.user ? loadDashboardSnapshot(initialTab.user) : null;
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(initialTab?.user));
+  const [offlineVaultMeta, setOfflineVaultMeta] = useState<OfflineVaultMeta>(() =>
+    getOfflineVaultMeta(apotekApi.getEndpoint()),
+  );
   const [isBootstrapping, setIsBootstrapping] = useState(false);
   const [isDashboardSyncing, setIsDashboardSyncing] = useState(false);
   const [user, setUser] = useState<UserSession | null>(() => initialTab?.user || null);
@@ -2104,9 +2120,8 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     [applyBrandingData, applyFastBundleToState, runProgressiveBootstrap, showToast],
   );
 
-  const signOut = useCallback(async () => {
+  const resetLocalSessionState = useCallback(() => {
     bootstrapGenRef.current += 1;
-    await apotekApi.logout();
     clearDashboardChartMemoryCache();
     void import('../services/kasirSearchIndex')
       .then((m) => m.clearKasirPrefetchMemoryCache())
@@ -2131,8 +2146,129 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     setPendingOrdersCount(0);
     saleNotifyCursorRef.current = '';
     setActivePage('dashboard');
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await apotekApi.logout();
+    clearOfflineSessionVault();
+    setOfflineVaultMeta(getOfflineVaultMeta(apotekApi.getEndpoint()));
+    resetLocalSessionState();
     showToast('Anda telah keluar dari sistem.', 'info');
+  }, [resetLocalSessionState, showToast]);
+
+  const saveOfflinePin = useCallback(
+    async (pin: string, ttlDays?: number): Promise<OfflineVaultMeta> => {
+      const snapshot = apotekApi.createSessionSnapshot({
+        features: featureAccessReadyRef.current ? featureAccess : undefined,
+        profileComplete: profileStatusLoadedRef.current ? profileComplete : undefined,
+        profileMissing: profileStatusLoadedRef.current ? profileMissing : undefined,
+      });
+      if (!snapshot) {
+        throw new Error('Tidak ada sesi login aktif. Silakan masuk terlebih dahulu.');
+      }
+      const meta = await saveOfflineSessionVault(pin, snapshot, {ttlDays});
+      setOfflineVaultMeta(meta);
+      showToast('PIN sesi offline terenkripsi berhasil disimpan di perangkat ini.');
+      return meta;
+    },
+    [featureAccess, profileComplete, profileMissing, showToast],
+  );
+
+  const disableOfflinePin = useCallback(() => {
+    clearOfflineSessionVault();
+    setOfflineVaultMeta(getOfflineVaultMeta(apotekApi.getEndpoint()));
+    showToast('PIN sesi offline telah dihapus dari perangkat ini.', 'info');
   }, [showToast]);
+
+  const lockSessionWithOfflinePin = useCallback(() => {
+    const meta = getOfflineVaultMeta(apotekApi.getEndpoint());
+    if (!meta.exists || meta.isExpired || !meta.endpointMatches) {
+      showToast('Aktifkan PIN sesi offline terlebih dahulu untuk mengunci layar.', 'warning');
+      return;
+    }
+    apotekApi.clearLocalAuthOnly();
+    resetLocalSessionState();
+    setOfflineVaultMeta(meta);
+    showToast('Sesi dikunci. Masukkan PIN lokal untuk membuka kembali.', 'info');
+  }, [resetLocalSessionState, showToast]);
+
+  const unlockWithOfflinePin = useCallback(
+    async (pin: string): Promise<OfflineVaultUnlockResult> => {
+      const res = await unlockOfflineSessionVault(pin, apotekApi.getEndpoint());
+      if (!res.ok) {
+        setOfflineVaultMeta(res.meta);
+        return res;
+      }
+      const unlocked = res.payload;
+      apotekApi.restoreUnlockedSession(unlocked);
+      setOfflineVaultMeta(getOfflineVaultMeta(apotekApi.getEndpoint()));
+
+      if (Array.isArray(unlocked.features)) {
+        setFeatureAccess(unlocked.features);
+        setFeatureAccessReady(true);
+        featureAccessReadyRef.current = true;
+      } else {
+        setFeatureAccess([]);
+        setFeatureAccessReady(false);
+        featureAccessReadyRef.current = false;
+      }
+      profileStatusLoadedRef.current = unlocked.profileComplete !== undefined;
+
+      const snapshot = unlocked.user ? loadDashboardSnapshot(unlocked.user) : null;
+      if (unlocked.user) {
+        setData({
+          user: unlocked.user,
+          master: {kategori: [], satuan: [], rak: [], supplier: [], produk: []},
+          dashboard: snapshot?.dashboard || undefined,
+          dataRevision: snapshot?.dataRevision,
+        });
+        if (snapshot?.dataRevision) {
+          lastRevisionRef.current = JSON.stringify(snapshot.dataRevision);
+        }
+      }
+      if (snapshot?.notifications) {
+        setNotifications(snapshot.notifications);
+      }
+      if (typeof snapshot?.pendingOrdersCount === 'number') {
+        setPendingOrdersCount(snapshot.pendingOrdersCount);
+      }
+      if (snapshot?.branding) {
+        applyBrandingData(snapshot.branding);
+      }
+
+      setUser(unlocked.user);
+      setIsAuthenticated(true);
+      setProfileComplete(unlocked.profileComplete !== false);
+      setProfileMissing(Array.isArray(unlocked.profileMissing) ? unlocked.profileMissing : []);
+      lastActivityRef.current = Date.now();
+      lastRevisionCheckRef.current = Date.now();
+      setActivePage(unlocked.profileComplete === false ? 'profilApotek' : 'dashboard');
+      showToast(
+        isOnline
+          ? `Sesi dibuka kembali untuk ${unlocked.user?.nama || 'Pengguna'}.`
+          : `Sesi offline dibuka untuk ${unlocked.user?.nama || 'Pengguna'}. Data tersimpan siap digunakan.`,
+      );
+
+      if (isOnline) {
+        void runProgressiveBootstrap({
+          hasInitialDashboard: Boolean(snapshot?.dashboard?.cards),
+          revisionFresh: false,
+          needsBrandingRefresh: !snapshot?.branding?.logoData,
+          loginUser: unlocked.user,
+        }).catch(async (err) => {
+          if (isAuthSessionError(err) && navigator.onLine) {
+            await signOut();
+            showToast(
+              'Sesi server sudah kedaluwarsa. Silakan login kembali dengan email dan password.',
+              'warning',
+            );
+          }
+        });
+      }
+      return res;
+    },
+    [applyBrandingData, isOnline, runProgressiveBootstrap, showToast, signOut],
+  );
 
   // Verify & sync tab-restored session after first paint without a redundant validateSession roundtrip
   const restoredSyncRanRef = useRef(false);
@@ -2295,19 +2431,25 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     events.forEach((ev) => window.addEventListener(ev, touch, {passive: true}));
     const timer = window.setInterval(() => {
       if (Date.now() - lastActivityRef.current >= IDLE_LOGOUT_MS) {
-        void signOut();
+        const meta = getOfflineVaultMeta(apotekApi.getEndpoint());
+        if (meta.exists && !meta.isExpired && meta.endpointMatches) {
+          lockSessionWithOfflinePin();
+        } else {
+          void signOut();
+        }
       }
     }, 30000);
     return () => {
       events.forEach((ev) => window.removeEventListener(ev, touch));
       window.clearInterval(timer);
     };
-  }, [isAuthenticated, signOut]);
+  }, [isAuthenticated, lockSessionWithOfflinePin, signOut]);
 
   const updateGasEndpoint = useCallback(
     (url: string) => {
       apotekApi.setEndpoint(url);
       setGasEndpoint(apotekApi.getEndpoint());
+      setOfflineVaultMeta(getOfflineVaultMeta(apotekApi.getEndpoint()));
       showToast('Endpoint API Apps Script diperbarui.');
     },
     [showToast],
@@ -2316,6 +2458,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const resetGasEndpoint = useCallback(() => {
     apotekApi.resetEndpoint();
     setGasEndpoint(apotekApi.getEndpoint());
+    setOfflineVaultMeta(getOfflineVaultMeta(apotekApi.getEndpoint()));
     showToast('Endpoint dikembalikan ke URL default aplikasi.');
   }, [showToast]);
 
@@ -2408,6 +2551,11 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         askConfirm,
         signIn,
         signOut,
+        offlineVaultMeta,
+        saveOfflinePin,
+        disableOfflinePin,
+        lockSessionWithOfflinePin,
+        unlockWithOfflinePin,
         changeMyPassword,
         refreshBootstrap,
         applyLocalSaleUpdate,

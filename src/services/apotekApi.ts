@@ -828,6 +828,68 @@ class ApotekSecureClient {
     }
   }
 
+  public createSessionSnapshot(metaOverride?: {
+    features?: string[];
+    profileComplete?: boolean;
+    profileMissing?: string[];
+  }): TabSessionSnapshot | null {
+    if (!this.auth.accessToken || !this.auth.refreshToken || !this.auth.user) return null;
+    const now = Date.now();
+    return {
+      endpoint: this.endpoint,
+      accessToken: this.auth.accessToken,
+      refreshToken: this.auth.refreshToken,
+      accessDeadline: this.auth.accessDeadline,
+      user: this.auth.user,
+      tenant: this.auth.tenant,
+      features: metaOverride?.features ?? this.tabMeta.features,
+      profileComplete:
+        metaOverride?.profileComplete !== undefined
+          ? metaOverride.profileComplete
+          : this.tabMeta.profileComplete,
+      profileMissing: metaOverride?.profileMissing ?? this.tabMeta.profileMissing,
+      savedAt: now,
+      lastActivityAt: now,
+    };
+  }
+
+  public restoreUnlockedSession(snapshot: TabSessionSnapshot): void {
+    this.auth = {
+      accessToken: snapshot.accessToken,
+      refreshToken: snapshot.refreshToken,
+      accessDeadline: Number(snapshot.accessDeadline || 0),
+      user: snapshot.user,
+      tenant: snapshot.tenant || null,
+    };
+    this.tabMeta = {
+      features: snapshot.features,
+      profileComplete: snapshot.profileComplete,
+      profileMissing: snapshot.profileMissing,
+      lastActivityAt: Date.now(),
+    };
+    this.persistTabSession({
+      features: snapshot.features,
+      profileComplete: snapshot.profileComplete,
+      profileMissing: snapshot.profileMissing,
+      lastActivityAt: Date.now(),
+    });
+  }
+
+  public clearLocalAuthOnly(): void {
+    this.clearAllReadCaches();
+    this.clearTabSession();
+    this.auth = {
+      accessToken: '',
+      refreshToken: '',
+      accessDeadline: 0,
+      user: null,
+      tenant: null,
+    };
+    this.tabMeta = {
+      lastActivityAt: 0,
+    };
+  }
+
   public prewarm(): void {
     if (typeof window === 'undefined' || this.isGasHosted()) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
