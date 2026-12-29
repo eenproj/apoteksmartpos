@@ -18,6 +18,7 @@ import {
   Scale,
   Search,
   Shield,
+  Tag,
   Tags,
   Trash2,
   Truck,
@@ -281,6 +282,7 @@ export const MasterDataPage: React.FC<{
   const [loading, setLoading] = useState(false);
   const [selectedProducts, setSelectedProducts] = useState<Record<string, Product>>({});
   const [labelModalSeeds, setLabelModalSeeds] = useState<LabelPrintSeed[] | null>(null);
+  const [labelLayoutMode, setLabelLayoutMode] = useState<'fefo_batch' | 'shelf_price'>('fefo_batch');
   const [loadingLabelForProdId, setLoadingLabelForProdId] = useState<string | null>(null);
 
   // Import Excel product state
@@ -1302,6 +1304,7 @@ export const MasterDataPage: React.FC<{
                     showToast('Tidak ada produk untuk dicetak labelnya.', 'warning');
                     return;
                   }
+                  setLabelLayoutMode('fefo_batch');
                   setLabelModalSeeds(chosen.map(productToMasterSeed));
                 }}
                 className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-cyan-600 px-2 text-[11px] font-bold whitespace-nowrap text-cyan-700 hover:bg-cyan-50 disabled:opacity-40 sm:h-auto sm:gap-1.5 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs dark:border-cyan-500 dark:text-cyan-300 dark:hover:bg-cyan-950/40"
@@ -1316,6 +1319,37 @@ export const MasterDataPage: React.FC<{
                   {Object.keys(selectedProducts).length > 0
                     ? `Cetak Label (${Object.keys(selectedProducts).length})`
                     : 'Cetak Label QR/Barcode'}
+                </span>
+              </button>
+              <button
+                type="button"
+                title="Cetak Label Harga Rak Massal"
+                aria-label="Cetak Label Harga Rak Massal"
+                disabled={products.length === 0 && Object.keys(selectedProducts).length === 0}
+                onClick={() => {
+                  const chosen =
+                    Object.keys(selectedProducts).length > 0
+                      ? Object.values(selectedProducts)
+                      : products;
+                  if (chosen.length === 0) {
+                    showToast('Tidak ada produk untuk dicetak label harganya.', 'warning');
+                    return;
+                  }
+                  setLabelLayoutMode('shelf_price');
+                  setLabelModalSeeds(chosen.map(productToMasterSeed));
+                }}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-emerald-600 px-2 text-[11px] font-bold whitespace-nowrap text-emerald-700 hover:bg-emerald-50 disabled:opacity-40 sm:h-auto sm:gap-1.5 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs dark:border-emerald-500 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+              >
+                <Tag className="h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">
+                  {Object.keys(selectedProducts).length > 0
+                    ? `Harga (${Object.keys(selectedProducts).length})`
+                    : 'Harga Rak'}
+                </span>
+                <span className="hidden sm:inline">
+                  {Object.keys(selectedProducts).length > 0
+                    ? `Label Harga (${Object.keys(selectedProducts).length})`
+                    : 'Label Harga Rak'}
                 </span>
               </button>
               {canImportExportProducts && (
@@ -1780,6 +1814,17 @@ export const MasterDataPage: React.FC<{
                 },
               },
               {
+                key: 'print-shelf-price',
+                label: 'Cetak Label Harga Rak',
+                icon: <Tag className="h-4 w-4" />,
+                variant: 'secondary',
+                onClick: () => {
+                  setActionProduct(null);
+                  setLabelLayoutMode('shelf_price');
+                  setLabelModalSeeds([productToMasterSeed(p)]);
+                },
+              },
+              {
                 key: 'print-label',
                 label: busyLabel ? 'Memuat Label...' : 'Cetak Label QR / FEFO',
                 icon: busyLabel ? (
@@ -1791,6 +1836,7 @@ export const MasterDataPage: React.FC<{
                 disabled: busyLabel,
                 onClick: () => {
                   setActionProduct(null);
+                  setLabelLayoutMode('fefo_batch');
                   void openProductLabelPrint(p);
                 },
               },
@@ -2171,7 +2217,12 @@ export const MasterDataPage: React.FC<{
             <BatchLabelPrintModal
               open
               initialItems={labelModalSeeds || []}
-              title="Cetak Label QR Code & Barcode Produk / Batch FEFO"
+              initialLayoutMode={labelLayoutMode}
+              title={
+                labelLayoutMode === 'shelf_price'
+                  ? 'Cetak Label Harga Rak Produk (Massal)'
+                  : 'Cetak Label QR Code & Barcode Produk / Batch FEFO'
+              }
               onClose={() => setLabelModalSeeds(null)}
             />
           </Suspense>

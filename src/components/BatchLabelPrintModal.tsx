@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Tag,
   Trash2,
   X,
   ZoomIn,
@@ -49,11 +50,19 @@ interface LabelQueueItem extends LabelPrintSeed {
   source: 'batch' | 'master';
 }
 
-type LabelPaperPreset = 'thermal_50x30' | 'thermal_40x30' | 'thermal_60x40' | 'a4_21' | 'a4_32';
+export type LabelLayoutMode = 'fefo_batch' | 'shelf_price';
+export type LabelPaperPreset =
+  | 'thermal_50x30'
+  | 'thermal_40x30'
+  | 'thermal_60x40'
+  | 'thermal_58x30_price'
+  | 'a4_shelf_24'
+  | 'a4_21'
+  | 'a4_32';
 type LabelCodeMode = 'both' | 'qr' | 'barcode';
 type LabelQrPayloadMode = 'batch_fefo' | 'product_code';
 
-interface PresetSpec {
+export interface PresetSpec {
   id: LabelPaperPreset;
   label: string;
   subtitle: string;
@@ -62,9 +71,10 @@ interface PresetSpec {
   heightMm: number;
   cols: number;
   pageCss: string;
+  shelfOptimized?: boolean;
 }
 
-const PRESET_SPECS: Record<LabelPaperPreset, PresetSpec> = {
+export const LABEL_PAPER_PRESETS: Record<LabelPaperPreset, PresetSpec> = {
   thermal_50x30: {
     id: 'thermal_50x30',
     label: 'Thermal 50 × 30 mm',
@@ -95,6 +105,28 @@ const PRESET_SPECS: Record<LabelPaperPreset, PresetSpec> = {
     cols: 1,
     pageCss: '@page { size: 60mm 40mm; margin: 2mm; }',
   },
+  thermal_58x30_price: {
+    id: 'thermal_58x30_price',
+    label: 'Thermal 58 × 30 mm (Label Rak)',
+    subtitle: 'Roll lebar khusus label harga & barcode rak',
+    isThermal: true,
+    widthMm: 58,
+    heightMm: 30,
+    cols: 1,
+    pageCss: '@page { size: 58mm 30mm; margin: 1.5mm; }',
+    shelfOptimized: true,
+  },
+  a4_shelf_24: {
+    id: 'a4_shelf_24',
+    label: 'A4 · Label Harga Rak 24 (66 × 33 mm)',
+    subtitle: 'Grid 3 kolom proporsional untuk strip rak apotek',
+    isThermal: false,
+    widthMm: 66,
+    heightMm: 33,
+    cols: 3,
+    pageCss: '@page { size: A4 portrait; margin: 6mm; }',
+    shelfOptimized: true,
+  },
   a4_21: {
     id: 'a4_21',
     label: 'Kertas A4 · 21 Label (63 × 38 mm)',
@@ -117,6 +149,8 @@ const PRESET_SPECS: Record<LabelPaperPreset, PresetSpec> = {
   },
 };
 
+const PRESET_SPECS = LABEL_PAPER_PRESETS;
+
 const LABEL_PREFS_KEY = 'apotek_batch_label_prefs_v1';
 
 function normalizeIsoDate(value?: unknown): string {
@@ -134,13 +168,21 @@ function normalizeIsoDate(value?: unknown): string {
   return '';
 }
 
-function sanitizeCode128(value: string): string {
+export function sanitizeCode128(value: string): string {
   return value.replace(/[^\x20-\x7E]/g, '').trim();
 }
 
-function buildBarcodeValue(item: LabelQueueItem): string {
+export function buildLabelBarcodeValue(item: {
+  Barcode?: string;
+  KodeProduk?: string;
+  ProdukID?: string | number;
+}): string {
   const candidate = String(item.Barcode || '').trim() || String(item.KodeProduk || '').trim();
   return sanitizeCode128(candidate) || sanitizeCode128(String(item.ProdukID || 'OBAT'));
+}
+
+function buildBarcodeValue(item: LabelQueueItem): string {
+  return buildLabelBarcodeValue(item);
 }
 
 function buildQrValue(item: LabelQueueItem, mode: LabelQrPayloadMode): string {
@@ -202,8 +244,15 @@ export const BatchLabelPrintModal: React.FC<{
   open: boolean;
   initialItems: LabelPrintSeed[];
   title?: string;
+  initialLayoutMode?: LabelLayoutMode;
   onClose: () => void;
-}> = ({open, initialItems, title = 'Cetak Label QR Code & Barcode FEFO', onClose}) => {
+}> = ({
+  open,
+  initialItems,
+  title = 'Cetak Label QR Code & Barcode FEFO',
+  initialLayoutMode,
+  onClose,
+}) => {
   const {data, showToast} = useApotek();
   const sheetAnim = useAnimatedSheetPresence(open);
 
@@ -217,6 +266,9 @@ export const BatchLabelPrintModal: React.FC<{
   }, []);
 
   const [queue, setQueue] = useState<LabelQueueItem[]>([]);
+  const [layoutMode, setLayoutMode] = useState<LabelLayoutMode>(
+    initialLayoutMode || ((savedPrefs.layoutMode as LabelLayoutMode) || 'fefo_batch'),
+  );
   const [preset, setPreset] = useState<LabelPaperPreset>(
     (savedPrefs.preset as LabelPaperPreset) || 'thermal_50x30',
   );
@@ -243,6 +295,7 @@ export const BatchLabelPrintModal: React.FC<{
   );
 
   const [addSearch, setAddSearch] = useState('');
+  const [bulkRackId, setBulkRackId] = useState('');
   const [fetchingBatchesId, setFetchingBatchesId] = useState<string | null>(null);
   const [fetchingAllBatches, setFetchingAllBatches] = useState(false);
   const [mobileTab, setMobileTab] = useState<'config' | 'preview'>('config');
@@ -255,6 +308,17 @@ export const BatchLabelPrintModal: React.FC<{
   useEffect(() => {
     if (!open) return;
     setMobileTab('config');
+    setBulkRackId('');
+    if (initialLayoutMode) {
+      setLayoutMode(initialLayoutMode);
+      if (initialLayoutMode === 'shelf_price') {
+        setCodeMode('barcode');
+        setShowPrice(true);
+        setPreset((prev) =>
+          LABEL_PAPER_PRESETS[prev]?.shelfOptimized ? prev : 'a4_shelf_24',
+        );
+      }
+    }
     setQueue(
       initialItems.map((item) => ({
         ...item,
@@ -263,13 +327,14 @@ export const BatchLabelPrintModal: React.FC<{
         source: item.source || (item.NoBatch ? 'batch' : 'master'),
       })),
     );
-  }, [open, initialItems]);
+  }, [open, initialItems, initialLayoutMode]);
 
   useEffect(() => {
     try {
       localStorage.setItem(
         LABEL_PREFS_KEY,
         JSON.stringify({
+          layoutMode,
           preset,
           codeMode,
           qrPayloadMode,
@@ -283,9 +348,25 @@ export const BatchLabelPrintModal: React.FC<{
     } catch {
       // Ignore storage failures
     }
-  }, [preset, codeMode, qrPayloadMode, showApotekName, showPrice, showRack, showFefoRank, sortFefo]);
+  }, [
+    layoutMode,
+    preset,
+    codeMode,
+    qrPayloadMode,
+    showApotekName,
+    showPrice,
+    showRack,
+    showFefoRank,
+    sortFefo,
+  ]);
 
-  const orderedQueue = useMemo(() => (sortFefo ? sortQueueFefo(queue) : queue), [queue, sortFefo]);
+  const orderedQueue = useMemo(
+    () =>
+      sortFefo && layoutMode === 'fefo_batch'
+        ? sortQueueFefo(queue)
+        : queue,
+    [queue, sortFefo, layoutMode],
+  );
 
   // Compute FEFO sequence rank per product (1 = earliest expiry among queued batches for that product)
   const fefoRankMap = useMemo(() => {
@@ -450,6 +531,62 @@ export const BatchLabelPrintModal: React.FC<{
       },
     ]);
     setAddSearch('');
+  };
+
+  const handleLoadProductsByRack = () => {
+    if (!bulkRackId) {
+      showToast('Pilih lokasi rak terlebih dahulu.', 'warning');
+      return;
+    }
+    const matching = masterProducts.filter(
+      (p) =>
+        String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF' &&
+        String(p.RakID || '') === bulkRackId,
+    );
+    if (matching.length === 0) {
+      showToast('Tidak ada produk aktif pada rak tersebut.', 'info');
+      return;
+    }
+    let added = 0;
+    setQueue((prev) => {
+      const existing = new Set(prev.map((x) => `${x.ProdukID}|MASTER`));
+      const next = [...prev];
+      matching.forEach((prod) => {
+        const pid = String(prod.ID);
+        const key = `${pid}|MASTER`;
+        if (existing.has(key)) return;
+        existing.add(key);
+        added += 1;
+        next.push({
+          key,
+          ProdukID: pid,
+          KodeProduk: prod.KodeProduk,
+          Barcode: prod.Barcode || '',
+          NamaProduk: prod.NamaProduk,
+          Satuan: prod.Satuan || '',
+          NoBatch: '',
+          Expired: '',
+          HargaJual: Number(prod.HargaJual || 0),
+          LokasiRak: prod.RakNama || rackMap.get(String(prod.RakID || '')) || '',
+          copies: 1,
+          source: 'master',
+        });
+      });
+      return next;
+    });
+    const rackLabel = rackMap.get(bulkRackId) || 'Rak';
+    showToast(
+      added > 0
+        ? `${added} produk dari ${rackLabel} ditambahkan ke antrean.`
+        : `Semua produk aktif dari ${rackLabel} sudah ada di antrean.`,
+      added > 0 ? 'success' : 'info',
+    );
+  };
+
+  const setAllCopies = (count: number) => {
+    const clamped = Math.max(1, Math.min(200, Math.round(count)));
+    setQueue((prev) => prev.map((x) => ({...x, copies: clamped})));
+    showToast(`Semua item diatur menjadi ${clamped}× label.`);
   };
 
   const expandItemToFefoBatches = async (item: LabelQueueItem) => {
@@ -644,6 +781,134 @@ export const BatchLabelPrintModal: React.FC<{
           : codeMode === 'qr'
             ? 'h-14 w-14'
             : 'h-11 w-11';
+
+    if (layoutMode === 'shelf_price') {
+      return (
+        <div
+          style={cardStyle}
+          className={`flex flex-col justify-between overflow-hidden bg-white text-slate-950 ${
+            forPrint
+              ? activeSpec.isThermal
+                ? 'p-0.5'
+                : 'rounded border border-dashed border-slate-500 p-2'
+              : isPreviewEnlarged
+                ? 'rounded-xl border border-slate-300 p-3 shadow-sm'
+                : 'rounded-lg border border-slate-300 p-2 shadow-xs'
+          }`}
+        >
+          {/* Top header: Apotek name + Rack badge */}
+          {(showApotekName || (showRack && rackText)) && (
+            <div
+              className={`flex items-center justify-between gap-1 border-b border-slate-900 pb-0.5 leading-none ${
+                isPreviewEnlarged ? 'text-[9.5px]' : 'text-[7.5px]'
+              }`}
+            >
+              <span className="truncate font-extrabold tracking-wide text-slate-700 uppercase">
+                {showApotekName ? apotekName : ''}
+              </span>
+              {showRack && rackText ? (
+                <span className="shrink-0 rounded bg-slate-900 px-1 py-0.5 font-mono font-bold text-white uppercase">
+                  {rackText}
+                </span>
+              ) : null}
+            </div>
+          )}
+
+          {/* Product name & unit */}
+          <div className="mt-0.5">
+            <div
+              className={`line-clamp-2 leading-tight font-extrabold text-slate-950 ${
+                isPreviewEnlarged
+                  ? 'text-[13px]'
+                  : compact
+                    ? 'text-[9.5px]'
+                    : wide
+                      ? 'text-[11px]'
+                      : 'text-[10px]'
+              }`}
+            >
+              {item.NamaProduk}
+            </div>
+          </div>
+
+          {/* Dominant Shelf Price + optional compact QR */}
+          <div className="my-0.5 flex items-center justify-between gap-1.5">
+            {(codeMode === 'both' || codeMode === 'qr') && (
+              <div
+                className={`shrink-0 bg-white ${
+                  isPreviewEnlarged ? 'h-12 w-12' : 'h-9 w-9'
+                }`}
+              >
+                {qrUrl ? (
+                  <img
+                    src={qrUrl}
+                    alt={`QR ${item.KodeProduk}`}
+                    className="aspect-square h-full w-full object-contain"
+                    style={{imageRendering: 'pixelated'}}
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center border border-slate-200 text-[7px] text-slate-400">
+                    QR
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="min-w-0 flex-1 text-right">
+              <div
+                className={`font-mono font-black tracking-tight text-slate-950 tabular-nums leading-none ${
+                  isPreviewEnlarged
+                    ? 'text-[22px]'
+                    : compact
+                      ? 'text-[14px]'
+                      : wide
+                        ? 'text-[18px]'
+                        : 'text-[16px]'
+                }`}
+              >
+                {Number(item.HargaJual || 0) > 0
+                  ? formatRupiah(Number(item.HargaJual || 0))
+                  : 'Rp -'}
+              </div>
+              <div
+                className={`mt-0.5 truncate font-semibold text-slate-600 ${
+                  isPreviewEnlarged ? 'text-[9.5px]' : 'text-[7.5px]'
+                }`}
+              >
+                {item.Satuan ? `per ${item.Satuan}` : ''}
+                {item.Satuan && item.KodeProduk ? ' · ' : ''}
+                <span className="font-mono">{item.KodeProduk}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Full-width 1D Barcode */}
+          {(codeMode === 'both' || codeMode === 'barcode') && (
+            <div className="border-t border-slate-200 pt-0.5">
+              {barcodeUrl ? (
+                <img
+                  src={barcodeUrl}
+                  alt={`Barcode ${barcodeVal}`}
+                  className={`w-full object-fill ${
+                    isPreviewEnlarged ? 'h-9' : compact ? 'h-4' : wide ? 'h-6' : 'h-5'
+                  }`}
+                />
+              ) : (
+                <div className="text-center font-mono text-[8px] text-slate-500">
+                  {barcodeVal}
+                </div>
+              )}
+              <div
+                className={`mt-0.5 truncate text-center font-mono leading-none font-bold tracking-wider text-slate-800 ${
+                  isPreviewEnlarged ? 'text-[10px]' : 'text-[7.5px]'
+                }`}
+              >
+                {barcodeVal}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
 
     return (
       <div
@@ -864,6 +1129,45 @@ export const BatchLabelPrintModal: React.FC<{
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
                 {/* Paper & Format settings */}
                 <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                      Mode Tata Letak Label
+                    </label>
+                    <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-white p-1 text-xs dark:border-slate-700 dark:bg-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => setLayoutMode('fefo_batch')}
+                        className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                          layoutMode === 'fefo_batch'
+                            ? 'bg-cyan-700 text-white'
+                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <QrCode className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">FEFO Batch</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLayoutMode('shelf_price');
+                          setShowPrice(true);
+                          if (codeMode === 'qr') setCodeMode('both');
+                          if (!LABEL_PAPER_PRESETS[preset]?.shelfOptimized) {
+                            setPreset('a4_shelf_24');
+                          }
+                        }}
+                        className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                          layoutMode === 'shelf_price'
+                            ? 'bg-cyan-700 text-white'
+                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Tag className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Label Harga Rak</span>
+                      </button>
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
                       Ukuran Kertas / Stiker
@@ -910,7 +1214,7 @@ export const BatchLabelPrintModal: React.FC<{
                     </div>
                   </div>
 
-                  {(codeMode === 'both' || codeMode === 'qr') && (
+                  {layoutMode === 'fefo_batch' && (codeMode === 'both' || codeMode === 'qr') && (
                     <div className="sm:col-span-2">
                       <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
                         Isi Data QR Code
@@ -1005,18 +1309,59 @@ export const BatchLabelPrintModal: React.FC<{
                         </button>
                       )}
                       {queue.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setQueue((prev) => prev.map((x) => ({...x, copies: 1})))
-                          }
-                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                        >
-                          Reset 1×
-                        </button>
+                        <>
+                          <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
+                            {[1, 2, 3, 5].map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                onClick={() => setAllCopies(cnt)}
+                                title={`Atur semua item menjadi ${cnt} salinan`}
+                                className="rounded px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-slate-700 hover:bg-cyan-50 hover:text-cyan-700 dark:text-slate-300 dark:hover:bg-cyan-950/50 dark:hover:text-cyan-300"
+                              >
+                                {cnt}×
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setQueue([])}
+                            className="rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/30"
+                          >
+                            Kosongkan
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
+
+                  {/* Bulk load all active products from a pharmacy rack */}
+                  {(data?.master?.rak || []).length > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2 dark:border-slate-800 dark:bg-slate-800/40">
+                      <select
+                        value={bulkRackId}
+                        onChange={(e) => setBulkRackId(e.target.value)}
+                        aria-label="Pilih rak untuk memuat produk massal"
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <option value="">Muat massal berdasarkan rak...</option>
+                        {(data?.master?.rak || []).map((r) => (
+                          <option key={String(r.ID)} value={String(r.ID)}>
+                            {r.Nama}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!bulkRackId}
+                        onClick={handleLoadProductsByRack}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-cyan-700 dark:hover:bg-cyan-800"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Muat Rak</span>
+                      </button>
+                    </div>
+                  )}
 
                   {/* Quick search to add product */}
                   <div className="relative mt-2">

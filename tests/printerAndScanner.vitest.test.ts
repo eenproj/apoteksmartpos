@@ -8,6 +8,11 @@ import {
   RECEIPT_FORMAT_PRESETS,
   applyReceiptFormatPreset,
 } from '../src/pages/PrinterSettingsPage';
+import {
+  LABEL_PAPER_PRESETS,
+  buildLabelBarcodeValue,
+  sanitizeCode128,
+} from '../src/components/BatchLabelPrintModal';
 import type {ApotekProfile, ReceiptPrefs} from '../src/types/apotek';
 
 function bytesContain(haystack: Uint8Array, needle: number[]): boolean {
@@ -174,5 +179,29 @@ describe('Camera barcode scanner device enumeration', () => {
         Object.defineProperty(globalThis.navigator, 'mediaDevices', orig);
       }
     }
+  });
+});
+
+describe('Shelf price-tag barcode label presets & Code128 helper', () => {
+  it('defines shelf-optimized A4 and thermal paper presets with valid print CSS', () => {
+    expect(LABEL_PAPER_PRESETS.a4_shelf_24.shelfOptimized).toBe(true);
+    expect(LABEL_PAPER_PRESETS.a4_shelf_24.isThermal).toBe(false);
+    expect(LABEL_PAPER_PRESETS.a4_shelf_24.cols).toBe(3);
+    expect(LABEL_PAPER_PRESETS.a4_shelf_24.pageCss).toContain('A4');
+
+    expect(LABEL_PAPER_PRESETS.thermal_58x30_price.shelfOptimized).toBe(true);
+    expect(LABEL_PAPER_PRESETS.thermal_58x30_price.isThermal).toBe(true);
+    expect(LABEL_PAPER_PRESETS.thermal_58x30_price.widthMm).toBe(58);
+  });
+
+  it('prefers barcode, falls back to SKU then product ID, and strips non-ASCII chars', () => {
+    expect(sanitizeCode128('8991234\u00e9567890')).toBe('8991234567890');
+    expect(
+      buildLabelBarcodeValue({Barcode: '8991234567890', KodeProduk: 'OBT-01', ProdukID: '99'}),
+    ).toBe('8991234567890');
+    expect(buildLabelBarcodeValue({Barcode: '', KodeProduk: 'OBT-01', ProdukID: '99'})).toBe(
+      'OBT-01',
+    );
+    expect(buildLabelBarcodeValue({Barcode: '   ', KodeProduk: '', ProdukID: '99'})).toBe('99');
   });
 });
