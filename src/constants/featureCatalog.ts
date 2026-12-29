@@ -230,6 +230,34 @@ export const FEATURE_CATALOG_CATEGORIES: FeatureCategoryGroup[] = [
         label: 'Sinkronisasi Offline PWA',
         subFeatures: [
           {
+            key: 'pwaOfflineOverview',
+            label: 'Sinkronisasi Offline PWA & Cache Lokal',
+          },
+          {
+            key: 'pwaOfflineQueueView',
+            label: 'Antrean Penjualan Offline',
+          },
+          {
+            key: 'pwaOfflineServiceWorker',
+            label: 'Service Worker & Cache API',
+          },
+          {
+            key: 'pwaOfflineBrowserStorage',
+            label: 'Penyimpanan Cache Browser',
+          },
+          {
+            key: 'pwaOfflineSyncButton',
+            label: 'Tombol "Sinkronkan Antrean"',
+          },
+          {
+            key: 'pwaOfflineCheckDbButton',
+            label: 'Tombol "Cek Integritas DB"',
+          },
+          {
+            key: 'pwaOfflinePingGasButton',
+            label: 'Tombol "Uji Latensi GAS"',
+          },
+          {
             key: 'pwaOfflineDiagnostics',
             label: 'Uji Koneksi, Service Worker & Cache API',
           },
@@ -334,6 +362,13 @@ export const DEFAULT_TENANT_FEATURE_CATALOG: Record<string, string> = {
   dataIntegrityRecovery: 'Integrity Engine — Tab 04 Backup & Recovery Engine',
   dataIntegrityPrevention: 'Integrity Engine — Tab 05 Prevention & Stress Test',
   pwaOfflineSync: 'Health Center — Sinkronisasi Offline PWA',
+  pwaOfflineOverview: 'Offline PWA — Sinkronisasi Offline PWA & Cache Lokal',
+  pwaOfflineQueueView: 'Offline PWA — Antrean Penjualan Offline',
+  pwaOfflineServiceWorker: 'Offline PWA — Service Worker & Cache API',
+  pwaOfflineBrowserStorage: 'Offline PWA — Penyimpanan Cache Browser',
+  pwaOfflineSyncButton: 'Offline PWA — Tombol "Sinkronkan Antrean"',
+  pwaOfflineCheckDbButton: 'Offline PWA — Tombol "Cek Integritas DB"',
+  pwaOfflinePingGasButton: 'Offline PWA — Tombol "Uji Latensi GAS"',
   pwaOfflineDiagnostics: 'Offline PWA — Uji Koneksi, Service Worker & Cache API',
   pwaOfflineQueueActions: 'Offline PWA — Kelola & Sinkronkan Antrean Offline',
   realtimeLogs: 'Health Center — Diagnostik Log Real-Time',
@@ -554,6 +589,13 @@ export const TENANT_MODULE_PRESETS: Array<{id: string; label: string; keys: stri
       'dataIntegrityScan',
       'dataIntegrityStockRecon',
       'pwaOfflineSync',
+      'pwaOfflineOverview',
+      'pwaOfflineQueueView',
+      'pwaOfflineServiceWorker',
+      'pwaOfflineBrowserStorage',
+      'pwaOfflineSyncButton',
+      'pwaOfflineCheckDbButton',
+      'pwaOfflinePingGasButton',
       'pwaOfflineDiagnostics',
       'pwaOfflineQueueActions',
       'realtimeLogs',

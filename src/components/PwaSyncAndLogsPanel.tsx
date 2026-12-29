@@ -279,6 +279,13 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
 
   const canPwaDiagnostics = isOwner || hasFeature('pwaOfflineDiagnostics');
   const canPwaQueueActions = isOwner || hasFeature('pwaOfflineQueueActions');
+  const canPwaOverview = isOwner || hasFeature('pwaOfflineOverview');
+  const canPwaQueueView = isOwner || hasFeature('pwaOfflineQueueView');
+  const canPwaServiceWorker = isOwner || hasFeature('pwaOfflineServiceWorker');
+  const canPwaBrowserStorage = isOwner || hasFeature('pwaOfflineBrowserStorage');
+  const canPwaSyncButton = isOwner || hasFeature('pwaOfflineSyncButton');
+  const canPwaCheckDbButton = isOwner || hasFeature('pwaOfflineCheckDbButton');
+  const canPwaPingGasButton = isOwner || hasFeature('pwaOfflinePingGasButton');
   const canExportLogs = isOwner || hasFeature('realtimeLogsExport');
   const canOpenDbHealth = isOwner || hasFeature('systemHealth');
   const canViewServerAudit = isOwner || hasFeature('auditLog');
@@ -801,63 +808,90 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
   };
 
   if (mode === 'pwaOfflineSync') {
+    const showCheckDbBtn = canOpenDbHealth && canPwaCheckDbButton;
+    const showPingGasBtn = canPwaPingGasButton;
+    const showSyncBtn = canPwaSyncButton;
+    const showHeaderActions = showCheckDbBtn || showPingGasBtn || showSyncBtn;
+    const showTopSection = canPwaOverview || showHeaderActions;
+    const showSwOrStorageGrid = canPwaServiceWorker || canPwaBrowserStorage;
+    const hasAnyPwaSection =
+      showTopSection || canPwaQueueView || showSwOrStorageGrid || canPwaDiagnostics;
+
     return (
       <div className="min-w-0 max-w-full space-y-4 sm:space-y-6">
-        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-            <div className="min-w-0">
-              <h2 className="break-words text-base font-bold text-slate-900 dark:text-white">
-                Sinkronisasi Offline PWA &amp; Cache Lokal
-              </h2>
-              <p className="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">
-                Pantau konektivitas endpoint GAS · kelola antrean transaksi offline · periksa Service Worker dan CacheStorage.
-              </p>
-            </div>
-            <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:w-auto sm:gap-2">
-              {canOpenDbHealth && (
-                <button
-                  type="button"
-                  onClick={() => setActivePage('systemHealth')}
-                  className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 sm:flex-none sm:px-3.5 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <Database className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Cek Integritas DB</span>
-                </button>
-              )}
-              {canPwaDiagnostics && (
-                <button
-                  type="button"
-                  disabled={pingBusy}
-                  onClick={() => void handlePingGateway()}
-                  className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 disabled:opacity-50 sm:flex-none sm:px-3.5 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <Activity className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{pingBusy ? 'Menguji...' : 'Uji Latensi GAS'}</span>
-                </button>
-              )}
-              {canPwaQueueActions && (
-                <button
-                  type="button"
-                  disabled={
-                    isSyncingOffline ||
-                    !isOnline ||
-                    offlineCounts.pending + offlineCounts.conflict + offlineCounts.failed === 0
-                  }
-                  onClick={() => void syncOfflineQueue(true)}
-                  className="inline-flex w-full min-w-0 items-center justify-center gap-1.5 rounded-lg bg-cyan-700 px-4 py-2 text-xs font-bold text-white whitespace-nowrap hover:bg-cyan-800 disabled:opacity-50 sm:w-auto"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isSyncingOffline ? 'animate-spin' : ''}`} />
-                  <span className="truncate">
-                    {isSyncingOffline
-                      ? 'Menyinkronkan...'
-                      : `Sinkronkan Antrean (${offlineCounts.pending + offlineCounts.conflict + offlineCounts.failed})`}
-                  </span>
-                </button>
-              )}
-            </div>
-          </div>
+        {!hasAnyPwaSection && (
+          <section className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+            <ShieldAlert className="mx-auto mb-2 h-6 w-6 text-slate-400" />
+            <p className="font-semibold text-slate-700 dark:text-slate-200">
+              Akses sub-fitur Sinkronisasi Offline PWA dibatasi
+            </p>
+            <p className="mt-1">
+              Hubungi Admin atau Pemilik Skrip untuk mengaktifkan sub-fitur pada Manajemen Modul &amp; Fitur Tenant.
+            </p>
+          </section>
+        )}
 
-          <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:mt-5 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-800">
+        {showTopSection && (
+          <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+              {canPwaOverview && (
+                <div className="min-w-0">
+                  <h2 className="break-words text-base font-bold text-slate-900 dark:text-white">
+                    Sinkronisasi Offline PWA &amp; Cache Lokal
+                  </h2>
+                  <p className="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">
+                    Pantau konektivitas endpoint GAS · kelola antrean transaksi offline · periksa Service Worker dan CacheStorage.
+                  </p>
+                </div>
+              )}
+              {showHeaderActions && (
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:w-auto sm:gap-2">
+                  {showCheckDbBtn && (
+                    <button
+                      type="button"
+                      onClick={() => setActivePage('systemHealth')}
+                      className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 sm:flex-none sm:px-3.5 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Database className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">Cek Integritas DB</span>
+                    </button>
+                  )}
+                  {showPingGasBtn && (
+                    <button
+                      type="button"
+                      disabled={pingBusy}
+                      onClick={() => void handlePingGateway()}
+                      className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 disabled:opacity-50 sm:flex-none sm:px-3.5 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Activity className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{pingBusy ? 'Menguji...' : 'Uji Latensi GAS'}</span>
+                    </button>
+                  )}
+                  {showSyncBtn && (
+                    <button
+                      type="button"
+                      disabled={
+                        isSyncingOffline ||
+                        !isOnline ||
+                        offlineCounts.pending + offlineCounts.conflict + offlineCounts.failed === 0
+                      }
+                      onClick={() => void syncOfflineQueue(true)}
+                      className="inline-flex w-full min-w-0 items-center justify-center gap-1.5 rounded-lg bg-cyan-700 px-4 py-2 text-xs font-bold text-white whitespace-nowrap hover:bg-cyan-800 disabled:opacity-50 sm:w-auto"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+                      <span className="truncate">
+                        {isSyncingOffline
+                          ? 'Menyinkronkan...'
+                          : `Sinkronkan Antrean (${offlineCounts.pending + offlineCounts.conflict + offlineCounts.failed})`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {canPwaOverview && (
+              <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:mt-5 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-800">
             <div className="min-w-0 bg-white p-3 sm:p-4 dark:bg-slate-900">
               <div className="break-words text-[11px] font-medium text-slate-500 sm:text-xs dark:text-slate-400">
                 Status Koneksi &amp; Gateway
@@ -919,10 +953,13 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
                 {storageKeys.length} kunci browser · {cacheStats.readCacheEntries} cache API
               </div>
             </div>
-          </div>
-        </section>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Pengaturan Interval Retry & Exponential Backoff */}
+        {canPwaQueueView && (
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
           <button
             type="button"
@@ -1191,8 +1228,10 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
           )}
         </section>
+        )}
 
         {/* Antrean Transaksi Offline Terpadu */}
+        {canPwaQueueView && (
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
@@ -1834,9 +1873,16 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </table>
           </div>
         </section>
+        )}
 
         {/* Service Worker, CacheStorage & Storage Browser */}
-        <div className="grid min-w-0 grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
+        {showSwOrStorageGrid && (
+        <div
+          className={`grid min-w-0 grid-cols-1 gap-4 sm:gap-6 ${
+            canPwaServiceWorker && canPwaBrowserStorage ? 'lg:grid-cols-2' : ''
+          }`}
+        >
+          {canPwaServiceWorker && (
           <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="min-w-0 break-words text-sm font-bold text-slate-900 dark:text-white">
@@ -1893,7 +1939,9 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
 
           </section>
+          )}
 
+          {canPwaBrowserStorage && (
           <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -1945,9 +1993,12 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
               </table>
             </div>
           </section>
+          )}
         </div>
+        )}
 
         {/* Cache Data Tersimpan (Snapshot Lokal untuk Offline/Sinyal Lemah) */}
+        {canPwaBrowserStorage && (
         <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
@@ -2001,9 +2052,10 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
             </div>
           )}
         </section>
+        )}
 
         {/* Token Revisi Sinkronisasi Data */}
-        {Object.keys(cacheStats.revisionDomains).length > 0 && (() => {
+        {canPwaOverview && Object.keys(cacheStats.revisionDomains).length > 0 && (() => {
           const revisionEntries = Object.entries(cacheStats.revisionDomains).sort(([a], [b]) =>
             a.localeCompare(b),
           );
@@ -2049,18 +2101,20 @@ export const PwaSyncAndLogsPanel: React.FC<PwaSyncAndLogsPanelProps> = ({mode, i
           );
         })()}
 
-        <OfflineConflictCompareModal
-          open={compareState.open}
-          entries={unifiedQueue}
-          initialLeftKey={compareState.leftKey}
-          initialRightKey={compareState.rightKey}
-          canEdit={canPwaQueueActions}
-          isSyncing={isSyncingOffline}
-          onClose={() => setCompareState({open: false, leftKey: null, rightKey: null})}
-          onResolvePair={resolveOfflineConflictPair}
-          onUpdatePayload={updateOfflineItemPayload}
-          onMarkResolved={markOfflineItemsResolved}
-        />
+        {canPwaQueueView && (
+          <OfflineConflictCompareModal
+            open={compareState.open}
+            entries={unifiedQueue}
+            initialLeftKey={compareState.leftKey}
+            initialRightKey={compareState.rightKey}
+            canEdit={canPwaQueueActions}
+            isSyncing={isSyncingOffline}
+            onClose={() => setCompareState({open: false, leftKey: null, rightKey: null})}
+            onResolvePair={resolveOfflineConflictPair}
+            onUpdatePayload={updateOfflineItemPayload}
+            onMarkResolved={markOfflineItemsResolved}
+          />
+        )}
       </div>
     );
   }

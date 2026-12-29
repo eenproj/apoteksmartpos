@@ -6809,6 +6809,13 @@ const ACCESS_FEATURES = {
   dataIntegrityRecovery:'Integrity Engine — Tab 04 Backup & Recovery Engine',
   dataIntegrityPrevention:'Integrity Engine — Tab 05 Prevention & Stress Test',
   pwaOfflineSync:'Health Center — Sinkronisasi Offline PWA',
+  pwaOfflineOverview:'Offline PWA — Sinkronisasi Offline PWA & Cache Lokal',
+  pwaOfflineQueueView:'Offline PWA — Antrean Penjualan Offline',
+  pwaOfflineServiceWorker:'Offline PWA — Service Worker & Cache API',
+  pwaOfflineBrowserStorage:'Offline PWA — Penyimpanan Cache Browser',
+  pwaOfflineSyncButton:'Offline PWA — Tombol "Sinkronkan Antrean"',
+  pwaOfflineCheckDbButton:'Offline PWA — Tombol "Cek Integritas DB"',
+  pwaOfflinePingGasButton:'Offline PWA — Tombol "Uji Latensi GAS"',
   pwaOfflineDiagnostics:'Offline PWA — Uji Koneksi, Service Worker & Cache API',
   pwaOfflineQueueActions:'Offline PWA — Kelola & Sinkronkan Antrean Offline',
   realtimeLogs:'Health Center — Diagnostik Log Real-Time',
@@ -6944,7 +6951,7 @@ function defaultFeatureAccess_(){
   return config;
 }
 function migrateFeatureAccessV2_(){
-  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='10')return;
+  if(String(getSetting_('ACCESS_FEATURES_VERSION')||'')==='11')return;
   let saved={};
   try{saved=JSON.parse(getSetting_('ACCESS_FEATURES')||'{}')||{};}catch(e){saved={};}
   const defaults=defaultFeatureAccess_();
@@ -7015,8 +7022,31 @@ function migrateFeatureAccessV2_(){
       }
     });
   }
+  if(ver<11){
+    const pwaSubKeys=[
+      'pwaOfflineOverview',
+      'pwaOfflineQueueView',
+      'pwaOfflineServiceWorker',
+      'pwaOfflineBrowserStorage',
+      'pwaOfflineSyncButton',
+      'pwaOfflineCheckDbButton',
+      'pwaOfflinePingGasButton'
+    ];
+    ['APOTEKER','KASIR','PEMBELIAN','GUDANG'].forEach(role=>{
+      const list=saved[role];
+      const ensure=k=>{if(!list.includes(k))list.push(k);};
+      if(list.includes('pwaOfflineSync')){
+        pwaSubKeys.forEach(k=>{
+          if(k==='pwaOfflineSyncButton'&&!list.includes('pwaOfflineQueueActions'))return;
+          if((k==='pwaOfflinePingGasButton'||k==='pwaOfflineServiceWorker')&&!list.includes('pwaOfflineDiagnostics'))return;
+          if(k==='pwaOfflineCheckDbButton'&&!list.includes('systemHealth'))return;
+          ensure(k);
+        });
+      }
+    });
+  }
   setSetting_('ACCESS_FEATURES',JSON.stringify(saved));
-  setSetting_('ACCESS_FEATURES_VERSION','10');
+  setSetting_('ACCESS_FEATURES_VERSION','11');
 }
 function getRoleFeatureSet_(role){
   const r=String(role||'').toUpperCase();
@@ -7110,7 +7140,7 @@ function saveFeatureAccess(token, config){
     out[role]=Array.from(new Set(filteredIncoming.concat(preservedHidden)));
   });
   setSetting_('ACCESS_FEATURES',JSON.stringify(out));
-  setSetting_('ACCESS_FEATURES_VERSION','10');
+  setSetting_('ACCESS_FEATURES_VERSION','11');
   nextDataRevision_();
   log_(s,'UBAH_AKSES_FITUR','KONFIGURASI',JSON.stringify({roles:Object.keys(out).filter(r=>r!=='ADMIN').map(r=>({role:r,jumlahFitur:out[r].length}))}));
   return {ok:true,roles:out};
