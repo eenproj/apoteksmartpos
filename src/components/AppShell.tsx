@@ -230,6 +230,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
     toggleDarkMode,
     signOut,
     offlineVaultMeta,
+    isOfflinePinSession,
     saveOfflinePin,
     disableOfflinePin,
     lockSessionWithOfflinePin,
@@ -238,6 +239,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
     isBootstrapping,
     openStockWithPreset,
     offlineQueue,
+    offlineMutationQueue,
     syncOfflineQueue,
     showToast,
   } = useApotek();
@@ -331,6 +333,19 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
       ).length,
     [offlineQueue],
   );
+
+  const pendingOfflineTotal = useMemo(
+    () =>
+      pendingOffline +
+      offlineMutationQueue.filter(
+        (x) => x.status === 'PENDING' || x.status === 'SYNCING' || x.status === 'FAILED',
+      ).length,
+    [offlineMutationQueue, pendingOffline],
+  );
+
+  const showOfflineEncryptedBanner =
+    !isOnline && (hasUsableOfflineVault || isOfflinePinSession);
+  const canOpenPwaSync = isOwner || hasFeature('pwaOfflineSync');
 
   const safeLogo = sanitizeImageSrc(profile.logoData);
 
@@ -571,8 +586,8 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
-        <header className="no-print sticky top-0 z-30 h-[60px] border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="flex h-full items-center justify-between gap-4 px-4 sm:px-6">
+        <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="flex h-[60px] items-center justify-between gap-4 px-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
@@ -874,6 +889,63 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
               </div>
             </div>
           </div>
+
+          {showOfflineEncryptedBanner && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="border-t border-amber-300/90 bg-amber-50/95 px-4 py-2 text-amber-950 sm:px-6 dark:border-amber-800/80 dark:bg-amber-950/90 dark:text-amber-100"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-200/80 text-amber-900 sm:mt-0 dark:bg-amber-900/70 dark:text-amber-200">
+                    <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 text-xs leading-snug">
+                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-bold">
+                      <span>Koneksi internet terputus</span>
+                      <span className="text-amber-700 dark:text-amber-400" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-amber-900 dark:text-amber-200">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Mode sesi offline terenkripsi aktif</span>
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-amber-900/85 dark:text-amber-200/85">
+                      {hasUsableOfflineVault
+                        ? `Perangkat tetap aman dibuka dengan PIN lokal (berlaku s/d ${formatOfflineVaultExpiryId(offlineVaultMeta.expiresAt)}).`
+                        : 'Sesi aktif berjalan dari penyimpanan lokal terenkripsi.'}{' '}
+                      Transaksi baru akan disimpan di antrean dan disinkronkan otomatis saat online.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto">
+                  {pendingOfflineTotal > 0 && canOpenPwaSync && (
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('pwaOfflineSync')}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-amber-400/80 bg-white/85 px-2.5 py-1 text-[11px] font-bold text-amber-900 whitespace-nowrap transition hover:bg-white sm:flex-none dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/60"
+                    >
+                      <RefreshCw className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>Antrean ({pendingOfflineTotal})</span>
+                    </button>
+                  )}
+                  {hasUsableOfflineVault && (
+                    <button
+                      type="button"
+                      onClick={() => lockSessionWithOfflinePin()}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-800 px-2.5 py-1 text-[11px] font-bold text-white whitespace-nowrap transition hover:bg-amber-900 sm:flex-none dark:bg-amber-600 dark:hover:bg-amber-500"
+                    >
+                      <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>Kunci PIN</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 pb-24 sm:px-6 lg:pb-8">
