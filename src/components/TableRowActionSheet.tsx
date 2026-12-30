@@ -42,7 +42,10 @@ export function TableRowActionSheet<T>({
   subtitle,
   metrics,
   note,
+  body,
   actions,
+  actionsLayout = 'stack',
+  maxWidthClass = 'max-w-sm',
   zIndexClass = 'z-[60]',
 }: {
   data: T | null | undefined;
@@ -52,7 +55,10 @@ export function TableRowActionSheet<T>({
   subtitle?: (item: T) => React.ReactNode;
   metrics?: (item: T) => TableRowMetric[];
   note?: (item: T) => React.ReactNode;
+  body?: (item: T) => React.ReactNode;
   actions?: (item: T) => TableRowAction[];
+  actionsLayout?: 'stack' | 'row';
+  maxWidthClass?: string;
   zIndexClass?: string;
 }) {
   return (
@@ -61,6 +67,13 @@ export function TableRowActionSheet<T>({
         const resolvedMetrics = metrics ? metrics(item) : [];
         const resolvedActions = actions ? actions(item) : [];
         const resolvedNote = note ? note(item) : null;
+        const resolvedBody = body ? body(item) : null;
+        const rowGridClass =
+          resolvedActions.length <= 2
+            ? 'grid-cols-2'
+            : resolvedActions.length === 3
+              ? 'grid-cols-3'
+              : 'grid-cols-4';
         return (
           <div
             onClick={onClose}
@@ -70,7 +83,7 @@ export function TableRowActionSheet<T>({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`${anim.panelClass} flex max-h-[88dvh] w-full max-w-sm flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
+              className={`${anim.panelClass} flex max-h-[88dvh] w-full ${maxWidthClass} flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900`}
             >
               <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
               <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
@@ -125,27 +138,54 @@ export function TableRowActionSheet<T>({
                   </div>
                 )}
 
+                {resolvedBody && <div className="mb-3">{resolvedBody}</div>}
+
                 <div className="space-y-2">
-                  {resolvedActions.map((act) => {
-                    const tone =
-                      act.variant === 'primary'
-                        ? 'bg-cyan-700 text-white hover:bg-cyan-800'
-                        : act.variant === 'danger'
-                          ? 'bg-rose-600 text-white hover:bg-rose-700'
-                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700';
-                    return (
-                      <button
-                        key={act.key}
-                        type="button"
-                        disabled={act.disabled}
-                        onClick={act.onClick}
-                        className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold transition-colors disabled:opacity-45 ${tone}`}
-                      >
-                        {act.icon}
-                        <span>{act.label}</span>
-                      </button>
-                    );
-                  })}
+                  {actionsLayout === 'row' && resolvedActions.length > 0 ? (
+                    <div className={`grid ${rowGridClass} gap-1.5 sm:gap-2`}>
+                      {resolvedActions.map((act) => {
+                        const tone =
+                          act.variant === 'primary'
+                            ? 'bg-cyan-700 text-white hover:bg-cyan-800'
+                            : act.variant === 'danger'
+                              ? 'bg-rose-600 text-white hover:bg-rose-700'
+                              : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700';
+                        return (
+                          <button
+                            key={act.key}
+                            type="button"
+                            disabled={act.disabled}
+                            onClick={act.onClick}
+                            className={`flex min-h-[54px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-center text-[11px] leading-tight font-bold transition-colors active:scale-[0.98] disabled:opacity-45 ${tone}`}
+                          >
+                            {act.icon}
+                            <span className="max-w-full truncate">{act.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    resolvedActions.map((act) => {
+                      const tone =
+                        act.variant === 'primary'
+                          ? 'bg-cyan-700 text-white hover:bg-cyan-800'
+                          : act.variant === 'danger'
+                            ? 'bg-rose-600 text-white hover:bg-rose-700'
+                            : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700';
+                      return (
+                        <button
+                          key={act.key}
+                          type="button"
+                          disabled={act.disabled}
+                          onClick={act.onClick}
+                          className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold transition-colors disabled:opacity-45 ${tone}`}
+                        >
+                          {act.icon}
+                          <span>{act.label}</span>
+                        </button>
+                      );
+                    })
+                  )}
                   <button
                     type="button"
                     onClick={onClose}

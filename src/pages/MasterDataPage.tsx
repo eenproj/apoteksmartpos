@@ -332,6 +332,7 @@ export const MasterDataPage: React.FC<{
   const [supPurchaseRows, setSupPurchaseRows] = useState<Array<Record<string, unknown>>>([]);
   const [supDetailLoading, setSupDetailLoading] = useState(false);
   const [supDetailError, setSupDetailError] = useState('');
+  const supHistoryFetchedRef = useRef(false);
   const [actionProduct, setActionProduct] = useState<Product | null>(null);
   const [actionSupplier, setActionSupplier] = useState<Supplier | null>(null);
 
@@ -468,6 +469,7 @@ export const MasterDataPage: React.FC<{
         rows = collected;
       }
 
+      supHistoryFetchedRef.current = true;
       setSupPurchaseRows(rows);
     } catch (err) {
       setSupDetailError(
@@ -705,6 +707,162 @@ export const MasterDataPage: React.FC<{
       invoiceRows,
     };
   }, [supDetailModal, supPurchaseRows, supDetailFrom, supDetailTo, supDetailProdSearch, data]);
+
+  useEffect(() => {
+    if (!actionProduct) return;
+    if (!supHistoryFetchedRef.current && !supDetailLoading) {
+      supHistoryFetchedRef.current = true;
+      void loadSupplierPurchaseHistory();
+    }
+  }, [actionProduct, supDetailLoading, loadSupplierPurchaseHistory]);
+
+  const actionProductSuppliers = useMemo(() => {
+    if (!actionProduct) {
+      return {
+        rows: [] as Array<{
+          key: string;
+          supplierName: string;
+          supplierCode: string;
+          lastPrice: number;
+          minPrice: number;
+          maxPrice: number;
+          lastDate: string;
+          lastDateKey: string;
+          txCount: number;
+          totalQty: number;
+        }>,
+        lowestPrice: 0,
+      };
+    }
+
+    const masterSuppliers = data?.master?.supplier || [];
+    const supplierById = new Map<string, Supplier>();
+    const supplierByCode = new Map<string, Supplier>();
+    const supplierByName = new Map<string, Supplier>();
+    masterSuppliers.forEach((s) => {
+      const idKey = String(s.ID || '').trim();
+      const codeKey = String(s.IDSupplier || '')
+        .trim()
+        .toLowerCase();
+      const nameKey = String(s.Nama || '')
+        .trim()
+        .toLowerCase();
+      if (idKey) supplierById.set(idKey, s);
+      if (codeKey) supplierByCode.set(codeKey, s);
+      if (nameKey) supplierByName.set(nameKey, s);
+    });
+
+    const targetPid = String(actionProduct.ID || '').trim();
+    const targetCode = String(actionProduct.KodeProduk || '')
+      .trim()
+      .toLowerCase();
+    const targetName = String(actionProduct.NamaProduk || '')
+      .trim()
+      .toLowerCase();
+
+    const groupMap = new Map<
+      string,
+      {
+        key: string;
+        supplierName: string;
+        supplierCode: string;
+        lastPrice: number;
+        minPrice: number;
+        maxPrice: number;
+        lastDate: string;
+        lastDateKey: string;
+        invoices: Set<string>;
+        totalQty: number;
+      }
+    >();
+
+    supPurchaseRows.forEach((r, idx) => {
+      const status = String(r.Status || '').toUpperCase();
+      if (status === 'DIBATALKAN' || status === 'BATAL' || status === 'VOID') return;
+
+      const rowPid = String(r.ProdukID || '').trim();
+      const rowCode = String(r.KodeProduk || '')
+        .trim()
+        .toLowerCase();
+      const rowName = String(r.NamaProduk || '')
+        .trim()
+        .toLowerCase();
+
+      const matched =
+        (targetPid && rowPid && rowPid === targetPid) ||
+        (!rowPid && targetCode && rowCode === targetCode) ||
+        (!rowPid && !rowCode && targetName && rowName === targetName);
+      if (!matched) return;
+
+      const rowSupId = String(r.SupplierID || '').trim();
+      const rowSupName = String(r.SupplierNama || '').trim();
+      const masterSup =
+        (rowSupId ? supplierById.get(rowSupId) || supplierByCode.get(rowSupId.toLowerCase()) : undefined) ||
+        (rowSupName ? supplierByName.get(rowSupName.toLowerCase()) : undefined);
+
+      const supplierName = String(masterSup?.Nama || rowSupName || rowSupId || 'Supplier Tanpa Nama').trim();
+      const supplierCode = String(masterSup?.IDSupplier || '').trim();
+      const key = String(masterSup?.ID || rowSupId || supplierName.toLowerCase());
+      const hargaBeli = Number(r.HargaBeli || 0);
+      const qty = Number(r.Qty || 0);
+      const dateRaw = String(r.Tanggal || '');
+      const dateKey = normalizeMasterDate(dateRaw);
+      const invoiceKey = String(r.NoFaktur || r.ID || `${dateKey}-${idx}`);
+
+      if (!groupMap.has(key)) {
+        groupMap.set(key, {
+          key,
+          supplierName,
+          supplierCode,
+          lastPrice: hargaBeli,
+          minPrice: hargaBeli,
+          maxPrice: hargaBeli,
+          lastDate: dateRaw,
+          lastDateKey: dateKey,
+          invoices: new Set([invoiceKey]),
+          totalQty: qty,
+        });
+      } else {
+        const entry = groupMap.get(key)!;
+        entry.totalQty += qty;
+        entry.invoices.add(invoiceKey);
+        if (hargaBeli > 0) {
+          entry.minPrice = entry.minPrice > 0 ? Math.min(entry.minPrice, hargaBeli) : hargaBeli;
+          entry.maxPrice = Math.max(entry.maxPrice, hargaBeli);
+        }
+        if (dateKey && (!entry.lastDateKey || dateKey >= entry.lastDateKey)) {
+          entry.lastDateKey = dateKey;
+          entry.lastDate = dateRaw;
+          if (hargaBeli > 0) entry.lastPrice = hargaBeli;
+        }
+      }
+    });
+
+    const rows = Array.from(groupMap.values())
+      .map((entry) => ({
+        key: entry.key,
+        supplierName: entry.supplierName,
+        supplierCode: entry.supplierCode,
+        lastPrice: entry.lastPrice,
+        minPrice: entry.minPrice,
+        maxPrice: entry.maxPrice,
+        lastDate: entry.lastDate,
+        lastDateKey: entry.lastDateKey,
+        txCount: entry.invoices.size,
+        totalQty: entry.totalQty,
+      }))
+      .sort((a, b) => {
+        if (a.lastDateKey !== b.lastDateKey) {
+          return b.lastDateKey.localeCompare(a.lastDateKey);
+        }
+        return (a.lastPrice || Infinity) - (b.lastPrice || Infinity);
+      });
+
+    const positivePrices = rows.map((r) => r.lastPrice).filter((v) => v > 0);
+    const lowestPrice = positivePrices.length > 0 ? Math.min(...positivePrices) : 0;
+
+    return {rows, lowestPrice};
+  }, [actionProduct, supPurchaseRows, data]);
 
   const startBarcodeScanForProduct = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -1734,6 +1892,8 @@ export const MasterDataPage: React.FC<{
           data={actionProduct}
           onClose={() => setActionProduct(null)}
           eyebrow="Detail Master Produk"
+          maxWidthClass="max-w-md"
+          actionsLayout="row"
           title={(p) => p.NamaProduk}
           subtitle={(p) => `Kode: ${p.KodeProduk} · Barcode: ${p.Barcode || '-'}`}
           metrics={(p) => {
@@ -1794,6 +1954,104 @@ export const MasterDataPage: React.FC<{
               },
             ];
           }}
+          body={() => (
+            <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                  <Truck className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-400" />
+                  <span className="truncate">
+                    Daftar Supplier &amp; Harga Beli
+                    {actionProductSuppliers.rows.length > 0
+                      ? ` (${actionProductSuppliers.rows.length})`
+                      : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={supDetailLoading}
+                  onClick={() => void loadSupplierPurchaseHistory(true)}
+                  title="Muat ulang daftar supplier"
+                  aria-label="Muat ulang daftar supplier"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                >
+                  <RefreshCw className={`h-3 w-3 ${supDetailLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+
+              {supDetailLoading && actionProductSuppliers.rows.length === 0 ? (
+                <div className="px-3 py-3 text-center text-[11px] text-slate-500 dark:text-slate-400">
+                  Memuat daftar supplier...
+                </div>
+              ) : supDetailError && actionProductSuppliers.rows.length === 0 ? (
+                <div className="flex items-center justify-between gap-2 bg-amber-50/80 px-3 py-2.5 text-[11px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                  <span className="min-w-0 truncate">{supDetailError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadSupplierPurchaseHistory(true)}
+                    className="shrink-0 rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
+                  >
+                    Coba Lagi
+                  </button>
+                </div>
+              ) : actionProductSuppliers.rows.length === 0 ? (
+                <div className="px-3 py-3 text-center text-[11px] text-slate-500 dark:text-slate-400">
+                  Belum ada riwayat pembelian supplier untuk produk ini.
+                </div>
+              ) : (
+                <div className="max-h-44 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+                  {actionProductSuppliers.rows.map((sup) => {
+                    const isCheapest =
+                      actionProductSuppliers.rows.length > 1 &&
+                      sup.lastPrice > 0 &&
+                      sup.lastPrice === actionProductSuppliers.lowestPrice;
+                    const hasRange = sup.maxPrice > sup.minPrice && sup.minPrice > 0;
+                    return (
+                      <div
+                        key={sup.key}
+                        className="flex items-start justify-between gap-2.5 px-3 py-2 text-[11px]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                              {sup.supplierName}
+                            </span>
+                            {isCheapest && (
+                              <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                Termurah
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                            {sup.supplierCode && (
+                              <span className="font-mono">{sup.supplierCode} ·</span>
+                            )}
+                            <span>{sup.txCount} faktur</span>
+                            {sup.lastDate && <span>· {formatDateID(sup.lastDate)}</span>}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <div
+                            className={`font-mono font-bold tabular-nums ${
+                              isCheapest
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            {sup.lastPrice > 0 ? formatRupiah(sup.lastPrice) : '-'}
+                          </div>
+                          {hasRange && (
+                            <div className="mt-0.5 font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                              {formatRupiah(sup.minPrice)}–{formatRupiah(sup.maxPrice)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           actions={(p) => {
             const active = String(p.Status || 'AKTIF').toUpperCase() === 'AKTIF';
             const busyLabel = loadingLabelForProdId === String(p.ID);
@@ -1814,23 +2072,12 @@ export const MasterDataPage: React.FC<{
                 },
               },
               {
-                key: 'print-shelf-price',
-                label: 'Cetak Label Harga Rak',
-                icon: <Tag className="h-4 w-4" />,
-                variant: 'secondary',
-                onClick: () => {
-                  setActionProduct(null);
-                  setLabelLayoutMode('shelf_price');
-                  setLabelModalSeeds([productToMasterSeed(p)]);
-                },
-              },
-              {
                 key: 'print-label',
-                label: busyLabel ? 'Memuat Label...' : 'Cetak Label QR / FEFO',
+                label: busyLabel ? 'Memuat...' : 'Cetak Label',
                 icon: busyLabel ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
                 ) : (
-                  <QrCode className="h-4 w-4" />
+                  <Tag className="h-4 w-4" />
                 ),
                 variant: 'secondary',
                 disabled: busyLabel,
@@ -1842,7 +2089,7 @@ export const MasterDataPage: React.FC<{
               },
               {
                 key: 'toggle-status',
-                label: active ? 'Nonaktifkan Produk' : 'Aktifkan Produk',
+                label: active ? 'Nonaktif Produk' : 'Aktifkan Produk',
                 icon: <Power className="h-4 w-4" />,
                 variant: active ? 'danger' : 'secondary',
                 onClick: () => {
