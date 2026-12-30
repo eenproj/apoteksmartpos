@@ -2603,9 +2603,8 @@ export const KasirPage: React.FC = () => {
                 setSearchTerm('');
                 void handleBarcodeLookup(q);
               }}
-              className="mt-2 flex items-stretch gap-2 sm:mt-3"
+              className="relative mt-2 sm:mt-3"
             >
-              <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400 sm:left-3.5" />
               <input
                 ref={searchRef}
@@ -2630,36 +2629,35 @@ export const KasirPage: React.FC = () => {
                   }
                 }}
                 disabled={lookupBusy}
-                placeholder="Cari obat, kode, rak / barcode (F3)..."
-                className={`min-h-[44px] w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 text-base text-slate-900 outline-none focus:border-cyan-700 disabled:opacity-60 sm:pl-10 sm:text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
-                  searchTerm ? 'pr-10' : 'pr-3'
+                placeholder="Cari obat, kode, rak / scan barcode (F3)..."
+                className={`min-h-[42px] w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 text-sm text-slate-900 outline-none focus:border-cyan-700 disabled:opacity-60 sm:min-h-[44px] sm:pl-10 dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
+                  searchTerm ? 'pr-[5.25rem]' : 'pr-12'
                 }`}
               />
-              {searchTerm && (
+              <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-1 sm:right-1.5">
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchTerm('');
+                      searchRef.current?.focus();
+                    }}
+                    aria-label="Hapus pencarian"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:h-8 sm:w-8 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearchTerm('');
-                    searchRef.current?.focus();
-                  }}
-                  aria-label="Hapus pencarian"
-                  className="absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:h-8 sm:w-8 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                  onClick={() => void startCameraScanner()}
+                  title="Pindai Barcode Kamera (F2)"
+                  aria-label="Pindai Barcode Kamera"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-50 text-cyan-700 transition hover:bg-cyan-100 sm:h-8 sm:w-8 sm:bg-transparent sm:hover:bg-cyan-50 dark:bg-cyan-950/60 dark:text-cyan-300 dark:hover:bg-cyan-900/60 sm:dark:bg-transparent sm:dark:text-cyan-400 sm:dark:hover:bg-cyan-950/60"
                 >
-                  <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                  <ScanBarcode className="h-4 w-4" />
                 </button>
-              )}
               </div>
-              <button
-                type="button"
-                onClick={() => void startCameraScanner()}
-                title="Pindai Barcode Kamera (F2)"
-                aria-label="Pindai Barcode Kamera"
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white shadow-xs transition hover:bg-cyan-800 active:scale-[0.98] sm:px-3.5"
-              >
-                <ScanBarcode className="h-4 w-4 shrink-0" />
-                <span>Scan</span>
-                <span className="hidden md:inline">Barcode</span>
-              </button>
             </form>
 
             {categoryTabs.length > 1 && (
