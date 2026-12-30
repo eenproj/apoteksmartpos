@@ -2,6 +2,10 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
+import {bootstrapWebVitalsOptimizer} from './services/webVitalsOptimizer';
+
+bootstrapWebVitalsOptimizer();
+
 createRoot(document.getElementById('root')!).render(<App />);
 
 if (typeof window !== 'undefined') {
@@ -12,8 +16,14 @@ if (typeof window !== 'undefined') {
           registerSW({immediate: false});
         });
       }
-      void import('./services/webVitalsMonitor').then(({startWebVitalsMonitoring}) => {
+      void Promise.all([
+        import('./services/webVitalsMonitor'),
+        import('./services/webVitalsOptimizer'),
+      ]).then(([{startWebVitalsMonitoring, subscribeWebVitals}, {runAutoOptimizationForMetrics}]) => {
         startWebVitalsMonitoring();
+        subscribeWebVitals((snap) => {
+          void runAutoOptimizationForMetrics(snap.latest, {trigger: 'auto'});
+        });
       });
     };
     const idleWin = window as Window & {
