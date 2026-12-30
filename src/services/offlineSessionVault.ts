@@ -1,7 +1,9 @@
 import type {TabSessionSnapshot} from './apotekApi';
 
 export const OFFLINE_SESSION_VAULT_KEY = 'apotek_offline_session_vault_v1';
-export const OFFLINE_VAULT_VERSION = 1;
+export const OFFLINE_VAULT_TTL_PREF_KEY = 'apotek_offline_vault_ttl_days_v1';
+export const OFFLINE_VAULT_ENABLED_PREF_KEY = 'apotek_offline_vault_enabled_v1';
+export const OFFLINE_VAULT_VERSION = 2;
 export const OFFLINE_VAULT_PBKDF2_ITERATIONS = 150_000;
 export const OFFLINE_VAULT_MAX_ATTEMPTS = 5;
 export const OFFLINE_VAULT_DEFAULT_TTL_DAYS = 7;
@@ -9,25 +11,6 @@ export const OFFLINE_VAULT_DEFAULT_TTL_DAYS = 7;
 const MIN_TTL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-const WEAK_PINS = new Set([
-  '000000',
-  '111111',
-  '222222',
-  '333333',
-  '444444',
-  '555555',
-  '666666',
-  '777777',
-  '888888',
-  '999999',
-  '123456',
-  '654321',
-  '012345',
-  '543210',
-  '121212',
-  '112233',
-]);
 
 export interface OfflineVaultUserHint {
   nama: string;
@@ -83,7 +66,8 @@ export type OfflineVaultUnlockResult =
         | 'EXPIRED'
         | 'ENDPOINT_MISMATCH'
         | 'LOCKED'
-        | 'WRONG_PIN'
+        | 'WRONG_CREDENTIALS'
+        | 'EMAIL_MISMATCH'
         | 'WIPED'
         | 'CORRUPT';
       message: string;
@@ -113,7 +97,65 @@ function getStorage(): Storage | null {
 }
 
 export function isOfflineVaultSupported(): boolean {
-  return Boolean(getSubtleCrypto() && getStorage() && typeof TextEncoder !== 'undefined' && typeof TextDecoder !== 'undefined');
+  return Boolean(
+    getSubtleCrypto() &&
+      getStorage() &&
+      typeof TextEncoder !== 'undefined' &&
+      typeof TextDecoder !== 'undefined',
+  );
+}
+
+export function normalizeOfflineEmail(email: string): string {
+  return String(email || '').trim().toLowerCase();
+}
+
+export function readOfflineVaultTtlPrefDays(): number {
+  const storage = getStorage();
+  if (!storage) return OFFLINE_VAULT_DEFAULT_TTL_DAYS;
+  try {
+    const raw = Number(storage.getItem(OFFLINE_VAULT_TTL_PREF_KEY));
+    if (Number.isFinite(raw) && raw >= 1 && raw <= 30) {
+      return Math.floor(raw);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return OFFLINE_VAULT_DEFAULT_TTL_DAYS;
+}
+
+export function saveOfflineVaultTtlPrefDays(days: number): number {
+  const clamped = Math.min(30, Math.max(1, Math.floor(Number(days) || OFFLINE_VAULT_DEFAULT_TTL_DAYS)));
+  const storage = getStorage();
+  if (storage) {
+    try {
+      storage.setItem(OFFLINE_VAULT_TTL_PREF_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  return clamped;
+}
+
+export function readOfflineVaultEnabledPref(): boolean {
+  const storage = getStorage();
+  if (!storage) return true;
+  try {
+    const raw = storage.getItem(OFFLINE_VAULT_ENABLED_PREF_KEY);
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // Ignore storage errors
+  }
+  return true;
+}
+
+export function saveOfflineVaultEnabledPref(enabled: boolean): void {
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(OFFLINE_VAULT_ENABLED_PREF_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -164,6 +206,7 @@ function readRawVaultRecord(): StoredOfflineVaultRecord | null {
     const raw = storage.getItem(OFFLINE_SESSION_VAULT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredOfflineVaultRecord>;
+    // Only accept v2 email+password vaults; legacy v1 PIN vaults are safely ignored.
     if (
       !parsed ||
       typeof parsed !== 'object' ||
@@ -182,7 +225,9 @@ function readRawVaultRecord(): StoredOfflineVaultRecord | null {
       !parsed.endpoint ||
       typeof parsed.expiresAt !== 'number' ||
       !parsed.userHint ||
-      typeof parsed.userHint !== 'object'
+      typeof parsed.userHint !== 'object' ||
+      typeof parsed.userHint.email !== 'string' ||
+      !normalizeOfflineEmail(parsed.userHint.email)
     ) {
       return null;
     }
@@ -200,7 +245,7 @@ function readRawVaultRecord(): StoredOfflineVaultRecord | null {
       lockedUntil: Math.max(0, Number(parsed.lockedUntil || 0)),
       userHint: {
         nama: String(parsed.userHint.nama || 'Pengguna').slice(0, 120),
-        email: String(parsed.userHint.email || '').slice(0, 160),
+        email: normalizeOfflineEmail(parsed.userHint.email).slice(0, 160),
         role: String(parsed.userHint.role || '').slice(0, 40),
         tenantName: parsed.userHint.tenantName ? String(parsed.userHint.tenantName).slice(0, 120) : undefined,
         tenantCode: parsed.userHint.tenantCode ? String(parsed.userHint.tenantCode).slice(0, 60) : undefined,
@@ -232,16 +277,17 @@ export function clearOfflineSessionVault(): void {
   }
 }
 
-export function validateOfflinePin(pin: string): {valid: boolean; error?: string} {
-  const clean = String(pin || '');
-  if (!/^\d{6}$/.test(clean)) {
-    return {valid: false, error: 'PIN sesi offline harus terdiri dari 6 digit angka.'};
+export function validateOfflineCredentials(
+  email: string,
+  password: string,
+): {valid: boolean; error?: string} {
+  const cleanEmail = normalizeOfflineEmail(email);
+  const cleanPass = String(password || '');
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return {valid: false, error: 'Masukkan email terdaftar yang valid.'};
   }
-  if (/^(\d)\1{5}$/.test(clean) || WEAK_PINS.has(clean)) {
-    return {
-      valid: false,
-      error: 'PIN terlalu mudah ditebak. Gunakan kombinasi 6 angka yang lebih acak.',
-    };
+  if (!cleanPass) {
+    return {valid: false, error: 'Masukkan password akun Anda.'};
   }
   return {valid: true};
 }
@@ -280,8 +326,13 @@ export function getOfflineVaultMeta(activeEndpoint?: string, now = Date.now()): 
   return buildMetaFromRecord(readRawVaultRecord(), activeEndpoint, now);
 }
 
-async function deriveAesKeyFromPin(
-  pin: string,
+function buildCredentialMaterial(email: string, password: string): string {
+  return `${normalizeOfflineEmail(email)}\u0000${String(password || '')}`;
+}
+
+async function deriveAesKeyFromCredentials(
+  email: string,
+  password: string,
   salt: Uint8Array,
   iterations: number,
   usages: KeyUsage[],
@@ -293,7 +344,7 @@ async function deriveAesKeyFromPin(
   const encoder = new TextEncoder();
   const baseKey = await subtle.importKey(
     'raw',
-    encoder.encode(pin),
+    encoder.encode(buildCredentialMaterial(email, password)),
     'PBKDF2',
     false,
     ['deriveKey'],
@@ -336,13 +387,15 @@ export function resolveTenantDisplayHint(
 }
 
 export async function saveOfflineSessionVault(
-  pin: string,
+  email: string,
+  password: string,
   snapshot: TabSessionSnapshot,
   options?: {ttlDays?: number; ttlMs?: number; iterations?: number; now?: number},
 ): Promise<OfflineVaultMeta> {
-  const validation = validateOfflinePin(pin);
+  const canonicalEmail = normalizeOfflineEmail(snapshot?.user?.email || email);
+  const validation = validateOfflineCredentials(canonicalEmail, password);
   if (!validation.valid) {
-    throw new Error(validation.error || 'PIN tidak valid.');
+    throw new Error(validation.error || 'Email atau password tidak valid.');
   }
   const subtle = getSubtleCrypto();
   if (!subtle || !getStorage()) {
@@ -356,7 +409,7 @@ export async function saveOfflineSessionVault(
   const requestedTtlMs =
     typeof options?.ttlMs === 'number'
       ? options.ttlMs
-      : (options?.ttlDays ?? OFFLINE_VAULT_DEFAULT_TTL_DAYS) * DAY_MS;
+      : (options?.ttlDays ?? readOfflineVaultTtlPrefDays()) * DAY_MS;
   const ttlMs = Math.min(MAX_TTL_MS, Math.max(MIN_TTL_MS, Math.floor(requestedTtlMs)));
   const expiresAt = now + ttlMs;
   const iterations = Math.max(100_000, Math.floor(options?.iterations ?? OFFLINE_VAULT_PBKDF2_ITERATIONS));
@@ -366,7 +419,7 @@ export async function saveOfflineSessionVault(
   const iv = new Uint8Array(12);
   globalThis.crypto.getRandomValues(iv);
 
-  const key = await deriveAesKeyFromPin(pin, salt, iterations, ['encrypt']);
+  const key = await deriveAesKeyFromCredentials(canonicalEmail, password, salt, iterations, ['encrypt']);
   const payload: OfflineVaultPayload = {
     endpoint: snapshot.endpoint,
     accessToken: snapshot.accessToken,
@@ -403,7 +456,7 @@ export async function saveOfflineSessionVault(
     lockedUntil: 0,
     userHint: {
       nama: String(snapshot.user.nama || 'Pengguna').slice(0, 120),
-      email: String(snapshot.user.email || '').slice(0, 160),
+      email: canonicalEmail.slice(0, 160),
       role: String(snapshot.user.role || '').slice(0, 40),
       ...tenantHint,
     },
@@ -422,7 +475,8 @@ function getLockoutDurationMs(failedAttempts: number): number {
 }
 
 export async function unlockOfflineSessionVault(
-  pin: string,
+  email: string,
+  password: string,
   activeEndpoint?: string,
   now = Date.now(),
 ): Promise<OfflineVaultUnlockResult> {
@@ -439,7 +493,7 @@ export async function unlockOfflineSessionVault(
     return {
       ok: false,
       reason: 'MISSING',
-      message: 'Belum ada sesi offline terenkripsi di perangkat ini.',
+      message: 'Belum ada sesi offline tersimpan di perangkat ini. Hubungkan internet untuk login pertama kali.',
       meta: emptyMeta(true),
     };
   }
@@ -448,7 +502,7 @@ export async function unlockOfflineSessionVault(
     return {
       ok: false,
       reason: 'ENDPOINT_MISMATCH',
-      message: 'Endpoint server berubah. Hapus PIN lama dan login ulang secara online.',
+      message: 'Endpoint server berubah. Hapus sesi offline lama dan login ulang saat online.',
       meta: currentMeta,
     };
   }
@@ -470,12 +524,23 @@ export async function unlockOfflineSessionVault(
     };
   }
 
-  const cleanPin = String(pin || '');
-  if (!/^\d{4,8}$/.test(cleanPin)) {
+  const validation = validateOfflineCredentials(email, password);
+  if (!validation.valid) {
     return {
       ok: false,
-      reason: 'WRONG_PIN',
-      message: 'Masukkan 6 digit angka PIN sesi offline Anda.',
+      reason: 'WRONG_CREDENTIALS',
+      message: validation.error || 'Masukkan email dan password terdaftar.',
+      meta: currentMeta,
+    };
+  }
+
+  const normalizedInputEmail = normalizeOfflineEmail(email);
+  const storedEmail = normalizeOfflineEmail(record.userHint.email);
+  if (normalizedInputEmail !== storedEmail) {
+    return {
+      ok: false,
+      reason: 'EMAIL_MISMATCH',
+      message: `Mode offline hanya tersedia untuk akun terakhir di perangkat ini (${record.userHint.email}). Hubungkan internet untuk masuk dengan akun lain.`,
       meta: currentMeta,
     };
   }
@@ -485,7 +550,13 @@ export async function unlockOfflineSessionVault(
     const salt = base64ToBytes(record.salt);
     const iv = base64ToBytes(record.iv);
     const ciphertext = base64ToBytes(record.ciphertext);
-    const key = await deriveAesKeyFromPin(cleanPin, salt, record.iterations, ['decrypt']);
+    const key = await deriveAesKeyFromCredentials(
+      normalizedInputEmail,
+      password,
+      salt,
+      record.iterations,
+      ['decrypt'],
+    );
     const ivBuffer = iv.buffer.slice(iv.byteOffset, iv.byteOffset + iv.byteLength) as ArrayBuffer;
     const cipherBuffer = ciphertext.buffer.slice(
       ciphertext.byteOffset,
@@ -535,7 +606,7 @@ export async function unlockOfflineSessionVault(
         ok: false,
         reason: 'WIPED',
         message:
-          'PIN salah 5 kali berturut-turut. Demi keamanan, sesi offline terenkripsi telah dihapus. Silakan login ulang saat online.',
+          'Password salah 5 kali berturut-turut. Demi keamanan, sesi offline terenkripsi telah dihapus. Silakan login ulang saat online.',
         meta: emptyMeta(true),
       };
     }
@@ -551,8 +622,8 @@ export async function unlockOfflineSessionVault(
       cooldownMs > 0 ? ` Tunggu ${Math.ceil(cooldownMs / 1000)} detik sebelum mencoba lagi.` : '';
     return {
       ok: false,
-      reason: 'WRONG_PIN',
-      message: `PIN salah. Sisa ${nextMeta.remainingAttempts} percobaan.${cooldownMsg}`,
+      reason: 'WRONG_CREDENTIALS',
+      message: `Password tidak cocok dengan sesi tersimpan. Sisa ${nextMeta.remainingAttempts} percobaan.${cooldownMsg}`,
       meta: nextMeta,
     };
   }

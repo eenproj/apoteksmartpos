@@ -51,7 +51,7 @@ import {useApotek} from '../context/ApotekContext';
 import {
   formatOfflineVaultExpiryId,
   OFFLINE_VAULT_DEFAULT_TTL_DAYS,
-  validateOfflinePin,
+  validateOfflineCredentials,
 } from '../services/offlineSessionVault';
 import {sanitizeImageSrc} from '../services/security';
 import type {AppPageId} from '../types/apotek';
@@ -230,10 +230,14 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
     toggleDarkMode,
     signOut,
     offlineVaultMeta,
-    isOfflinePinSession,
-    saveOfflinePin,
-    disableOfflinePin,
-    lockSessionWithOfflinePin,
+    offlineVaultEnabled,
+    offlineVaultTtlDays,
+    isOfflineSession,
+    setOfflineVaultEnabled,
+    setOfflineVaultTtlDays,
+    saveOfflineVaultWithPassword,
+    disableOfflineVault,
+    lockSessionOffline,
     changeMyPassword,
     refreshBootstrap,
     isBootstrapping,
@@ -258,13 +262,14 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   const [showPwd, setShowPwd] = useState(false);
   const [pwdSaving, setPwdSaving] = useState(false);
 
-  const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [offlinePin, setOfflinePin] = useState('');
-  const [offlinePinConfirm, setOfflinePinConfirm] = useState('');
-  const [offlinePinTtlDays, setOfflinePinTtlDays] = useState(OFFLINE_VAULT_DEFAULT_TTL_DAYS);
-  const [showOfflinePin, setShowOfflinePin] = useState(false);
-  const [offlinePinError, setOfflinePinError] = useState('');
-  const [offlinePinSaving, setOfflinePinSaving] = useState(false);
+  const [offlineModalOpen, setOfflineModalOpen] = useState(false);
+  const [offlinePwd, setOfflinePwd] = useState('');
+  const [offlineTtlDraft, setOfflineTtlDraft] = useState(
+    () => offlineVaultTtlDays || OFFLINE_VAULT_DEFAULT_TTL_DAYS,
+  );
+  const [showOfflinePwd, setShowOfflinePwd] = useState(false);
+  const [offlineError, setOfflineError] = useState('');
+  const [offlineSaving, setOfflineSaving] = useState(false);
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     penjualan: true,
@@ -345,7 +350,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
   );
 
   const showOfflineEncryptedBanner =
-    !isOnline && (hasUsableOfflineVault || isOfflinePinSession);
+    !isOnline && (hasUsableOfflineVault || isOfflineSession);
   const canOpenPwaSync = isOwner || hasFeature('pwaOfflineSync');
 
   const safeLogo = sanitizeImageSrc(profile.logoData);
@@ -394,37 +399,34 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
     }
   };
 
-  const openPinModal = () => {
+  const openOfflineModal = () => {
     setUserMenuOpen(false);
-    setOfflinePin('');
-    setOfflinePinConfirm('');
-    setOfflinePinError('');
-    setShowOfflinePin(false);
-    setPinModalOpen(true);
+    setOfflinePwd('');
+    setOfflineTtlDraft(offlineVaultTtlDays || OFFLINE_VAULT_DEFAULT_TTL_DAYS);
+    setOfflineError('');
+    setShowOfflinePwd(false);
+    setOfflineModalOpen(true);
   };
 
-  const submitOfflinePin = async (e: React.FormEvent) => {
+  const submitOfflineVault = async (e: React.FormEvent) => {
     e.preventDefault();
-    setOfflinePinError('');
-    const check = validateOfflinePin(offlinePin);
+    setOfflineError('');
+    const check = validateOfflineCredentials(user?.email || '', offlinePwd);
     if (!check.valid) {
-      setOfflinePinError(check.error || 'PIN tidak valid.');
+      setOfflineError(check.error || 'Masukkan password akun Anda.');
       return;
     }
-    if (offlinePin !== offlinePinConfirm) {
-      setOfflinePinError('Konfirmasi PIN tidak cocok.');
-      return;
-    }
-    setOfflinePinSaving(true);
+    setOfflineSaving(true);
     try {
-      await saveOfflinePin(offlinePin, offlinePinTtlDays);
-      setOfflinePin('');
-      setOfflinePinConfirm('');
-      setPinModalOpen(false);
+      await saveOfflineVaultWithPassword(offlinePwd, offlineTtlDraft);
+      setOfflinePwd('');
+      setOfflineModalOpen(false);
     } catch (err) {
-      setOfflinePinError(err instanceof Error ? err.message : 'Gagal menyimpan PIN sesi offline.');
+      setOfflineError(
+        err instanceof Error ? err.message : 'Gagal memperbarui sesi offline terenkripsi.',
+      );
     } finally {
-      setOfflinePinSaving(false);
+      setOfflineSaving(false);
     }
   };
 
@@ -981,12 +983,12 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                     </button>
                     <button
                       type="button"
-                      onClick={openPinModal}
+                      onClick={openOfflineModal}
                       className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       <span className="flex items-center gap-2">
-                        <KeyRound className="h-3.5 w-3.5" />
-                        <span>PIN Sesi Offline</span>
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>Sesi Offline Perangkat</span>
                       </span>
                       {hasUsableOfflineVault && (
                         <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -999,12 +1001,12 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                         type="button"
                         onClick={() => {
                           setUserMenuOpen(false);
-                          lockSessionWithOfflinePin();
+                          lockSessionOffline();
                         }}
                         className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-cyan-700 hover:bg-cyan-50 dark:text-cyan-400 dark:hover:bg-cyan-950/40"
                       >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        <span>Kunci Layar (PIN)</span>
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>Kunci Layar</span>
                       </button>
                     )}
                     <button
@@ -1015,7 +1017,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                       }}
                       title={
                         hasUsableOfflineVault
-                          ? 'Keluar dan hapus PIN sesi offline dari perangkat ini'
+                          ? 'Keluar dan hapus sesi offline dari perangkat ini'
                           : 'Keluar dari sistem'
                       }
                       className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
@@ -1057,7 +1059,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                     </p>
                     <p className="mt-0.5 text-[11px] text-amber-900/85 dark:text-amber-200/85">
                       {hasUsableOfflineVault
-                        ? `Perangkat tetap aman dibuka dengan PIN lokal (berlaku s/d ${formatOfflineVaultExpiryId(offlineVaultMeta.expiresAt)}).`
+                        ? `Perangkat tetap aman dibuka dengan email & password terdaftar (berlaku s/d ${formatOfflineVaultExpiryId(offlineVaultMeta.expiresAt)}).`
                         : 'Sesi aktif berjalan dari penyimpanan lokal terenkripsi.'}{' '}
                       Transaksi baru akan disimpan di antrean dan disinkronkan otomatis saat online.
                     </p>
@@ -1078,11 +1080,11 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                   {hasUsableOfflineVault && (
                     <button
                       type="button"
-                      onClick={() => lockSessionWithOfflinePin()}
+                      onClick={() => lockSessionOffline()}
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-800 px-2.5 py-1 text-[11px] font-bold text-white whitespace-nowrap transition hover:bg-amber-900 sm:flex-none dark:bg-amber-600 dark:hover:bg-amber-500"
                     >
-                      <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span>Kunci PIN</span>
+                      <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>Kunci Layar</span>
                     </button>
                   )}
                 </div>
@@ -1259,30 +1261,30 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
         </div>
       )}
 
-      {/* Offline Session PIN Modal */}
-      {pinModalOpen && (
+      {/* Offline Session Settings Modal (Email + Password) */}
+      {offlineModalOpen && (
         <div
           className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="offlinePinModalTitle"
+          aria-labelledby="offlineSessionModalTitle"
         >
           <form
-            onSubmit={submitOfflinePin}
+            onSubmit={submitOfflineVault}
             className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
           >
             <div className="flex items-center justify-between">
               <h3
-                id="offlinePinModalTitle"
+                id="offlineSessionModalTitle"
                 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white"
               >
-                <KeyRound className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
-                <span>PIN Sesi Offline Perangkat</span>
+                <ShieldCheck className="h-4 w-4 text-cyan-700 dark:text-cyan-400" />
+                <span>Sesi Offline Perangkat</span>
               </h3>
               <button
                 type="button"
-                onClick={() => setPinModalOpen(false)}
-                aria-label="Tutup pengaturan PIN sesi offline"
+                onClick={() => setOfflineModalOpen(false)}
+                aria-label="Tutup pengaturan sesi offline"
                 className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
@@ -1290,7 +1292,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
             </div>
 
             <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              Simpan sesi login saat ini dalam bentuk terenkripsi (AES-256-GCM) agar perangkat kasir ini tetap bisa dibuka kembali menggunakan PIN 6 digit saat internet mati.
+              Sesi login akun terakhir otomatis dienkripsi (AES-256-GCM) menggunakan <strong>email &amp; password terdaftar</strong> agar perangkat kasir tetap bisa dibuka saat internet mati.
             </p>
 
             {offlineVaultMeta.exists && (
@@ -1298,109 +1300,90 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold">
                     {hasUsableOfflineVault
-                      ? 'PIN Offline Aktif'
+                      ? 'Sesi Offline Aktif'
                       : !offlineVaultMeta.endpointMatches
                         ? 'Perlu Diperbarui (Endpoint Berubah)'
-                        : 'PIN Offline Kedaluwarsa'}
+                        : 'Sesi Offline Kedaluwarsa'}
                   </span>
                   <button
                     type="button"
                     onClick={() => {
-                      disableOfflinePin();
-                      setOfflinePin('');
-                      setOfflinePinConfirm('');
-                      setOfflinePinError('');
+                      disableOfflineVault();
+                      setOfflinePwd('');
+                      setOfflineError('');
                     }}
                     className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline dark:text-rose-400"
                   >
                     <Trash2 className="h-3 w-3" />
-                    <span>Hapus PIN</span>
+                    <span>Hapus Sesi</span>
                   </button>
                 </div>
                 <p className="mt-1 text-[11px] opacity-90">
-                  Akun: {offlineVaultMeta.userHint?.nama || user?.nama} · Berlaku hingga{' '}
-                  {formatOfflineVaultExpiryId(offlineVaultMeta.expiresAt)}
+                  {offlineVaultMeta.userHint?.nama || user?.nama} (
+                  {offlineVaultMeta.userHint?.email || user?.email})
+                </p>
+                <p className="mt-0.5 text-[11px] opacity-80">
+                  Berlaku hingga {formatOfflineVaultExpiryId(offlineVaultMeta.expiresAt)}
                 </p>
               </div>
             )}
 
             {!offlineVaultMeta.supported ? (
               <p className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-                Browser ini tidak mendukung enkripsi lokal (Web Crypto API) sehingga fitur PIN sesi offline tidak tersedia.
+                Browser ini tidak mendukung enkripsi lokal (Web Crypto API) sehingga fitur sesi offline tidak tersedia.
               </p>
             ) : (
               <div className="mt-4 space-y-3">
-                <div>
-                  <label
-                    htmlFor="setupOfflinePin"
-                    className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
-                  >
-                    {hasUsableOfflineVault ? 'PIN Baru (6 Digit Angka)' : 'Buat PIN (6 Digit Angka)'}
-                  </label>
-                  <div className="relative mt-1">
-                    <input
-                      id="setupOfflinePin"
-                      type={showOfflinePin ? 'text' : 'password'}
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      maxLength={6}
-                      required
-                      autoComplete="off"
-                      value={offlinePin}
-                      onChange={(e) => {
-                        setOfflinePin(e.target.value.replace(/\D/g, '').slice(0, 6));
-                        if (offlinePinError) setOfflinePinError('');
-                      }}
-                      placeholder="Contoh: 482917"
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 pr-9 text-sm font-bold tracking-[0.25em] dark:border-slate-700 dark:bg-slate-800"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowOfflinePin((v) => !v)}
-                      aria-label={showOfflinePin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
-                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400"
-                    >
-                      {showOfflinePin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white">
+                      Simpan Otomatis Saat Login
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Menyimpan 1 akun terakhir di perangkat ini
+                    </p>
                   </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="setupOfflinePinConfirm"
-                    className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
-                  >
-                    Ulangi PIN (6 Digit Angka)
-                  </label>
-                  <input
-                    id="setupOfflinePinConfirm"
-                    type={showOfflinePin ? 'text' : 'password'}
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    maxLength={6}
-                    required
-                    autoComplete="off"
-                    value={offlinePinConfirm}
-                    onChange={(e) => {
-                      setOfflinePinConfirm(e.target.value.replace(/\D/g, '').slice(0, 6));
-                      if (offlinePinError) setOfflinePinError('');
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={offlineVaultEnabled}
+                    onClick={() => {
+                      const next = !offlineVaultEnabled;
+                      setOfflineVaultEnabled(next);
+                      showToast(
+                        next
+                          ? 'Penyimpanan otomatis sesi offline diaktifkan.'
+                          : 'Sesi offline dinonaktifkan dan dihapus dari perangkat ini.',
+                        'info',
+                      );
                     }}
-                    placeholder="Ulangi 6 digit PIN"
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold tracking-[0.25em] dark:border-slate-700 dark:bg-slate-800"
-                  />
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                      offlineVaultEnabled ? 'bg-cyan-700' : 'bg-slate-300 dark:bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        offlineVaultEnabled ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
                 </div>
 
                 <div>
                   <label
-                    htmlFor="setupOfflinePinTtl"
+                    htmlFor="setupOfflineTtl"
                     className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
                   >
                     Masa Berlaku Sesi Offline
                   </label>
                   <select
-                    id="setupOfflinePinTtl"
-                    value={offlinePinTtlDays}
-                    onChange={(e) => setOfflinePinTtlDays(Number(e.target.value))}
+                    id="setupOfflineTtl"
+                    value={offlineTtlDraft}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setOfflineTtlDraft(val);
+                      setOfflineVaultTtlDays(val);
+                    }}
                     className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     <option value={1}>1 hari (paling aman untuk perangkat bergantian)</option>
@@ -1410,16 +1393,49 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
                   </select>
                 </div>
 
+                <div>
+                  <label
+                    htmlFor="setupOfflinePassword"
+                    className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                  >
+                    {hasUsableOfflineVault
+                      ? 'Perbarui Masa Berlaku dengan Password Saat Ini'
+                      : 'Password Akun Saat Ini (untuk mengaktifkan sekarang)'}
+                  </label>
+                  <div className="relative mt-1">
+                    <input
+                      id="setupOfflinePassword"
+                      type={showOfflinePwd ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={offlinePwd}
+                      onChange={(e) => {
+                        setOfflinePwd(e.target.value);
+                        if (offlineError) setOfflineError('');
+                      }}
+                      placeholder="Masukkan password akun Anda"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 pr-9 text-sm dark:border-slate-700 dark:bg-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowOfflinePwd((v) => !v)}
+                      aria-label={showOfflinePwd ? 'Sembunyikan password' : 'Tampilkan password'}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400"
+                    >
+                      {showOfflinePwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
                 <p className="rounded-xl bg-slate-100 px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                  PIN tidak disimpan di browser. Setelah 5 kali salah memasukkan PIN, sesi offline otomatis dihapus. Menekan <strong>Keluar</strong> juga akan menghapus PIN dari perangkat ini.
+                  Password tidak pernah disimpan di browser. Setelah 5 kali salah memasukkan password saat offline, sesi offline otomatis dihapus. Menekan <strong>Keluar</strong> juga menghapus sesi offline dari perangkat ini.
                 </p>
 
-                {offlinePinError && (
+                {offlineError && (
                   <p
                     role="alert"
                     className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300"
                   >
-                    {offlinePinError}
+                    {offlineError}
                   </p>
                 )}
               </div>
@@ -1428,7 +1444,7 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setPinModalOpen(false)}
+                onClick={() => setOfflineModalOpen(false)}
                 className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
               >
                 Tutup
@@ -1436,10 +1452,14 @@ export const AppShell: React.FC<{children: React.ReactNode}> = ({children}) => {
               {offlineVaultMeta.supported && (
                 <button
                   type="submit"
-                  disabled={offlinePinSaving || offlinePin.length !== 6 || offlinePinConfirm.length !== 6}
+                  disabled={offlineSaving || !offlinePwd}
                   className="rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
                 >
-                  {offlinePinSaving ? 'Mengenkripsi...' : hasUsableOfflineVault ? 'Perbarui PIN' : 'Simpan PIN'}
+                  {offlineSaving
+                    ? 'Mengenkripsi...'
+                    : hasUsableOfflineVault
+                      ? 'Perbarui Sesi'
+                      : 'Aktifkan Sekarang'}
                 </button>
               )}
             </div>

@@ -26,7 +26,12 @@ import {
 import {
   clearOfflineSessionVault,
   getOfflineVaultMeta,
+  isOfflineVaultSupported,
+  readOfflineVaultEnabledPref,
+  readOfflineVaultTtlPrefDays,
   saveOfflineSessionVault,
+  saveOfflineVaultEnabledPref,
+  saveOfflineVaultTtlPrefDays,
   unlockOfflineSessionVault,
   type OfflineVaultMeta,
   type OfflineVaultUnlockResult,
@@ -166,11 +171,15 @@ interface ApotekContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   offlineVaultMeta: OfflineVaultMeta;
-  isOfflinePinSession: boolean;
-  saveOfflinePin: (pin: string, ttlDays?: number) => Promise<OfflineVaultMeta>;
-  disableOfflinePin: () => void;
-  lockSessionWithOfflinePin: () => void;
-  unlockWithOfflinePin: (pin: string) => Promise<OfflineVaultUnlockResult>;
+  offlineVaultEnabled: boolean;
+  offlineVaultTtlDays: number;
+  isOfflineSession: boolean;
+  setOfflineVaultEnabled: (enabled: boolean) => void;
+  setOfflineVaultTtlDays: (days: number) => void;
+  saveOfflineVaultWithPassword: (password: string, ttlDays?: number) => Promise<OfflineVaultMeta>;
+  disableOfflineVault: () => void;
+  lockSessionOffline: () => void;
+  unlockWithOfflineCredentials: (email: string, password: string) => Promise<OfflineVaultUnlockResult>;
   changeMyPassword: (oldPassword: string, newPassword: string) => Promise<void>;
   refreshBootstrap: (options?: {silent?: boolean; skipStatic?: boolean}) => Promise<void>;
   applyLocalSaleUpdate: (
@@ -339,8 +348,14 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const [offlineVaultMeta, setOfflineVaultMeta] = useState<OfflineVaultMeta>(() =>
     getOfflineVaultMeta(apotekApi.getEndpoint()),
   );
-  const [isOfflinePinSession, setIsOfflinePinSession] = useState(false);
-  const offlinePinReverifyRef = useRef(false);
+  const [offlineVaultEnabled, setOfflineVaultEnabledState] = useState<boolean>(() =>
+    readOfflineVaultEnabledPref(),
+  );
+  const [offlineVaultTtlDays, setOfflineVaultTtlDaysState] = useState<number>(() =>
+    readOfflineVaultTtlPrefDays(),
+  );
+  const [isOfflineSession, setIsOfflineSession] = useState(false);
+  const offlineReverifyRef = useRef(false);
   const [isBootstrapping, setIsBootstrapping] = useState(false);
   const [isDashboardSyncing, setIsDashboardSyncing] = useState(false);
   const [user, setUser] = useState<UserSession | null>(() => initialTab?.user || null);
@@ -2103,13 +2118,34 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       }
 
       setUser(auth.user);
-      setIsOfflinePinSession(false);
+      setIsOfflineSession(false);
       setIsAuthenticated(true);
       setProfileComplete(auth.profileComplete !== false);
       setProfileMissing(Array.isArray(auth.profileMissing) ? auth.profileMissing : []);
       lastActivityRef.current = Date.now();
       lastRevisionCheckRef.current = Date.now();
       setActivePage(auth.profileComplete === false ? 'profilApotek' : 'dashboard');
+
+      // Automatically encrypt & save the last authenticated account for offline email+password login
+      if (offlineVaultEnabled && isOfflineVaultSupported() && password) {
+        const snapshotForVault = apotekApi.createSessionSnapshot({
+          features: Array.isArray(auth.features) ? auth.features : undefined,
+          profileComplete: auth.profileComplete !== undefined ? auth.profileComplete !== false : undefined,
+          profileMissing: Array.isArray(auth.profileMissing) ? auth.profileMissing : undefined,
+        });
+        if (snapshotForVault) {
+          void saveOfflineSessionVault(auth.user?.email || email, password, snapshotForVault, {
+            ttlDays: offlineVaultTtlDays,
+          })
+            .then((meta) => {
+              setOfflineVaultMeta(meta);
+            })
+            .catch(() => {
+              // Non-blocking: online login still succeeds even if local encryption storage fails
+            });
+        }
+      }
+
       showToast(`Selamat datang, ${auth.user?.nama || 'Pengguna'}.`);
 
       if (!(loginHasDashboard && loginHasMaster)) {
@@ -2121,7 +2157,14 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         });
       }
     },
-    [applyBrandingData, applyFastBundleToState, runProgressiveBootstrap, showToast],
+    [
+      applyBrandingData,
+      applyFastBundleToState,
+      offlineVaultEnabled,
+      offlineVaultTtlDays,
+      runProgressiveBootstrap,
+      showToast,
+    ],
   );
 
   const resetLocalSessionState = useCallback(() => {
@@ -2139,7 +2182,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     profileStatusLoadedRef.current = false;
     lastRevisionRef.current = '';
     setIsAuthenticated(false);
-    setIsOfflinePinSession(false);
+    setIsOfflineSession(false);
     setIsDashboardSyncing(false);
     setUser(null);
     setData(null);
@@ -2161,45 +2204,69 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     showToast('Anda telah keluar dari sistem.', 'info');
   }, [resetLocalSessionState, showToast]);
 
-  const saveOfflinePin = useCallback(
-    async (pin: string, ttlDays?: number): Promise<OfflineVaultMeta> => {
+  const setOfflineVaultEnabled = useCallback((enabled: boolean) => {
+    saveOfflineVaultEnabledPref(enabled);
+    setOfflineVaultEnabledState(enabled);
+    if (!enabled) {
+      clearOfflineSessionVault();
+      setOfflineVaultMeta(getOfflineVaultMeta(apotekApi.getEndpoint()));
+    }
+  }, []);
+
+  const setOfflineVaultTtlDays = useCallback((days: number) => {
+    const saved = saveOfflineVaultTtlPrefDays(days);
+    setOfflineVaultTtlDaysState(saved);
+  }, []);
+
+  const saveOfflineVaultWithPassword = useCallback(
+    async (password: string, ttlDays?: number): Promise<OfflineVaultMeta> => {
       const snapshot = apotekApi.createSessionSnapshot({
         features: featureAccessReadyRef.current ? featureAccess : undefined,
         profileComplete: profileStatusLoadedRef.current ? profileComplete : undefined,
         profileMissing: profileStatusLoadedRef.current ? profileMissing : undefined,
       });
-      if (!snapshot) {
+      if (!snapshot || !snapshot.user?.email) {
         throw new Error('Tidak ada sesi login aktif. Silakan masuk terlebih dahulu.');
       }
-      const meta = await saveOfflineSessionVault(pin, snapshot, {ttlDays});
+      const nextTtl =
+        typeof ttlDays === 'number' ? saveOfflineVaultTtlPrefDays(ttlDays) : offlineVaultTtlDays;
+      setOfflineVaultTtlDaysState(nextTtl);
+      saveOfflineVaultEnabledPref(true);
+      setOfflineVaultEnabledState(true);
+      const meta = await saveOfflineSessionVault(snapshot.user.email, password, snapshot, {
+        ttlDays: nextTtl,
+      });
       setOfflineVaultMeta(meta);
-      showToast('PIN sesi offline terenkripsi berhasil disimpan di perangkat ini.');
+      showToast('Sesi offline terenkripsi berhasil diperbarui di perangkat ini.');
       return meta;
     },
-    [featureAccess, profileComplete, profileMissing, showToast],
+    [featureAccess, offlineVaultTtlDays, profileComplete, profileMissing, showToast],
   );
 
-  const disableOfflinePin = useCallback(() => {
+  const disableOfflineVault = useCallback(() => {
     clearOfflineSessionVault();
     setOfflineVaultMeta(getOfflineVaultMeta(apotekApi.getEndpoint()));
-    showToast('PIN sesi offline telah dihapus dari perangkat ini.', 'info');
+    showToast('Sesi offline telah dihapus dari perangkat ini.', 'info');
   }, [showToast]);
 
-  const lockSessionWithOfflinePin = useCallback(() => {
+  const lockSessionOffline = useCallback(() => {
     const meta = getOfflineVaultMeta(apotekApi.getEndpoint());
     if (!meta.exists || meta.isExpired || !meta.endpointMatches) {
-      showToast('Aktifkan PIN sesi offline terlebih dahulu untuk mengunci layar.', 'warning');
+      showToast(
+        'Belum ada sesi offline tersimpan. Perbarui sesi offline di menu profil atau login ulang saat online.',
+        'warning',
+      );
       return;
     }
     apotekApi.clearLocalAuthOnly();
     resetLocalSessionState();
     setOfflineVaultMeta(meta);
-    showToast('Sesi dikunci. Masukkan PIN lokal untuk membuka kembali.', 'info');
+    showToast('Sesi dikunci. Masuk kembali dengan email & password terdaftar.', 'info');
   }, [resetLocalSessionState, showToast]);
 
-  const unlockWithOfflinePin = useCallback(
-    async (pin: string): Promise<OfflineVaultUnlockResult> => {
-      const res = await unlockOfflineSessionVault(pin, apotekApi.getEndpoint());
+  const unlockWithOfflineCredentials = useCallback(
+    async (email: string, password: string): Promise<OfflineVaultUnlockResult> => {
+      const res = await unlockOfflineSessionVault(email, password, apotekApi.getEndpoint());
       if (!res.ok) {
         setOfflineVaultMeta(res.meta);
         return res;
@@ -2242,8 +2309,8 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       }
 
       setUser(unlocked.user);
-      offlinePinReverifyRef.current = false;
-      setIsOfflinePinSession(true);
+      offlineReverifyRef.current = false;
+      setIsOfflineSession(true);
       setIsAuthenticated(true);
       setProfileComplete(unlocked.profileComplete !== false);
       setProfileMissing(Array.isArray(unlocked.profileMissing) ? unlocked.profileMissing : []);
@@ -2260,16 +2327,16 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     [applyBrandingData, isOnline, showToast],
   );
 
-  // Re-verify encrypted offline PIN session quietly once connectivity returns
+  // Re-verify encrypted offline session quietly once connectivity returns
   useEffect(() => {
     if (!isOnline) {
-      offlinePinReverifyRef.current = false;
+      offlineReverifyRef.current = false;
       return;
     }
-    if (!isAuthenticated || !isOfflinePinSession || !user || offlinePinReverifyRef.current) {
+    if (!isAuthenticated || !isOfflineSession || !user || offlineReverifyRef.current) {
       return;
     }
-    offlinePinReverifyRef.current = true;
+    offlineReverifyRef.current = true;
     let cancelled = false;
     void runProgressiveBootstrap({
       hasInitialDashboard: Boolean(data?.dashboard?.cards),
@@ -2279,7 +2346,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     })
       .then(() => {
         if (!cancelled) {
-          setIsOfflinePinSession(false);
+          setIsOfflineSession(false);
         }
       })
       .catch(async (err) => {
@@ -2291,7 +2358,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
             'warning',
           );
         } else {
-          offlinePinReverifyRef.current = false;
+          offlineReverifyRef.current = false;
         }
       });
     return () => {
@@ -2300,7 +2367,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   }, [
     data?.dashboard?.cards,
     isAuthenticated,
-    isOfflinePinSession,
+    isOfflineSession,
     isOnline,
     profile?.logoData,
     runProgressiveBootstrap,
@@ -2359,9 +2426,28 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
   const changeMyPassword = useCallback(
     async (oldPassword: string, newPassword: string) => {
       await apotekApi.call('changeMyPassword', oldPassword, newPassword);
+      // Keep offline encrypted vault synchronized with the new password
+      if (offlineVaultEnabled && isOfflineVaultSupported() && newPassword) {
+        const snapshot = apotekApi.createSessionSnapshot({
+          features: featureAccessReadyRef.current ? featureAccess : undefined,
+          profileComplete: profileStatusLoadedRef.current ? profileComplete : undefined,
+          profileMissing: profileStatusLoadedRef.current ? profileMissing : undefined,
+        });
+        if (snapshot?.user?.email) {
+          try {
+            const meta = await saveOfflineSessionVault(snapshot.user.email, newPassword, snapshot, {
+              ttlDays: offlineVaultTtlDays,
+            });
+            setOfflineVaultMeta(meta);
+          } catch {
+            clearOfflineSessionVault();
+            setOfflineVaultMeta(getOfflineVaultMeta(apotekApi.getEndpoint()));
+          }
+        }
+      }
       showToast('Password berhasil diperbarui.');
     },
-    [showToast],
+    [featureAccess, offlineVaultEnabled, offlineVaultTtlDays, profileComplete, profileMissing, showToast],
   );
 
   // Background dataRevision sync every 25s + throttled tab-focus check
@@ -2472,7 +2558,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       if (Date.now() - lastActivityRef.current >= IDLE_LOGOUT_MS) {
         const meta = getOfflineVaultMeta(apotekApi.getEndpoint());
         if (meta.exists && !meta.isExpired && meta.endpointMatches) {
-          lockSessionWithOfflinePin();
+          lockSessionOffline();
         } else {
           void signOut();
         }
@@ -2482,7 +2568,7 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
       events.forEach((ev) => window.removeEventListener(ev, touch));
       window.clearInterval(timer);
     };
-  }, [isAuthenticated, lockSessionWithOfflinePin, signOut]);
+  }, [isAuthenticated, lockSessionOffline, signOut]);
 
   const updateGasEndpoint = useCallback(
     (url: string) => {
@@ -2591,11 +2677,15 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
         signIn,
         signOut,
         offlineVaultMeta,
-        isOfflinePinSession,
-        saveOfflinePin,
-        disableOfflinePin,
-        lockSessionWithOfflinePin,
-        unlockWithOfflinePin,
+        offlineVaultEnabled,
+        offlineVaultTtlDays,
+        isOfflineSession,
+        setOfflineVaultEnabled,
+        setOfflineVaultTtlDays,
+        saveOfflineVaultWithPassword,
+        disableOfflineVault,
+        lockSessionOffline,
+        unlockWithOfflineCredentials,
         changeMyPassword,
         refreshBootstrap,
         applyLocalSaleUpdate,
