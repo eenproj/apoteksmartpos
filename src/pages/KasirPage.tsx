@@ -2630,11 +2630,11 @@ export const KasirPage: React.FC = () => {
                 }}
                 disabled={lookupBusy}
                 placeholder="Cari obat, kode, rak / scan barcode (F3)..."
-                className={`min-h-[42px] w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 text-sm text-slate-900 outline-none focus:border-cyan-700 disabled:opacity-60 sm:min-h-[44px] sm:pl-10 dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
-                  searchTerm ? 'pr-[5.25rem]' : 'pr-12'
+                className={`min-h-[46px] w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-9 text-base text-slate-900 outline-none focus:border-cyan-700 focus:ring-2 focus:ring-cyan-700/15 disabled:opacity-60 sm:min-h-[48px] sm:pl-10 sm:text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
+                  searchTerm ? 'pr-[5.75rem]' : 'pr-14'
                 }`}
               />
-              <div className="absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-1 sm:right-1.5">
+              <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-1">
                 {searchTerm && (
                   <button
                     type="button"
@@ -2643,9 +2643,9 @@ export const KasirPage: React.FC = () => {
                       searchRef.current?.focus();
                     }}
                     aria-label="Hapus pencarian"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:h-8 sm:w-8 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-95 dark:hover:bg-slate-700 dark:hover:text-slate-200"
                   >
-                    <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                    <X className="h-4 w-4" />
                   </button>
                 )}
                 <button
@@ -2653,9 +2653,9 @@ export const KasirPage: React.FC = () => {
                   onClick={() => void startCameraScanner()}
                   title="Pindai Barcode Kamera (F2)"
                   aria-label="Pindai Barcode Kamera"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-50 text-cyan-700 transition hover:bg-cyan-100 sm:h-8 sm:w-8 sm:bg-transparent sm:hover:bg-cyan-50 dark:bg-cyan-950/60 dark:text-cyan-300 dark:hover:bg-cyan-900/60 sm:dark:bg-transparent sm:dark:text-cyan-400 sm:dark:hover:bg-cyan-950/60"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-cyan-50 text-cyan-700 ring-1 ring-cyan-200/80 transition hover:bg-cyan-100 active:scale-95 sm:h-9 sm:w-9 dark:bg-cyan-950/70 dark:text-cyan-300 dark:ring-cyan-800/80 dark:hover:bg-cyan-900/70"
                 >
-                  <ScanBarcode className="h-4 w-4" />
+                  <ScanBarcode className="h-[18px] w-[18px]" />
                 </button>
               </div>
             </form>
