@@ -1050,6 +1050,58 @@ export const MasterDataPage: React.FC<{
     showToast('Master produk diekspor ke Excel.');
   };
 
+  const exportProductSuppliersExcel = async (p: Product) => {
+    if (actionProductSuppliers.rows.length === 0) {
+      showToast('Belum ada data supplier untuk diekspor.', 'warning');
+      return;
+    }
+    const XLSX = await import('xlsx');
+    const unitLabel = unitMap[String(p.SatuanID)] || p.Satuan || '';
+    const rows = actionProductSuppliers.rows.map((sup) => {
+      const isCheapest =
+        actionProductSuppliers.rows.length > 1 &&
+        sup.lastPrice > 0 &&
+        sup.lastPrice === actionProductSuppliers.lowestPrice;
+      return {
+        KodeProduk: p.KodeProduk || '',
+        NamaProduk: p.NamaProduk || '',
+        Satuan: unitLabel,
+        KodeSupplier: sup.supplierCode || '',
+        NamaSupplier: sup.supplierName,
+        HargaBeliTerakhir: sup.lastPrice || 0,
+        HargaBeliMin: sup.minPrice || 0,
+        HargaBeliMax: sup.maxPrice || 0,
+        Termurah: isCheapest ? 'Ya' : 'Tidak',
+        JumlahFaktur: sup.txCount,
+        TotalQty: sup.totalQty,
+        TanggalTerakhir: sup.lastDate ? formatDateID(sup.lastDate) : '',
+      };
+    });
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      {wch: 14},
+      {wch: 28},
+      {wch: 10},
+      {wch: 14},
+      {wch: 26},
+      {wch: 18},
+      {wch: 14},
+      {wch: 14},
+      {wch: 10},
+      {wch: 13},
+      {wch: 10},
+      {wch: 16},
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'SupplierHargaBeli');
+    const safeCode = String(p.KodeProduk || p.NamaProduk || 'produk')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32) || 'produk';
+    XLSX.writeFile(wb, `supplier_${safeCode}_${todayInputDate()}.xlsx`);
+    showToast(`Data supplier ${p.NamaProduk} diekspor ke Excel.`);
+  };
+
   const productToMasterSeed = (p: Product): LabelPrintSeed => ({
     key: `${String(p.ID)}|MASTER`,
     ProdukID: String(p.ID),
@@ -1954,7 +2006,7 @@ export const MasterDataPage: React.FC<{
               },
             ];
           }}
-          body={() => (
+          body={(p) => (
             <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
                 <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold text-slate-800 dark:text-slate-100">
@@ -1966,16 +2018,29 @@ export const MasterDataPage: React.FC<{
                       : ''}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  disabled={supDetailLoading}
-                  onClick={() => void loadSupplierPurchaseHistory(true)}
-                  title="Muat ulang daftar supplier"
-                  aria-label="Muat ulang daftar supplier"
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
-                >
-                  <RefreshCw className={`h-3 w-3 ${supDetailLoading ? 'animate-spin' : ''}`} />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={supDetailLoading || actionProductSuppliers.rows.length === 0}
+                    onClick={() => void exportProductSuppliersExcel(p)}
+                    title="Ekspor daftar supplier dan harga beli ke Excel (.xlsx)"
+                    aria-label="Ekspor daftar supplier ke Excel"
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-45 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+                  >
+                    <FileSpreadsheet className="h-3 w-3 shrink-0" />
+                    <span>Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={supDetailLoading}
+                    onClick={() => void loadSupplierPurchaseHistory(true)}
+                    title="Muat ulang daftar supplier"
+                    aria-label="Muat ulang daftar supplier"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${supDetailLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
               </div>
 
               {supDetailLoading && actionProductSuppliers.rows.length === 0 ? (
