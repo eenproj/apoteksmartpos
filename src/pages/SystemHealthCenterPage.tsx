@@ -1267,50 +1267,50 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
     }
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
             <div className="text-xs font-bold text-slate-900 dark:text-white">
               Pemilih Toko / Apotek (Scope Tenant)
             </div>
-          <div className="text-[11px] text-slate-500">
-            {selectAllTenants
-              ? `Semua toko aktif dipilih (${activeTenants.length} toko).`
-              : `${selectedCodes.length} toko terpilih: ${selectedCodes.join(', ') || '-'}`}
+            <div className="text-[11px] text-slate-500">
+              {selectAllTenants
+                ? `Semua toko aktif dipilih (${activeTenants.length} toko).`
+                : `${selectedCodes.length} toko terpilih: ${selectedCodes.join(', ') || '-'}`}
+            </div>
+          </div>
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-nowrap sm:items-center">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectAllTenants(true);
+                setSelectedCodes([]);
+              }}
+              className={`inline-flex min-h-[38px] items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold whitespace-nowrap transition sm:min-h-0 ${
+                selectAllTenants
+                  ? 'bg-cyan-700 text-white'
+                  : 'border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              Semua Toko ({activeTenants.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectAllTenants(false);
+                if (selectedCodes.length === 0 && activeTenants[0]) {
+                  setSelectedCodes([activeTenants[0].code]);
+                }
+              }}
+              className={`inline-flex min-h-[38px] items-center justify-center rounded-xl px-3 py-1.5 text-xs font-bold whitespace-nowrap transition sm:min-h-0 ${
+                !selectAllTenants
+                  ? 'bg-cyan-700 text-white'
+                  : 'border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              Pilih Spesifik
+            </button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectAllTenants(true);
-              setSelectedCodes([]);
-            }}
-            className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-              selectAllTenants
-                ? 'bg-cyan-700 text-white'
-                : 'border border-slate-300 text-slate-700 dark:border-slate-700 dark:text-slate-200'
-            }`}
-          >
-            Semua Toko ({activeTenants.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectAllTenants(false);
-              if (selectedCodes.length === 0 && activeTenants[0]) {
-                setSelectedCodes([activeTenants[0].code]);
-              }
-            }}
-            className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
-              !selectAllTenants
-                ? 'bg-cyan-700 text-white'
-                : 'border border-slate-300 text-slate-700 dark:border-slate-700 dark:text-slate-200'
-            }`}
-          >
-            Pilih Spesifik
-          </button>
-        </div>
-      </div>
 
       {!selectAllTenants && (
         <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
@@ -1521,28 +1521,35 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
       {/* ================= 1. DASHBOARD HEALTH & INTEGRITAS ================= */}
       {mode === 'systemHealthDashboard' && (
         <div className="space-y-6">
-          <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div>
+          <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="min-w-0">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
                 {isOwner
                   ? 'Pusat Kesehatan & Integritas Sistem Lintas Toko'
                   : `Pusat Kesehatan & Integritas Sistem (${ownTenantName})`}
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="mt-0.5 text-xs text-slate-500">
                 Terakhir diperiksa:{' '}
                 <span className="font-semibold">
                   {dashSavedAt ? formatDateTime(dashSavedAt) : dashLoading ? 'Memuat...' : 'Belum pernah disimpan'}
                 </span>
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div
+              className={
+                (isOwner || hasFeature('dataIntegrity')) && canRunFullDashboardScan
+                  ? 'grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0 sm:flex-nowrap'
+                  : 'flex w-full sm:w-auto sm:shrink-0'
+              }
+            >
               {(isOwner || hasFeature('dataIntegrity')) && (
                 <button
                   type="button"
                   onClick={() => setActivePage('dataIntegrity')}
-                  className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center rounded-xl border border-slate-300 px-3 py-2 text-center text-xs font-semibold whitespace-nowrap hover:bg-slate-50 sm:min-h-0 sm:w-auto sm:px-3.5 dark:border-slate-700 dark:hover:bg-slate-800"
                 >
-                  Buka Integrity Engine
+                  <span className="truncate sm:hidden">Integrity Engine</span>
+                  <span className="hidden sm:inline">Buka Integrity Engine</span>
                 </button>
               )}
               {canRunFullDashboardScan && (
@@ -1550,10 +1557,15 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                   type="button"
                   disabled={dashRunning}
                   onClick={() => void handleRunFullDashboardScan()}
-                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-cyan-700 px-3 py-2 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-0 sm:w-auto sm:gap-2 sm:px-4"
                 >
-                  <Play className="h-3.5 w-3.5" />
-                  <span>{dashRunning ? 'Memeriksa...' : 'Jalankan Pemeriksaan'}</span>
+                  <Play className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate sm:hidden">
+                    {dashRunning ? 'Memeriksa...' : 'Periksa Semua'}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {dashRunning ? 'Memeriksa...' : 'Jalankan Pemeriksaan'}
+                  </span>
                 </button>
               )}
             </div>
@@ -1851,13 +1863,13 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
             <WebVitalsPanel />
           </Suspense>
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
                   System Health Monitor (Read-Only)
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="mt-0.5 text-xs text-slate-500">
                   Memeriksa skema sheet wajib, kapasitas sel Spreadsheet, integritas batch/kartu stok,
                   smoke test, stress test, serta backup/PITR.
                 </p>
@@ -1866,9 +1878,9 @@ export const SystemHealthCenterPage: React.FC<SystemHealthCenterPageProps> = ({m
                 type="button"
                 disabled={shRunning}
                 onClick={() => void handleRunSystemHealth()}
-                className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-cyan-800 disabled:opacity-50"
+                className="inline-flex min-h-[40px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 py-2.5 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 disabled:opacity-50 sm:min-h-0 sm:w-auto"
               >
-                <Activity className="h-4 w-4" />
+                <Activity className="h-4 w-4 shrink-0" />
                 <span>{shRunning ? 'Memeriksa...' : 'Periksa System Health'}</span>
               </button>
             </div>
