@@ -33,6 +33,27 @@ import {TableRowActionButton, TableRowActionSheet} from '../components/TableRowA
 const BatchLabelPrintModal = lazy(() =>
   import('../components/BatchLabelPrintModal').then((m) => ({default: m.BatchLabelPrintModal})),
 );
+const LocationQrLabelPrintModal = lazy(() =>
+  import('../components/LocationQrLabelPrintModal').then((m) => ({
+    default: m.LocationQrLabelPrintModal,
+  })),
+);
+const LocationQrScannerModal = lazy(() =>
+  import('../components/LocationQrScannerModal').then((m) => ({
+    default: m.LocationQrScannerModal,
+  })),
+);
+const LocationDetailModal = lazy(() =>
+  import('../components/LocationDetailModal').then((m) => ({
+    default: m.LocationDetailModal,
+  })),
+);
+import {
+  clearPendingLocationFromUrl,
+  formatLocationCode,
+  matchRackFromCode,
+  readPendingLocationFromUrl,
+} from '../services/locationQr';
 import {
   applyHierarchyToggle,
   FEATURE_CATALOG_CATEGORIES,
@@ -45,6 +66,7 @@ import type {
   FeatureAccessConfig,
   LicenseRecord,
   ManagedUser,
+  MasterItem,
   MyLicenseInfo,
   PaginatedResult,
   Product,
@@ -320,6 +342,72 @@ export const MasterDataPage: React.FC<{
     Nama: string;
     Status: string;
   } | null>(null);
+  const [locationPrintModal, setLocationPrintModal] = useState<{
+    open: boolean;
+    initialIds?: string[];
+  }>({open: false});
+  const [locationScannerOpen, setLocationScannerOpen] = useState(false);
+  const [locationDetailRack, setLocationDetailRack] = useState<MasterItem | null>(null);
+  const locationDeepLinkHandledRef = useRef(false);
+
+  const rackSkuCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const racks = data?.master?.rak || [];
+    const codeToId = new Map<string, string>();
+    for (const r of racks) {
+      const idStr = String(r.ID);
+      counts[idStr] = 0;
+      codeToId.set(formatLocationCode(r.Nama, r.ID), idStr);
+    }
+    for (const p of data?.master?.produk || []) {
+      if (String(p.Status || 'AKTIF').toUpperCase() === 'NONAKTIF') continue;
+      const rid = p.RakID !== undefined && p.RakID !== null ? String(p.RakID) : '';
+      if (rid && rid in counts) {
+        counts[rid] += 1;
+        continue;
+      }
+      if (p.RakNama) {
+        const matched = codeToId.get(formatLocationCode(p.RakNama));
+        if (matched) counts[matched] += 1;
+      }
+    }
+    return counts;
+  }, [data?.master?.rak, data?.master?.produk]);
+
+  useEffect(() => {
+    if (mode !== 'rak' || locationDeepLinkHandledRef.current) return;
+    const pendingLoc = readPendingLocationFromUrl();
+    if (!pendingLoc) return;
+    const racks = data?.master?.rak || [];
+    if (racks.length === 0) return;
+    locationDeepLinkHandledRef.current = true;
+    clearPendingLocationFromUrl();
+    const matched = matchRackFromCode(racks, pendingLoc);
+    if (matched) {
+      setLocationDetailRack(matched);
+      showToast(`Membuka stok real-time lokasi ${formatLocationCode(matched.Nama, matched.ID)}.`);
+    } else {
+      showToast(`Lokasi "${pendingLoc}" tidak ditemukan di Master Rak.`, 'warning');
+    }
+  }, [mode, data?.master?.rak, showToast]);
+
+  const handleLocationQrDetected = useCallback(
+    (_raw: string, parsedCode: string) => {
+      const racks = data?.master?.rak || [];
+      const matched = matchRackFromCode(racks, parsedCode);
+      if (!matched) {
+        showToast(
+          `Kode lokasi "${parsedCode}" tidak cocok dengan data Master Rak saat ini.`,
+          'warning',
+        );
+        return;
+      }
+      setLocationScannerOpen(false);
+      setLocationDetailRack(matched);
+      showToast(`Lokasi ${formatLocationCode(matched.Nama, matched.ID)} terdeteksi.`);
+    },
+    [data?.master?.rak, showToast],
+  );
 
   // Supplier modal + filter + detail modal
   const [supSearch, setSupSearch] = useState('');
@@ -4476,25 +4564,56 @@ export const MasterDataPage: React.FC<{
 
   // Kategori, Satuan, Rak
   const simpleList = data?.master?.[mode] || [];
+  const isRakMode = mode === 'rak';
   return (
     <div className="min-w-0 max-w-full space-y-3 sm:space-y-4">
       {renderMasterTabs()}
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-bold capitalize text-slate-900 dark:text-white">
-          Master {mode}{' '}
-          <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums">
-            ({simpleList.length})
-          </span>
-        </h2>
-        <button
-          type="button"
-          onClick={() => setSimpleModal({Nama: '', Status: 'AKTIF'})}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:rounded-xl sm:px-3.5 sm:py-2"
-        >
-          <Plus className="h-3.5 w-3.5 shrink-0" />
-          <span>Tambah</span>
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold capitalize text-slate-900 dark:text-white">
+            Master {mode}{' '}
+            <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums">
+              ({simpleList.length})
+            </span>
+          </h2>
+          {isRakMode && (
+            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Cetak QR Code ID Lokasi &amp; pindai untuk menarik SKU, stok, batch, serta ED real-time.
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {isRakMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => setLocationScannerOpen(true)}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-cyan-300 bg-cyan-50 px-2.5 text-xs font-bold whitespace-nowrap text-cyan-800 hover:bg-cyan-100 sm:h-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200 dark:hover:bg-cyan-900/60"
+              >
+                <Camera className="h-3.5 w-3.5 shrink-0" />
+                <span>Scan QR Rak</span>
+              </button>
+              <button
+                type="button"
+                disabled={simpleList.length === 0}
+                onClick={() => setLocationPrintModal({open: true})}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-45 sm:h-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <QrCode className="h-3.5 w-3.5 shrink-0" />
+                <span>Cetak QR</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setSimpleModal({Nama: '', Status: 'AKTIF'})}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:rounded-xl sm:px-3.5 sm:py-2"
+          >
+            <Plus className="h-3.5 w-3.5 shrink-0" />
+            <span>Tambah</span>
+          </button>
+        </div>
       </div>
       {/* Mobile cards + bottom sheet action drawer */}
       <div className="mt-3 space-y-2 md:hidden">
@@ -4505,6 +4624,8 @@ export const MasterDataPage: React.FC<{
         ) : (
           simpleList.map((item) => {
             const isInactive = String(item.Status || 'AKTIF').toUpperCase() === 'NONAKTIF';
+            const locCode = isRakMode ? formatLocationCode(item.Nama, item.ID) : '';
+            const skuCount = isRakMode ? rackSkuCounts[String(item.ID)] || 0 : 0;
             return (
               <div
                 key={`m-${String(item.ID)}`}
@@ -4518,17 +4639,31 @@ export const MasterDataPage: React.FC<{
                 className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/40 px-3 py-2.5 active:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/30 dark:active:bg-slate-800/60"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                    {item.Nama}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {item.Nama}
+                    </div>
+                    {isRakMode && (
+                      <span className="rounded border border-cyan-200 bg-cyan-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200">
+                        {locCode}
+                      </span>
+                    )}
                   </div>
-                  <div
-                    className={`mt-0.5 text-[11px] font-semibold ${
-                      isInactive
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-emerald-600 dark:text-emerald-400'
-                    }`}
-                  >
-                    {item.Status || 'AKTIF'}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        isInactive
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {item.Status || 'AKTIF'}
+                    </span>
+                    {isRakMode && (
+                      <span className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                        {skuCount} SKU
+                      </span>
+                    )}
                   </div>
                 </div>
                 <button
@@ -4559,6 +4694,12 @@ export const MasterDataPage: React.FC<{
           <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
             <tr>
               <th className="py-2 pr-3 font-semibold sm:py-2.5">Nama</th>
+              {isRakMode && (
+                <>
+                  <th className="py-2 pr-3 font-semibold sm:py-2.5">ID Lokasi</th>
+                  <th className="py-2 pr-3 text-right font-semibold sm:py-2.5">SKU Aktif</th>
+                </>
+              )}
               <th className="py-2 pr-3 font-semibold sm:py-2.5">Status</th>
               <th className="py-2 text-right font-semibold sm:py-2.5">Aksi</th>
             </tr>
@@ -4566,18 +4707,32 @@ export const MasterDataPage: React.FC<{
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {simpleList.length === 0 ? (
               <tr>
-                <td colSpan={3} className="py-8 text-center text-slate-500">
+                <td colSpan={isRakMode ? 5 : 3} className="py-8 text-center text-slate-500">
                   Belum ada data {mode}.
                 </td>
               </tr>
             ) : (
               simpleList.map((item) => {
                 const isInactive = String(item.Status || 'AKTIF').toUpperCase() === 'NONAKTIF';
+                const locCode = isRakMode ? formatLocationCode(item.Nama, item.ID) : '';
+                const skuCount = isRakMode ? rackSkuCounts[String(item.ID)] || 0 : 0;
                 return (
                   <tr key={String(item.ID)}>
                     <td className="py-2 pr-3 font-semibold text-slate-900 sm:py-2.5 dark:text-slate-100">
                       {item.Nama}
                     </td>
+                    {isRakMode && (
+                      <>
+                        <td className="py-2 pr-3 sm:py-2.5">
+                          <span className="inline-flex rounded-md border border-cyan-200 bg-cyan-50 px-2 py-0.5 font-mono text-[11px] font-bold text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200">
+                            {locCode}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono font-semibold text-slate-700 tabular-nums sm:py-2.5 dark:text-slate-300">
+                          {skuCount}
+                        </td>
+                      </>
+                    )}
                     <td className="py-2 pr-3 sm:py-2.5">
                       <span
                         className={`text-[11px] font-bold sm:text-xs ${
@@ -4591,6 +4746,33 @@ export const MasterDataPage: React.FC<{
                     </td>
                     <td className="py-2 text-right sm:py-2.5">
                       <div className="inline-flex gap-1">
+                        {isRakMode && (
+                          <>
+                            <button
+                              type="button"
+                              title="Lihat stok, batch & ED real-time"
+                              aria-label={`Lihat stok real-time ${item.Nama}`}
+                              onClick={() => setLocationDetailRack(item)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-200 bg-cyan-50/70 text-cyan-800 hover:bg-cyan-100 sm:h-auto sm:w-auto sm:p-1.5 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-200"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Cetak label QR ID Lokasi"
+                              aria-label={`Cetak QR ${item.Nama}`}
+                              onClick={() =>
+                                setLocationPrintModal({
+                                  open: true,
+                                  initialIds: [String(item.ID)],
+                                })
+                              }
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 sm:h-auto sm:w-auto sm:p-1.5 dark:border-slate-700 dark:text-slate-300"
+                            >
+                              <QrCode className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           aria-label={`Edit ${item.Nama}`}
@@ -4629,6 +4811,7 @@ export const MasterDataPage: React.FC<{
       <AnimatedDataSheet data={simpleActionItem}>
         {(item, anim) => {
           const isInactive = String(item.Status || 'AKTIF').toUpperCase() === 'NONAKTIF';
+          const locCode = isRakMode ? formatLocationCode(item.Nama, item.ID) : '';
           return (
             <div
               onClick={() => setSimpleActionItem(null)}
@@ -4649,14 +4832,21 @@ export const MasterDataPage: React.FC<{
                     <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
                       {item.Nama}
                     </div>
-                    <div
-                      className={`mt-0.5 text-[11px] font-semibold ${
-                        isInactive
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-emerald-600 dark:text-emerald-400'
-                      }`}
-                    >
-                      Status: {item.Status || 'AKTIF'}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                      {isRakMode && (
+                        <span className="rounded border border-cyan-200 bg-cyan-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-800 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200">
+                          {locCode}
+                        </span>
+                      )}
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          isInactive
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        Status: {item.Status || 'AKTIF'}
+                      </span>
                     </div>
                   </div>
                   <button
@@ -4669,6 +4859,35 @@ export const MasterDataPage: React.FC<{
                   </button>
                 </div>
                 <div className="space-y-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                  {isRakMode && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSimpleActionItem(null);
+                          setLocationDetailRack(item);
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 text-xs font-bold text-white hover:bg-cyan-800"
+                      >
+                        <Eye className="h-4 w-4" />
+                        <span>Lihat Stok &amp; Batch Real-Time</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSimpleActionItem(null);
+                          setLocationPrintModal({
+                            open: true,
+                            initialIds: [String(item.ID)],
+                          });
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-cyan-300 bg-cyan-50 px-4 text-xs font-bold text-cyan-800 hover:bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200"
+                      >
+                        <QrCode className="h-4 w-4" />
+                        <span>Cetak Label QR Lokasi</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -4679,7 +4898,11 @@ export const MasterDataPage: React.FC<{
                         Status: item.Status || 'AKTIF',
                       });
                     }}
-                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-4 text-xs font-bold text-white hover:bg-cyan-800"
+                    className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold ${
+                      isRakMode
+                        ? 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                        : 'bg-cyan-700 text-white hover:bg-cyan-800'
+                    }`}
                   >
                     <Edit3 className="h-4 w-4" />
                     <span>Edit {mode}</span>
@@ -4761,6 +4984,41 @@ export const MasterDataPage: React.FC<{
         </div>
         )}
       </AnimatedDataSheet>
+
+      {isRakMode && locationPrintModal.open && (
+        <Suspense fallback={null}>
+          <LocationQrLabelPrintModal
+            open={locationPrintModal.open}
+            racks={data?.master?.rak || []}
+            initialSelectedIds={locationPrintModal.initialIds}
+            skuCountByRackId={rackSkuCounts}
+            onClose={() => setLocationPrintModal({open: false})}
+          />
+        </Suspense>
+      )}
+
+      {isRakMode && locationScannerOpen && (
+        <Suspense fallback={null}>
+          <LocationQrScannerModal
+            open={locationScannerOpen}
+            onDetected={handleLocationQrDetected}
+            onClose={() => setLocationScannerOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {isRakMode && (
+        <Suspense fallback={null}>
+          <LocationDetailModal
+            rack={locationDetailRack}
+            onClose={() => setLocationDetailRack(null)}
+            onPrintQr={(rack) => {
+              setLocationDetailRack(null);
+              setLocationPrintModal({open: true, initialIds: [String(rack.ID)]});
+            }}
+          />
+        </Suspense>
+      )}
     </section>
     </div>
   );

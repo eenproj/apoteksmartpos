@@ -394,6 +394,10 @@ export function ApotekProvider({children}: {children: React.ReactNode}) {
     if (initialTab.profileComplete === false) return 'profilApotek';
     try {
       const urlParams = new URLSearchParams(window.location.search);
+      const hasLocationParam =
+        Boolean(urlParams.get('loc')?.trim() || urlParams.get('location')?.trim()) ||
+        /\/locations?\/[^/?#]+/i.test(window.location.pathname);
+      if (hasLocationParam) return 'rak';
       const queryPage = urlParams.get('page') as AppPageId | null;
       if (queryPage && VALID_APP_PAGES.has(queryPage)) return queryPage;
       const savedPage = sessionStorage.getItem(ACTIVE_PAGE_SESSION_KEY) as AppPageId | null;
