@@ -3,9 +3,11 @@ import QRCode from 'qrcode';
 import {
   CheckSquare,
   Download,
+  Eye,
   Loader2,
   Printer,
   QrCode,
+  SlidersHorizontal,
   Square,
   X,
 } from 'lucide-react';
@@ -81,6 +83,7 @@ export const LocationQrLabelPrintModal: React.FC<LocationQrLabelPrintModalProps>
   const [showPayloadText, setShowPayloadText] = useState(true);
   const [qrImages, setQrImages] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'config' | 'preview'>('config');
 
   const activeRacks = useMemo(
     () => racks.filter((r) => String(r.Status || 'AKTIF').toUpperCase() !== 'NONAKTIF'),
@@ -95,6 +98,7 @@ export const LocationQrLabelPrintModal: React.FC<LocationQrLabelPrintModalProps>
       setSelectedIds(activeRacks.map((r) => String(r.ID)));
     }
     setCopies(1);
+    setMobileTab('config');
   }, [open, initialSelectedIds, activeRacks]);
 
   const selectedRacks = useMemo(() => {
@@ -422,10 +426,10 @@ export const LocationQrLabelPrintModal: React.FC<LocationQrLabelPrintModalProps>
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl dark:border-slate-800 dark:bg-slate-900"
+          className="flex h-[92vh] max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:rounded-2xl lg:h-auto lg:max-h-[90vh] dark:border-slate-800 dark:bg-slate-900"
         >
           {/* Header */}
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5 dark:border-slate-800">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5 dark:border-slate-800">
             <div className="flex items-center gap-2.5">
               <div className="rounded-xl bg-cyan-50 p-2 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300">
                 <QrCode className="h-4 w-4" />
@@ -449,10 +453,51 @@ export const LocationQrLabelPrintModal: React.FC<LocationQrLabelPrintModalProps>
             </button>
           </div>
 
+          {/* Mobile/tablet tab switcher adopting BatchLabelPrintModal pattern */}
+          <div
+            role="tablist"
+            aria-label="Tampilan cetak label QR lokasi"
+            className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-slate-200 bg-slate-50 px-3 py-2 lg:hidden dark:border-slate-800 dark:bg-slate-900/80"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'config'}
+              onClick={() => setMobileTab('config')}
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                mobileTab === 'config'
+                  ? 'bg-white text-cyan-800 shadow-xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-cyan-300 dark:ring-slate-700'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Atur ({selectedRacks.length})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === 'preview'}
+              onClick={() => setMobileTab('preview')}
+              className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                mobileTab === 'preview'
+                  ? 'bg-cyan-700 text-white shadow-xs dark:bg-cyan-600'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Pratinjau ({printItems.length})</span>
+            </button>
+          </div>
+
           {/* Body */}
-          <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-12">
             {/* Controls column */}
-            <div className="space-y-4 border-b border-slate-200 p-4 lg:col-span-5 lg:border-r lg:border-b-0 dark:border-slate-800">
+            <div
+              className={`${
+                mobileTab === 'config' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'
+              } lg:col-span-5 lg:flex lg:min-h-0 lg:flex-col lg:border-r lg:border-slate-200 dark:lg:border-slate-800`}
+            >
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
               {/* Format QR */}
               <div>
                 <label className="block text-[11px] font-bold tracking-wide text-slate-600 uppercase dark:text-slate-300">
@@ -634,19 +679,30 @@ export const LocationQrLabelPrintModal: React.FC<LocationQrLabelPrintModalProps>
                   )}
                 </div>
               </div>
+              </div>
             </div>
 
             {/* Live Preview column */}
-            <div className="flex flex-col bg-slate-100/80 p-4 lg:col-span-7 dark:bg-slate-950/70">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-bold tracking-wide text-slate-600 uppercase dark:text-slate-300">
-                  Pratinjau Label ({tpl.label})
-                </span>
+            <div
+              className={`${
+                mobileTab === 'preview' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'
+              } bg-slate-100 lg:col-span-7 lg:flex lg:min-h-0 lg:flex-col dark:bg-slate-950`}
+            >
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:px-4 sm:py-2.5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                    <QrCode className="h-3.5 w-3.5 shrink-0 text-cyan-700" />
+                    <span className="truncate">Pratinjau Label ({printItems.length} label)</span>
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-slate-500 sm:text-[11px]">
+                    {tpl.label}
+                  </div>
+                </div>
                 {selectedRacks.length === 1 && (
                   <button
                     type="button"
                     onClick={() => void handleDownloadSinglePng(selectedRacks[0])}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>Unduh PNG</span>
@@ -654,25 +710,27 @@ export const LocationQrLabelPrintModal: React.FC<LocationQrLabelPrintModalProps>
                 )}
               </div>
 
-              {generating ? (
-                <div className="flex flex-1 items-center justify-center py-12 text-xs text-slate-500">
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-cyan-600" />
-                  Menghasilkan QR Code dinamis...
-                </div>
-              ) : printItems.length === 0 ? (
-                <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-300 py-12 text-xs text-slate-500 dark:border-slate-700">
-                  Pilih minimal satu rak di sebelah kiri untuk melihat pratinjau label.
-                </div>
-              ) : (
-                <div className="flex flex-wrap content-start justify-center gap-3 overflow-y-auto py-1">
-                  {printItems.slice(0, 12).map((item) => renderLabelCard(item, false))}
-                  {printItems.length > 12 && (
-                    <div className="w-full pt-2 text-center text-[11px] text-slate-500 dark:text-slate-400">
-                      Menampilkan 12 dari {printItems.length} label. Semua label akan tetap ikut tercetak.
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="min-h-0 flex-1 overflow-y-auto p-3.5 sm:p-5">
+                {generating ? (
+                  <div className="flex h-full min-h-[180px] items-center justify-center py-12 text-xs text-slate-500">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin text-cyan-600" />
+                    Menghasilkan QR Code dinamis...
+                  </div>
+                ) : printItems.length === 0 ? (
+                  <div className="flex h-full min-h-[180px] items-center justify-center rounded-xl border border-dashed border-slate-300 py-12 text-center text-xs text-slate-500 dark:border-slate-700">
+                    Pilih minimal satu rak pada tab Atur untuk melihat pratinjau label.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap content-start justify-center gap-3 py-1">
+                    {printItems.slice(0, 12).map((item) => renderLabelCard(item, false))}
+                    {printItems.length > 12 && (
+                      <div className="w-full pt-2 text-center text-[11px] text-slate-500 dark:text-slate-400">
+                        Menampilkan 12 dari {printItems.length} label. Semua label akan tetap ikut tercetak.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

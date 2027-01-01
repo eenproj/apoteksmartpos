@@ -4569,7 +4569,13 @@ export const MasterDataPage: React.FC<{
     <div className="min-w-0 max-w-full space-y-3 sm:space-y-4">
       {renderMasterTabs()}
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        className={
+          isRakMode
+            ? 'flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between'
+            : 'flex flex-wrap items-center justify-between gap-2'
+        }
+      >
         <div>
           <h2 className="text-base font-bold capitalize text-slate-900 dark:text-white">
             Master {mode}{' '}
@@ -4583,35 +4589,41 @@ export const MasterDataPage: React.FC<{
             </p>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <div
+          className={
+            isRakMode
+              ? 'grid w-full grid-cols-3 gap-1.5 sm:flex sm:w-auto sm:flex-nowrap sm:items-center sm:gap-2'
+              : 'flex flex-wrap items-center gap-1.5 sm:gap-2'
+          }
+        >
           {isRakMode && (
             <>
               <button
                 type="button"
                 onClick={() => setLocationScannerOpen(true)}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-cyan-300 bg-cyan-50 px-2.5 text-xs font-bold whitespace-nowrap text-cyan-800 hover:bg-cyan-100 sm:h-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200 dark:hover:bg-cyan-900/60"
+                className="inline-flex h-9 min-w-0 items-center justify-center gap-1 rounded-lg border border-cyan-300 bg-cyan-50 px-2 text-[11px] font-bold whitespace-nowrap text-cyan-800 hover:bg-cyan-100 sm:h-auto sm:gap-1.5 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-200 dark:hover:bg-cyan-900/60"
               >
                 <Camera className="h-3.5 w-3.5 shrink-0" />
-                <span>Scan QR Rak</span>
+                <span className="truncate">Scan QR</span>
               </button>
               <button
                 type="button"
                 disabled={simpleList.length === 0}
                 onClick={() => setLocationPrintModal({open: true})}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-45 sm:h-auto sm:rounded-xl sm:px-3 sm:py-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="inline-flex h-9 min-w-0 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-bold whitespace-nowrap text-slate-700 hover:bg-slate-50 disabled:opacity-45 sm:h-auto sm:gap-1.5 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 <QrCode className="h-3.5 w-3.5 shrink-0" />
-                <span>Cetak QR</span>
+                <span className="truncate">Cetak QR</span>
               </button>
             </>
           )}
           <button
             type="button"
             onClick={() => setSimpleModal({Nama: '', Status: 'AKTIF'})}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-cyan-700 px-3 text-xs font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:rounded-xl sm:px-3.5 sm:py-2"
+            className="inline-flex h-9 min-w-0 items-center justify-center gap-1 rounded-lg bg-cyan-700 px-2.5 text-[11px] font-bold whitespace-nowrap text-white hover:bg-cyan-800 sm:h-auto sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-2 sm:text-xs"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" />
-            <span>Tambah</span>
+            <span className="truncate">Tambah</span>
           </button>
         </div>
       </div>
